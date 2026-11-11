@@ -37,6 +37,7 @@ from vars_gridview.server.schemas import (
     MutationResult,
     QueryPage,
     QueryRequest,
+    RepairResult,
     Restored,
     SelectionRequest,
     SessionInfo,
@@ -54,6 +55,7 @@ from vars_gridview.services.annotation_operations import (
     EditStep,
     UnknownConceptError,
 )
+from vars_gridview.services.skips import repair_box
 
 _log = logging.getLogger(__name__)
 
@@ -408,6 +410,36 @@ def create_app(
             lambda a: ops.delete(a, dangling),
             delete_dangling=dangling,
         )
+
+    @api.post("/skipped/repair")
+    def repair_skipped(body: SelectionRequest, session: Session) -> RepairResult:
+        """Save the corrected box for skipped boxes the query found fixable."""
+        ops = session.services.operations
+        result = RepairResult()
+        with session.edit_lock:
+            for uuid in dict.fromkeys(body.uuids):
+                known = session.registry.repairable(uuid)
+                if known is None:
+                    result.failures.append(
+                        Failure(
+                            uuid=uuid, error="Not fixable here; run the query again"
+                        )
+                    )
+                    continue
+                observation_uuid, link_value = known
+                fixed = repair_box(link_value)
+                try:
+                    if fixed is None:
+                        raise ValueError("No safe fix")
+                    ops.replace_box_data(observation_uuid, uuid, link_value, fixed)
+                except (LookupError, RuntimeError, ValueError, KeyError) as exc:
+                    result.failures.append(Failure(uuid=uuid, error=str(exc)))
+                except requests.RequestException as exc:
+                    result.failures.append(Failure(uuid=uuid, error=f"VARS: {exc}"))
+                else:
+                    session.registry.repaired(uuid)
+                    result.repaired.append(uuid)
+        return result
 
     # Images
 

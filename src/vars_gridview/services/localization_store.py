@@ -12,6 +12,7 @@ from uuid import UUID
 from vars_gridview.lib.annotation.association import BoundingBoxAssociation
 from vars_gridview.lib.annotation.observation import Observation
 from vars_gridview.lib.runtime.log import LOGGER
+from vars_gridview.services.skips import Skip
 
 
 class LocalizationStore:
@@ -28,6 +29,8 @@ class LocalizationStore:
         self.moment_timestamps: dict[UUID, object] = {}
         self.video_sequences_by_name: dict[str, dict | None] = {}
         self.moment_ancillary_data: dict[UUID, dict] = {}
+        # Boxes extract_associations had to leave out, and why.
+        self.skips: list[Skip] = []
 
     def reset_for_query(self) -> None:
         """Clear query-derived state before loading a new result set."""
@@ -37,6 +40,7 @@ class LocalizationStore:
         self.moment_proxy_data.clear()
         self.moment_timestamps.clear()
         self.moment_ancillary_data.clear()
+        self.skips.clear()
 
     def map_metadata(self, rows: list[object]) -> None:
         """Populate lookup tables from parsed query rows."""
@@ -129,18 +133,25 @@ class LocalizationStore:
                 LOGGER.warning(
                     f"Imaged moment {imaged_moment_uuid} has no video start timestamp, skipping"
                 )
+                self.skips.append(
+                    Skip("Video has no start time", "frame", association_uuid)
+                )
                 continue
 
             if video_sequence_name is None:
                 LOGGER.warning(
                     f"Imaged moment {imaged_moment_uuid} has no video sequence name, skipping"
                 )
+                self.skips.append(Skip("No video sequence", "frame", association_uuid))
                 continue
 
             observation = self.observations.get(observation_uuid)
             if observation is None:
                 LOGGER.warning(
                     f"Association {association_uuid} has invalid observation {observation_uuid}, skipping"
+                )
+                self.skips.append(
+                    Skip("Observation could not be read", "box", association_uuid)
                 )
                 continue
 
@@ -156,11 +167,17 @@ class LocalizationStore:
                 LOGGER.error(
                     f"Invalid bounding box for association {association_uuid}: {exc}"
                 )
+                self.skips.append(
+                    Skip("Bad box data", "box", association_uuid, detail=str(exc))
+                )
                 continue
             except Exception as exc:  # noqa: BLE001
                 LOGGER.error(
                     f"Unexpected error while creating bounding box association {association_uuid}: {exc}",
                     exc_info=True,
+                )
+                self.skips.append(
+                    Skip("Box could not be read", "box", association_uuid, str(exc))
                 )
                 continue
 

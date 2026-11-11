@@ -218,6 +218,31 @@ class AnnotationOperations:
         """Put boxes back to their ``after`` state (redo)."""
         return self._restore_states([(s.association, s.before, s.after) for s in steps])
 
+    def replace_box_data(
+        self,
+        observation_uuid: UUID,
+        association_uuid: UUID,
+        expected_link_value: str,
+        data: dict,
+    ) -> None:
+        """Save *data* as a box's JSON if nobody changed it since it was read.
+
+        For boxes too broken to load as :class:`BoundingBoxAssociation`.
+
+        Raises:
+            LookupError: If the box is gone.
+            RuntimeError: If its JSON changed since *expected_link_value*.
+            requests.HTTPError: On any Annosaurus error.
+        """
+        BoundingBoxAssociation.validate_data(data)
+        observation = self._annotations.get_observation(observation_uuid)
+        current = _boxes(observation).get(str(association_uuid))
+        if current is None:
+            raise LookupError(DELETED_ELSEWHERE)
+        if (current.get("link_value") or "") != expected_link_value:
+            raise RuntimeError(CHANGED_ELSEWHERE)
+        self._annotations.update_box_data(association_uuid, data)
+
     # Deletes
 
     def plan_delete(self, associations: Sequence[BoundingBoxAssociation]) -> set[UUID]:

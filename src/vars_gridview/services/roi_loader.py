@@ -15,7 +15,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING
 from uuid import UUID
@@ -25,6 +25,7 @@ from iso8601 import parse_date
 from vars_gridview.lib.common.time import get_timestamp
 from vars_gridview.lib.m3.clients import AnnosaurusClient, VampireSquidClient
 from vars_gridview.lib.runtime.log import LOGGER
+from vars_gridview.services.skips import Skip
 
 if TYPE_CHECKING:
     from vars_gridview.lib.annotation.association import BoundingBoxAssociation
@@ -38,6 +39,16 @@ class RoiLoadResult:
     n_images: int
     n_localizations: int
     failed_association_uuids: list[UUID]
+    skips: list[Skip] = field(default_factory=list)
+
+
+class _GroupSkipped(Exception):
+    """A group of boxes can't be shown; ``reason`` is short, ``detail`` exact."""
+
+    def __init__(self, reason: str, detail: str) -> None:
+        super().__init__(detail)
+        self.reason = reason
+        self.detail = detail
 
 
 @dataclass
@@ -232,21 +243,28 @@ class RoiLoader:
         n_localizations = 0
         widget_specs: list[RoiWidgetSpec] = []
         failed_association_uuids: list[UUID] = []
+        skips: list[Skip] = []
         total = sum(len(group) for group in association_groups.values())
         done = 0
         if progress_callback is not None:
             progress_callback(0, total)
 
         for group_key, associations in association_groups.items():
-            group_context = self._build_group_context(
-                annosaurus_client=annosaurus_client,
-                group_key=group_key,
-                moment_video_data=moment_video_data,
-                moment_proxy_data=moment_proxy_data,
-                moment_timestamps=moment_timestamps,
-                image_reference_urls=image_reference_urls,
-            )
-            if group_context is None:
+            try:
+                group_context = self._build_group_context(
+                    annosaurus_client=annosaurus_client,
+                    group_key=group_key,
+                    moment_video_data=moment_video_data,
+                    moment_proxy_data=moment_proxy_data,
+                    moment_timestamps=moment_timestamps,
+                    image_reference_urls=image_reference_urls,
+                )
+            except _GroupSkipped as skipped:
+                LOGGER.error(skipped.detail)
+                skips.extend(
+                    Skip(skipped.reason, "frame", a.uuid, skipped.detail)
+                    for a in associations
+                )
                 continue
 
             n_images += 1
@@ -280,6 +298,14 @@ class RoiLoader:
                 except Exception as exc:  # noqa: BLE001
                     LOGGER.error(f"Error preparing rect widget spec: {exc}")
                     failed_association_uuids.append(association.uuid)
+                    skips.append(
+                        Skip(
+                            "Could not prepare the box",
+                            "frame",
+                            association.uuid,
+                            str(exc),
+                        )
+                    )
                 n_localizations += 1
                 done += 1
                 if progress_callback is not None:
@@ -290,6 +316,7 @@ class RoiLoader:
             n_images=n_images,
             n_localizations=n_localizations,
             failed_association_uuids=failed_association_uuids,
+            skips=skips,
         )
 
     def _build_group_context(
@@ -301,8 +328,12 @@ class RoiLoader:
         moment_proxy_data: dict[UUID, dict | None],
         moment_timestamps: dict[UUID, object],
         image_reference_urls: dict[UUID | None, str | None],
-    ) -> dict | None:
-        """Compute source/proxy details for one association group."""
+    ) -> dict:
+        """Compute source/proxy details for one association group.
+
+        Raises:
+            _GroupSkipped: If the group's boxes cannot be shown.
+        """
         imaged_moment_uuid, image_reference_uuid = group_key
         is_image = image_reference_uuid is not None
 
@@ -315,10 +346,10 @@ class RoiLoader:
         video_data = moment_video_data.get(imaged_moment_uuid) or {}
         moment_timestamp = moment_timestamps.get(imaged_moment_uuid)
         if not isinstance(moment_timestamp, datetime):
-            LOGGER.error(
-                f"Imaged moment {imaged_moment_uuid} has no valid timestamp, skipping"
+            raise _GroupSkipped(
+                "No recorded time",
+                f"Imaged moment {imaged_moment_uuid} has no valid timestamp, skipping",
             )
-            return None
 
         original_video_reference_uri = video_data.get("video_uri", None)
         use_proxy = (
@@ -338,10 +369,10 @@ class RoiLoader:
                         f"Imaged moment {imaged_moment_uuid} has no proxy video reference"
                     )
                 else:
-                    LOGGER.error(
-                        f"Imaged moment {imaged_moment_uuid} has no proxy video reference, skipping"
+                    raise _GroupSkipped(
+                        "No web video (proxy) for this moment",
+                        f"Imaged moment {imaged_moment_uuid} has no proxy video reference, skipping",
                     )
-                    return None
             else:
                 source_width = video_data.get("video_width", None)
                 source_height = video_data.get("video_height", None)
@@ -359,10 +390,10 @@ class RoiLoader:
                             f"Imaged moment {imaged_moment_uuid} is missing video dimensions needed for proxy scaling"
                         )
                     else:
-                        LOGGER.error(
-                            f"Imaged moment {imaged_moment_uuid} is missing video dimensions needed for proxy scaling, skipping"
+                        raise _GroupSkipped(
+                            "Video or proxy size unknown",
+                            f"Imaged moment {imaged_moment_uuid} is missing video dimensions needed for proxy scaling, skipping",
                         )
-                        return None
                 else:
                     scale_x = source_width / proxy_width
                     scale_y = source_height / proxy_height
@@ -377,10 +408,10 @@ class RoiLoader:
                                 f"Imaged moment {imaged_moment_uuid} proxy video reference missing start timestamp"
                             )
                         else:
-                            LOGGER.error(
-                                f"Imaged moment {imaged_moment_uuid} proxy video reference missing start timestamp, skipping"
+                            raise _GroupSkipped(
+                                "Proxy video has no start time",
+                                f"Imaged moment {imaged_moment_uuid} proxy video reference missing start timestamp, skipping",
                             )
-                            return None
                     else:
                         proxy_video_start_timestamp = parse_date(
                             proxy_video_start_timestamp
@@ -402,10 +433,10 @@ class RoiLoader:
                         f"Imaged moment {imaged_moment_uuid} is missing video start timestamp"
                     )
                 else:
-                    LOGGER.error(
-                        f"Imaged moment {imaged_moment_uuid} is missing video start timestamp, skipping"
+                    raise _GroupSkipped(
+                        "Video has no start time",
+                        f"Imaged moment {imaged_moment_uuid} is missing video start timestamp, skipping",
                     )
-                    return None
             else:
                 elapsed_time_millis = round(
                     (moment_timestamp - original_video_start_timestamp).total_seconds()
@@ -415,10 +446,10 @@ class RoiLoader:
 
         if not is_image:
             if video_url is None:
-                LOGGER.error(
-                    f"Imaged moment {imaged_moment_uuid} has no resolvable video source, skipping"
+                raise _GroupSkipped(
+                    "No video to take the frame from",
+                    f"Imaged moment {imaged_moment_uuid} has no resolvable video source, skipping",
                 )
-                return None
             source_url = video_url
         else:
             url = image_reference_urls.get(image_reference_uuid, None)
@@ -429,18 +460,18 @@ class RoiLoader:
                     )
                     response.raise_for_status()
                     image_reference = response.json()
-                except Exception as exc:  # noqa: BLE001
-                    LOGGER.error(
-                        f"Error getting image reference {image_reference_uuid}: {exc}"
-                    )
-                    return None
+                except Exception as exc:
+                    raise _GroupSkipped(
+                        "Image reference could not be loaded",
+                        f"Error getting image reference {image_reference_uuid}: {exc}",
+                    ) from exc
 
                 url = image_reference.get("url", None)
                 if url is None:
-                    LOGGER.error(
-                        f"Image reference {image_reference_uuid} has no URL, skipping"
+                    raise _GroupSkipped(
+                        "Image has no URL",
+                        f"Image reference {image_reference_uuid} has no URL, skipping",
                     )
-                    return None
 
             source_url = url
 

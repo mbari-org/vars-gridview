@@ -95,6 +95,8 @@ class ResultRegistry:
         self._by_observation: dict[UUID, set[UUID]] = {}
         self._sources: dict[str, FrameSource] = {}
         self._source_refs: dict[str, int] = {}
+        # Skipped boxes this session may repair: uuid -> (generation, obs, link_value)
+        self._repairable: dict[UUID, tuple[int, UUID, str]] = {}
         self._lock = threading.Lock()
 
     def begin_query(self) -> int:
@@ -104,7 +106,24 @@ class ResultRegistry:
             oldest = self._generation - self._keep + 1
             for uuid in [u for u, r in self._records.items() if r.generation < oldest]:
                 self._remove(uuid)
+            for uuid in [u for u, r in self._repairable.items() if r[0] < oldest]:
+                del self._repairable[uuid]
             return self._generation
+
+    def allow_repair(self, uuid: UUID, observation: UUID, link_value: str) -> None:
+        """Let this session fix a skipped box, if it still has *link_value*."""
+        with self._lock:
+            self._repairable[uuid] = (self._generation, observation, link_value)
+
+    def repairable(self, uuid: UUID) -> tuple[UUID, str] | None:
+        """The observation and loaded link value of a fixable skipped box."""
+        with self._lock:
+            entry = self._repairable.get(uuid)
+            return None if entry is None else (entry[1], entry[2])
+
+    def repaired(self, uuid: UUID) -> None:
+        with self._lock:
+            self._repairable.pop(uuid, None)
 
     @property
     def generation(self) -> int:

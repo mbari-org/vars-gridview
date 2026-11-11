@@ -79,12 +79,33 @@ class Localization(BaseModel):
     ancillary: dict[str, Any]
 
 
+class SkippedBox(BaseModel):
+    """A box in the results that could not be shown, and why."""
+
+    reason: str
+    stage: Literal["row", "box", "frame"]
+    detail: str = ""
+    association_uuid: UUID | None = None
+    observation_uuid: UUID | None = None
+    imaged_moment_uuid: UUID | None = None
+    concept: str | None = None
+    observer: str | None = None
+    video_sequence_name: str | None = None
+    recorded_timestamp: str | None = None
+    image_url: str | None = None
+    video_uri: str | None = None
+    link_value: str | None = None
+    # A corrected box GridView can save for you, when the fault is safe to fix.
+    repair: Box | None = None
+
+
 class QueryPage(BaseModel):
     total: int
     offset: int
     limit: int
     localizations: list[Localization]
     skipped: int
+    skipped_boxes: list[SkippedBox] = Field(default_factory=list)
 
 
 class SelectionRequest(BaseModel):
@@ -135,6 +156,11 @@ class Restored(BaseModel):
     localization: Localization
 
 
+class RepairResult(BaseModel):
+    repaired: list[UUID] = Field(default_factory=list)
+    failures: list[Failure] = Field(default_factory=list)
+
+
 class MutationResult(BaseModel):
     updated: list[Localization] = Field(default_factory=list)
     deleted: list[UUID] = Field(default_factory=list)
@@ -158,9 +184,11 @@ __all__ = [
     "MutationResult",
     "QueryPage",
     "QueryRequest",
+    "RepairResult",
     "Restored",
     "SelectionRequest",
     "SessionInfo",
+    "SkippedBox",
     "TrainingRequest",
     "VerifyRequest",
 ]

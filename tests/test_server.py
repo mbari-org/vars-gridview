@@ -524,3 +524,60 @@ def test_undo_of_a_whole_observation_delete_keeps_its_uuids(world) -> None:
 
     assert undone["restored"][0]["localization"]["uuid"] == C
     assert C in world.annosaurus.associations
+
+
+def test_skipped_boxes_come_with_reasons_and_safe_fixes(world) -> None:
+    bad = "00000000-0000-0000-0000-0000000000e1"
+    broken = "00000000-0000-0000-0000-0000000000e2"
+    rows = [image_row(A), image_row(A)]  # one box, two rows: not a skip
+    rows.append(image_row(bad, box={"x": -4, "y": 2.5, "width": 20, "height": 10}))
+    rows.append(image_row(broken))
+    rows[-1]["link_value"] = "{oops"
+    world.annosaurus = FakeAnnosaurus(rows)
+    client = _signed_in(world)
+
+    page = _query(client, limit=10)
+
+    assert page["skipped"] == 2
+    by_uuid = {s["association_uuid"]: s for s in page["skipped_boxes"]}
+    assert by_uuid[bad]["reason"] == "Bad box data"
+    assert by_uuid[bad]["concept"] == "Aegina"
+    assert by_uuid[bad]["repair"] == {"x": 0, "y": 2, "width": 16, "height": 10}
+    assert by_uuid[broken]["repair"] is None
+
+    fixed = _post(client, "/api/skipped/repair", {"uuids": [bad, broken]})
+
+    assert fixed["repaired"] == [bad]
+    assert fixed["failures"][0]["uuid"] == broken
+    assert world.annosaurus.box(bad)["x"] == 0
+    assert _query(client, limit=10)["skipped"] == 1
+
+
+def test_repair_refuses_a_box_changed_since_the_query(world) -> None:
+    bad = "00000000-0000-0000-0000-0000000000e1"
+    world.annosaurus = FakeAnnosaurus(
+        [image_row(bad, box={"x": -4, "y": 2, "width": 20, "height": 10})]
+    )
+    client = _signed_in(world)
+    _query(client, limit=10)
+    world.annosaurus.update_association(bad, {"link_value": '{"x": -1}'})
+
+    result = _post(client, "/api/skipped/repair", {"uuids": [bad]})
+
+    assert result["repaired"] == []
+    assert result["failures"][0]["error"] == "Changed by someone else since"
+
+
+def test_boxes_without_a_frame_are_listed_with_the_reason(world) -> None:
+    row = image_row(A, image_reference="00000000-0000-0000-0000-0000000000d9")
+    row["image_url"] = ""
+    world.annosaurus = FakeAnnosaurus([row])
+    world.annosaurus.moments[row["imaged_moment_uuid"]]["image_url"] = None
+    client = _signed_in(world)
+
+    page = _query(client, limit=10)
+
+    (skip,) = page["skipped_boxes"]
+    assert skip["stage"] == "frame"
+    assert skip["reason"] == "Image reference could not be loaded"
+    assert skip["association_uuid"] == A

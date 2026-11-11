@@ -172,7 +172,10 @@ class InMemoryAnnosaurus:
             ]
         lines = ["\t".join(QUERY_SELECT_COLUMNS)]
         lines += [
-            "\t".join(str(r.get(c, "")) for c in QUERY_SELECT_COLUMNS) for r in page
+            "\t".join(
+                "" if r.get(c) is None else str(r[c]) for c in QUERY_SELECT_COLUMNS
+            )
+            for r in page
         ]
         return MemoryResponse(text="\n".join(lines) + "\n")
 

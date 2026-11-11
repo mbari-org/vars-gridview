@@ -165,6 +165,14 @@ class AnnotationService:
         response.raise_for_status()
         return response.json()
 
+    def update_box_data(self, association_uuid: UUID, data: dict) -> None:
+        """Replace a box's ``link_value`` JSON.
+
+        Raises:
+            requests.HTTPError: On any Annosaurus error.
+        """
+        self._update_bounding_box_data(association_uuid, data)
+
     def get_imaged_moment(self, imaged_moment_uuid: UUID) -> dict:
         """Return an imaged moment with its image references and ancillary data.
 

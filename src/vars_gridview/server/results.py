@@ -8,17 +8,19 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime
+from uuid import UUID
 
 from vars_gridview.lib.common.tsv import parse_tsv
 from vars_gridview.lib.m3.query import QueryConstraint, merge_constraints
 from vars_gridview.lib.m3.query import QueryRequest as M3QueryRequest
 from vars_gridview.server.frames import FrameSource
 from vars_gridview.server.registry import LocalizationRecord
-from vars_gridview.server.schemas import Constraint, QueryPage
+from vars_gridview.server.schemas import Box, Constraint, QueryPage, SkippedBox
 from vars_gridview.server.session import UserSession
 from vars_gridview.services.localization_store import LocalizationStore
 from vars_gridview.services.query_rows import QUERY_SELECT_COLUMNS, Row
 from vars_gridview.services.roi_loader import RoiLoader
+from vars_gridview.services.skips import Skip, repair_box
 
 _log = logging.getLogger(__name__)
 
@@ -85,11 +87,26 @@ def run_query(
     headers, raw_rows = parse_tsv(response.text)
 
     rows: list[Row] = []
+    skips: list[Skip] = []
+    seen_bad: set[str] = set()
     for raw in raw_rows:
         try:
             rows.append(Row.parse(headers, raw))
         except Exception as exc:  # noqa: BLE001
             _log.warning("Skipping unparseable row: %s", exc)
+            values = dict(zip(headers, raw, strict=False))
+            # One box can span several rows (one per image on its moment).
+            key = values.get("association_uuid") or "\t".join(raw)
+            if key not in seen_bad:
+                seen_bad.add(key)
+                skips.append(
+                    Skip(
+                        "Row could not be read",
+                        "row",
+                        detail=_first_error(exc),
+                        raw=values,
+                    )
+                )
 
     store = LocalizationStore()
     store.video_sequences_by_name = session.video_sequences
@@ -118,6 +135,7 @@ def run_query(
         moment_ancillary_data=store.moment_ancillary_data,
     )
 
+    skips += store.skips + specs.skips
     generation = session.registry.begin_query()
     localizations = []
     for spec in specs.widget_specs:
@@ -146,15 +164,102 @@ def run_query(
         session.registry.add(record)
         localizations.append(record.to_schema())
 
-    box_rows = sum(1 for r in rows if r.link_name == "bounding box")
+    skipped = _describe(session, skips, rows)
     return QueryPage(
         total=total,
         offset=offset,
         limit=limit,
         localizations=localizations,
-        skipped=max(len(raw_rows) - len(rows), 0)
-        + max(box_rows - len(localizations), 0),
+        skipped=len(skipped),
+        skipped_boxes=skipped,
     )
+
+
+def _first_error(exc: Exception) -> str:
+    errors = getattr(exc, "errors", None)
+    if callable(errors):
+        first = errors()[0]
+        where = ".".join(str(p) for p in first.get("loc", ()))
+        return f"{where}: {first.get('msg', '')}" if where else first.get("msg", "")
+    return str(exc)
+
+
+def _describe(
+    session: UserSession, skips: list[Skip], rows: list[Row]
+) -> list[SkippedBox]:
+    """Fill in what is known about each skipped box; note which are fixable."""
+    by_uuid = {r.association_uuid: r for r in rows}
+    described = []
+    for skip in skips:
+        row = by_uuid.get(skip.association_uuid)
+        if row is not None:
+            info = {
+                "association_uuid": row.association_uuid,
+                "observation_uuid": row.observation_uuid,
+                "imaged_moment_uuid": row.imaged_moment_uuid,
+                "concept": row.concept,
+                "observer": row.observer,
+                "video_sequence_name": row.video_sequence_name,
+                "recorded_timestamp": _iso(row.index_recorded_timestamp),
+                "image_url": row.image_url,
+                "video_uri": row.video_uri,
+                "link_value": row.link_value,
+            }
+        else:
+            raw = skip.raw
+            info = {
+                k: raw.get(k) or None
+                for k in (
+                    "concept",
+                    "observer",
+                    "video_sequence_name",
+                    "image_url",
+                    "video_uri",
+                    "link_value",
+                )
+            }
+            info["recorded_timestamp"] = raw.get("index_recorded_timestamp") or None
+            for key in ("association_uuid", "observation_uuid", "imaged_moment_uuid"):
+                info[key] = _uuid(raw.get(key))
+        repair = None
+        if (
+            skip.stage == "box"
+            and info.get("observation_uuid")
+            and info.get("association_uuid")
+        ):
+            fixed = repair_box(info.get("link_value"))
+            if fixed is not None:
+                repair = Box(**{k: fixed[k] for k in ("x", "y", "width", "height")})
+                session.registry.allow_repair(
+                    info["association_uuid"],
+                    info["observation_uuid"],
+                    info["link_value"] or "",
+                )
+        described.append(
+            SkippedBox(
+                reason=skip.reason,
+                stage=skip.stage,
+                detail=skip.detail,
+                repair=repair,
+                **info,
+            )
+        )
+    return described
+
+
+def _iso(value) -> str | None:
+    return (
+        value.isoformat()
+        if isinstance(value, datetime)
+        else (str(value) if value else None)
+    )
+
+
+def _uuid(value: str | None) -> UUID | None:
+    try:
+        return UUID(value) if value else None
+    except ValueError:
+        return None
 
 
 __all__ = ["build_request", "run_query"]
