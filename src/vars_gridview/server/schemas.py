@@ -49,6 +49,9 @@ class QueryRequest(BaseModel):
     constraints: list[Constraint] = Field(default_factory=list)
     limit: int = Field(default=1000, ge=1)
     offset: int = Field(default=0, ge=0)
+    # Total when the current page loaded; set when paging forward so boxes
+    # edited out of the results on that page don't make the next page skip.
+    previous_total: int | None = Field(default=None, ge=0)
 
 
 class Localization(BaseModel):

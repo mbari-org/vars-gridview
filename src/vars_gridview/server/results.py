@@ -6,7 +6,6 @@ download, parse, resolve proxy videos, then build one record per box.
 
 from __future__ import annotations
 
-import json
 import logging
 from datetime import datetime
 
@@ -55,23 +54,31 @@ def build_request(
 
 
 def run_query(
-    session: UserSession, constraints: list[Constraint], limit: int, offset: int
+    session: UserSession,
+    constraints: list[Constraint],
+    limit: int,
+    offset: int,
+    previous_total: int | None = None,
 ) -> QueryPage:
     """Fetch one page of localizations and register them in *session*.
+
+    When paging forward, boxes that left the result set since the current
+    page loaded (relabeled or deleted there) would shift later rows down;
+    *previous_total* lets the offset move back by that many so none are
+    skipped.
 
     Raises:
         requests.HTTPError: If Annosaurus rejects the query.
     """
     services = session.services
-    request = build_request(constraints, limit, offset)
-    count_key = json.dumps(request.to_dict()["where"], sort_keys=True)
+    count_request = build_request(constraints, limit, offset)
+    response = services.annosaurus.query_count(count_request)
+    response.raise_for_status()
+    total = int(response.json()["count"])
 
-    total = session.registry.cached_count(count_key)
-    if total is None or offset == 0:
-        response = services.annosaurus.query_count(request)
-        response.raise_for_status()
-        total = int(response.json()["count"])
-        session.registry.remember_count(count_key, total)
+    if previous_total is not None and offset > 0 and total < previous_total:
+        offset = max(offset - min(previous_total - total, limit), 0)
+    request = build_request(constraints, limit, offset)
 
     response = services.annosaurus.query_download(request)
     response.raise_for_status()
@@ -111,6 +118,7 @@ def run_query(
         moment_ancillary_data=store.moment_ancillary_data,
     )
 
+    generation = session.registry.begin_query()
     localizations = []
     for spec in specs.widget_specs:
         association = spec.associations[spec.association_index]
@@ -133,6 +141,7 @@ def run_query(
                 "elapsed_time_millis": spec.video_data.get("index_elapsed_time_millis"),
             },
             ancillary=spec.ancillary_data,
+            generation=generation,
         )
         session.registry.add(record)
         localizations.append(record.to_schema())

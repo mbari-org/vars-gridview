@@ -24,6 +24,7 @@ def _ops(annosaurus: FakeAnnosaurus, **kb) -> AnnotationOperations:
 def test_label_verifies_and_pushes_each_association() -> None:
     annosaurus = FakeAnnosaurus()
     a, b = make_association(A), make_association(B)
+    annosaurus.track(a, b)
 
     result = _ops(annosaurus).label([a, b], "Nanomia", "tentacle")
 
@@ -44,6 +45,7 @@ def test_label_verifies_and_pushes_each_association() -> None:
 def test_failed_push_rolls_back_only_that_association() -> None:
     annosaurus = FakeAnnosaurus()
     a, b = make_association(A), make_association(B)
+    annosaurus.track(a, b)
     annosaurus.fail.add(B)
 
     result = _ops(annosaurus).set_verified([a, b], True)
@@ -65,6 +67,7 @@ def test_canonical_concept_resolves_alias_and_rejects_unknown() -> None:
 def test_update_box_validates_before_touching_anything() -> None:
     annosaurus = FakeAnnosaurus()
     a = make_association(A)
+    annosaurus.track(a)
 
     with pytest.raises(ValueError):
         _ops(annosaurus).update_box(a, {"x": 0, "y": 0, "width": 0, "height": 5})
@@ -77,6 +80,7 @@ def test_update_box_failure_restores_original_box() -> None:
     annosaurus = FakeAnnosaurus()
     annosaurus.fail.add(A)
     a = make_association(A)
+    annosaurus.track(a)
 
     result = _ops(annosaurus).update_box(a, {"x": 1, "y": 2, "width": 3, "height": 4})
 
@@ -87,6 +91,7 @@ def test_update_box_failure_restores_original_box() -> None:
 def test_verify_and_train_sets_both_in_one_push() -> None:
     annosaurus = FakeAnnosaurus()
     a = make_association(A)
+    annosaurus.track(a)
 
     _ops(annosaurus).verify_and_train([a])
 
@@ -98,10 +103,11 @@ def test_plan_delete_finds_observations_left_empty() -> None:
     annosaurus = FakeAnnosaurus()
     a = make_association(A, observation_uuid="00000000-0000-0000-0000-0000000000f1")
     b = make_association(B, observation_uuid="00000000-0000-0000-0000-0000000000f2")
-    annosaurus.observation_boxes = {
-        str(a.observation.uuid): [A],
-        str(b.observation.uuid): [B, "00000000-0000-0000-0000-0000000000ff"],
-    }
+    other = make_association(
+        "00000000-0000-0000-0000-0000000000ff",
+        observation_uuid="00000000-0000-0000-0000-0000000000f2",
+    )
+    annosaurus.track(a, b, other)
 
     assert _ops(annosaurus).plan_delete([a, b]) == {a.observation.uuid}
 

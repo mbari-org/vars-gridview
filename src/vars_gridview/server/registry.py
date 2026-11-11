@@ -8,7 +8,6 @@ authorization check: a user can only touch what their own queries loaded.
 from __future__ import annotations
 
 import threading
-from collections import OrderedDict
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
@@ -39,6 +38,7 @@ class LocalizationRecord:
     recorded_timestamp: datetime | None = None
     video: dict[str, Any] = field(default_factory=dict)
     ancillary: dict[str, Any] = field(default_factory=dict)
+    generation: int = 0
 
     def to_schema(self) -> Localization:
         assoc = self.association
@@ -81,27 +81,40 @@ def _str_or_none(value: object) -> str | None:
 
 
 class ResultRegistry:
-    """Bounded LRU of loaded localizations and their frame sources."""
+    """Localizations and frame sources from a session's recent queries.
 
-    def __init__(self, max_records: int = 60_000) -> None:
-        self._max = max_records
-        self._records: OrderedDict[UUID, LocalizationRecord] = OrderedDict()
+    Only the last ``keep_queries`` result sets are kept, so memory stays
+    proportional to what a user has open (a few tabs), not to how long
+    they have been working.
+    """
+
+    def __init__(self, keep_queries: int = 3) -> None:
+        self._keep = keep_queries
+        self._generation = 0
+        self._records: dict[UUID, LocalizationRecord] = {}
+        self._by_observation: dict[UUID, set[UUID]] = {}
         self._sources: dict[str, FrameSource] = {}
         self._source_refs: dict[str, int] = {}
-        self._counts: OrderedDict[str, int] = OrderedDict()
         self._lock = threading.Lock()
 
-    def add(self, record: LocalizationRecord) -> None:
-        uuid = record.association.uuid
+    def begin_query(self) -> int:
+        """Start a new result set and drop ones older than ``keep_queries``."""
         with self._lock:
-            old = self._records.pop(uuid, None)
-            if old is not None:
-                self._release(old.source)
+            self._generation += 1
+            oldest = self._generation - self._keep + 1
+            for uuid in [u for u, r in self._records.items() if r.generation < oldest]:
+                self._remove(uuid)
+            return self._generation
+
+    def add(self, record: LocalizationRecord) -> None:
+        with self._lock:
+            self._remove(record.association.uuid)
+            uuid = record.association.uuid
             self._records[uuid] = record
+            self._by_observation.setdefault(
+                record.association.observation.uuid, set()
+            ).add(uuid)
             self._retain(record.source)
-            while len(self._records) > self._max:
-                _, evicted = self._records.popitem(last=False)
-                self._release(evicted.source)
 
     def record(self, uuid: UUID) -> LocalizationRecord | None:
         with self._lock:
@@ -120,26 +133,35 @@ class ResultRegistry:
                     found.append(record)
         return found, missing
 
+    def on_observation(self, observation_uuid: UUID) -> list[LocalizationRecord]:
+        """Loaded boxes that belong to one observation (possibly other pages)."""
+        with self._lock:
+            uuids = self._by_observation.get(observation_uuid, set())
+            return [self._records[u] for u in uuids if u in self._records]
+
     def discard(self, uuid: UUID) -> None:
         with self._lock:
-            record = self._records.pop(uuid, None)
-            if record is not None:
-                self._release(record.source)
+            self._remove(uuid)
 
     def source(self, source_id: str) -> FrameSource | None:
         with self._lock:
             return self._sources.get(source_id)
 
-    def cached_count(self, key: str) -> int | None:
+    def __len__(self) -> int:
         with self._lock:
-            return self._counts.get(key)
+            return len(self._records)
 
-    def remember_count(self, key: str, count: int) -> None:
-        with self._lock:
-            self._counts[key] = count
-            self._counts.move_to_end(key)
-            while len(self._counts) > 64:
-                self._counts.popitem(last=False)
+    def _remove(self, uuid: UUID) -> None:
+        record = self._records.pop(uuid, None)
+        if record is None:
+            return
+        observation = record.association.observation.uuid
+        siblings = self._by_observation.get(observation)
+        if siblings is not None:
+            siblings.discard(uuid)
+            if not siblings:
+                del self._by_observation[observation]
+        self._release(record.source)
 
     def _retain(self, source: FrameSource) -> None:
         self._sources[source.id] = source

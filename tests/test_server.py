@@ -253,7 +253,6 @@ def test_move_box_validates_and_saves(world) -> None:
 def test_delete_forgets_localization(world) -> None:
     client = _signed_in(world)
     _query(client, limit=10)
-    world.annosaurus.observation_boxes = {}
 
     plan = client.post(
         "/api/localizations/delete-plan", json={"uuids": [A]}, headers=HEADERS
@@ -327,3 +326,102 @@ def test_box_on_proxy_video_crops_the_right_region(world) -> None:
     image = cv2.imdecode(np.frombuffer(crop.content, np.uint8), 1)
     assert image.shape[:2] == (50, 60)
     assert image.min() > 240
+
+
+def test_edit_does_not_undo_another_users_change(world) -> None:
+    alice = _signed_in(world, "alice")
+    bob = _signed_in(world, "bob")
+    _query(alice, limit=10)
+    _query(bob, limit=10)
+
+    alice.put(
+        f"/api/localizations/{C}/box",
+        json={"x": 100, "y": 100, "width": 30, "height": 40},
+        headers=HEADERS,
+    )
+    body = bob.post(
+        "/api/localizations/verify",
+        json={"uuids": [C], "verified": True},
+        headers=HEADERS,
+    ).json()
+
+    (loc,) = body["updated"]
+    assert loc["box"]["x"] == 100  # Bob's verify kept Alice's move
+    assert loc["verifier"] == "bob"
+    assert '"x": 100' in world.annosaurus.remote[C]["link_value"]
+
+
+def test_box_deleted_elsewhere_is_reported_and_dropped(world) -> None:
+    client = _signed_in(world)
+    _query(client, limit=10)
+    del world.annosaurus.remote[A]
+
+    body = client.post(
+        "/api/localizations/verify",
+        json={"uuids": [A, B], "verified": True},
+        headers=HEADERS,
+    ).json()
+
+    assert body["deleted"] == [A]
+    assert body["failures"][0]["error"] == "Deleted by someone else"
+    assert [loc["uuid"] for loc in body["updated"]] == [B]
+
+
+def test_label_returns_sibling_boxes_of_the_same_observation(world) -> None:
+    shared = "00000000-0000-0000-0000-0000000000aa"
+    world.annosaurus = FakeAnnosaurus(
+        [image_row(A, observation=shared), image_row(B, observation=shared)]
+    )
+    client = _signed_in(world)
+    _query(client, limit=10)
+
+    body = client.post(
+        "/api/localizations/label",
+        json={"uuids": [A], "concept": "Nanomia"},
+        headers=HEADERS,
+    ).json()
+
+    concepts = {loc["uuid"]: loc["concept"] for loc in body["updated"]}
+    assert concepts == {A: "Nanomia", B: "Nanomia"}
+
+
+def test_relabel_across_pages_reaches_the_server(world) -> None:
+    """A and B share an observation but load on different pages."""
+    shared = "00000000-0000-0000-0000-0000000000aa"
+    world.annosaurus = FakeAnnosaurus(
+        [image_row(A, observation=shared), image_row(B, observation=shared)]
+    )
+    client = _signed_in(world)
+    _query(client, limit=1)
+    _query(client, limit=1, offset=1)
+
+    for uuid, concept in ((A, "Nanomia"), (B, "Aegina")):
+        client.post(
+            "/api/localizations/label",
+            json={"uuids": [uuid], "concept": concept},
+            headers=HEADERS,
+        )
+
+    assert world.annosaurus.remote[A]["concept"] == "Aegina"
+
+
+def test_paging_forward_backs_up_by_boxes_that_left_the_results(world) -> None:
+    rows = [image_row(f"00000000-0000-0000-0000-{i:012x}") for i in range(1, 7)]
+    world.annosaurus = FakeAnnosaurus(rows)
+    client = _signed_in(world)
+    _query(client, limit=3)  # rows 1-3; total 6
+    world.annosaurus.rows = rows[2:]  # rows 1 and 2 were relabeled away
+
+    page = _query(client, limit=3, offset=3, previous_total=6)
+
+    assert page["offset"] == 1
+    assert [loc["uuid"][-1] for loc in page["localizations"]] == ["4", "5", "6"]
+
+
+def test_registry_keeps_only_recent_queries(world) -> None:
+    client = _signed_in(world)
+    for _ in range(5):
+        _query(client, limit=10)
+    session = next(iter(client.app.state.sessions._sessions.values()))
+
+    assert len(session.registry) == 3

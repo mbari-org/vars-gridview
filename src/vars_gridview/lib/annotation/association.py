@@ -404,6 +404,18 @@ class BoundingBoxAssociation:
             self._data = copy.deepcopy(snapshot["data"])
             self._dirty_box = snapshot["dirty_box"]
 
+    def load_remote(self, concept: str, to_concept: str, data: dict) -> None:
+        """Replace local state with what the server has now; clears dirty flags.
+
+        Raises:
+            KeyError, ValueError: If *data* is not a valid bounding box.
+        """
+        BoundingBoxAssociation.validate_data(data)
+        self._observation.concept = concept
+        self._to_concept = to_concept
+        self._data = copy.deepcopy(data)
+        self._dirty_concept = self._dirty_part = self._dirty_box = False
+
     @property
     def is_training(self) -> bool:
         """

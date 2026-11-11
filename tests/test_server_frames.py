@@ -72,10 +72,46 @@ def test_frame_cache_evicts_least_recent_over_budget() -> None:
     assert loads == ["a", "b", "c", "b"]
 
 
-def test_failed_load_is_not_cached() -> None:
-    cache = FrameCache(max_bytes=1000)
+def test_failed_load_is_remembered_briefly_then_retried() -> None:
+    now = [0.0]
+    cache = FrameCache(max_bytes=1000, failure_ttl_seconds=10, clock=lambda: now[0])
+    frame = np.zeros((2, 2, 3), np.uint8)
+
     assert cache.get("k", lambda: None) is None
-    assert cache.get("k", lambda: np.zeros((2, 2, 3), np.uint8)) is not None
+    assert cache.get("k", lambda: frame) is None  # still within the TTL
+    now[0] = 11
+    assert cache.get("k", lambda: frame) is not None
+
+
+def test_waiters_on_a_failing_frame_do_not_each_retry() -> None:
+    cache = FrameCache(max_bytes=1000)
+    calls = []
+
+    def load():
+        calls.append(1)
+        time.sleep(0.05)
+
+    threads = [threading.Thread(target=cache.get, args=("k", load)) for _ in range(6)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+
+    assert len(calls) == 1
+
+
+def test_sessions_per_user_are_capped() -> None:
+    now = [0.0]
+    store = SessionStore(ttl_seconds=100, clock=lambda: now[0], per_user=2)
+    first = store.create("kevin", services=None)
+    now[0] = 1
+    second = store.create("kevin", services=None)
+    other = store.create("alice", services=None)
+    now[0] = 2
+    third = store.create("kevin", services=None)
+
+    assert store.get(first.id) is None
+    assert all(store.get(s.id) is s for s in (second, third, other))
 
 
 def test_sessions_expire_after_idle_ttl() -> None:

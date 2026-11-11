@@ -196,12 +196,24 @@ class DemoAnnosaurus:
 
     def get_observation(self, uuid: str) -> _Response:
         with self._lock:
-            boxes = [
-                {"uuid": k, "link_name": "bounding box"}
-                for k, r in self.rows.items()
-                if r["observation_uuid"] == uuid
-            ]
-        return _Response({"associations": boxes})
+            rows = [r for r in self.rows.values() if r["observation_uuid"] == uuid]
+            if not rows:
+                return _Response(None, 404)
+            return _Response(
+                {
+                    "uuid": uuid,
+                    "concept": rows[0]["concept"],
+                    "associations": [
+                        {
+                            "uuid": r["association_uuid"],
+                            "link_name": "bounding box",
+                            "to_concept": r["to_concept"],
+                            "link_value": r["link_value"],
+                        }
+                        for r in rows
+                    ],
+                }
+            )
 
     def get_image_reference(self, uuid: str) -> _Response:
         return _Response(None, 404)

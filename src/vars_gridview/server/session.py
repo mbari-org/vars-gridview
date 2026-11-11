@@ -72,9 +72,13 @@ class SessionStore:
     """In-memory sessions keyed by an unguessable cookie value."""
 
     def __init__(
-        self, ttl_seconds: int, clock: Callable[[], float] = time.monotonic
+        self,
+        ttl_seconds: int,
+        clock: Callable[[], float] = time.monotonic,
+        per_user: int = 3,
     ) -> None:
         self._ttl = ttl_seconds
+        self._per_user = per_user
         self._clock = clock
         self._sessions: dict[str, UserSession] = {}
         self._lock = threading.Lock()
@@ -88,6 +92,14 @@ class SessionStore:
         )
         with self._lock:
             self._expire()
+            # Each sign-in makes a session; keep only a user's most recent
+            # few so lost cookies don't pile up memory until they expire.
+            mine = sorted(
+                (s for s in self._sessions.values() if s.username == username),
+                key=lambda s: s.last_seen,
+            )
+            for old in mine[: max(len(mine) - self._per_user + 1, 0)]:
+                del self._sessions[old.id]
             self._sessions[session.id] = session
         return session
 

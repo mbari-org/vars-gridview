@@ -55,17 +55,51 @@ def make_association(
 
 
 class FakeAnnosaurus:
-    """Records writes; UUIDs in ``fail`` get a 500 on any write."""
+    """Keeps server-side box state; UUIDs in ``fail`` get a 500 on any write."""
 
     def __init__(self, rows: list[dict] | None = None) -> None:
         self.rows = rows or []
         self.fail: set[str] = set()
         self.writes: list[tuple] = []
-        self.observation_boxes: dict[str, list[str]] = {}
+        # association uuid -> observation uuid, concept, to_concept, link_value
+        self.remote: dict[str, dict] = {
+            r["association_uuid"]: {
+                "observation": r["observation_uuid"],
+                "concept": r["concept"],
+                "to_concept": r["to_concept"],
+                "link_value": r["link_value"],
+            }
+            for r in self.rows
+        }
+
+    def track(self, *associations: BoundingBoxAssociation) -> None:
+        """Make the server know these locally built associations."""
+        for a in associations:
+            self.remote[str(a.uuid)] = {
+                "observation": str(a.observation.uuid),
+                "concept": a.concept,
+                "to_concept": a.part,
+                "link_value": json.dumps(a.data),
+            }
 
     def _write(self, kind: str, uuid: str, data=None) -> FakeResponse:
         self.writes.append((kind, uuid, data))
-        return FakeResponse({}, status=500 if uuid in self.fail else 200)
+        if uuid in self.fail:
+            return FakeResponse({}, status=500)
+        if kind == "update_observation":
+            for record in self.remote.values():
+                if record["observation"] == uuid:
+                    record["concept"] = data["concept"]
+        elif kind == "update_association" and uuid in self.remote:
+            self.remote[uuid].update(
+                {k: v for k, v in data.items() if k in ("to_concept", "link_value")}
+            )
+        elif kind == "delete_association":
+            self.remote.pop(uuid, None)
+        elif kind == "delete_observation":
+            for key in [k for k, r in self.remote.items() if r["observation"] == uuid]:
+                del self.remote[key]
+        return FakeResponse({})
 
     def update_observation(self, uuid: str, data: dict) -> FakeResponse:
         return self._write("update_observation", uuid, data)
@@ -80,9 +114,23 @@ class FakeAnnosaurus:
         return self._write("delete_observation", uuid)
 
     def get_observation(self, uuid: str) -> FakeResponse:
-        boxes = self.observation_boxes.get(uuid, [])
+        records = {k: r for k, r in self.remote.items() if r["observation"] == uuid}
+        if not records:
+            return FakeResponse(None, status=404)
         return FakeResponse(
-            {"associations": [{"uuid": b, "link_name": "bounding box"} for b in boxes]}
+            {
+                "uuid": uuid,
+                "concept": next(iter(records.values()))["concept"],
+                "associations": [
+                    {
+                        "uuid": k,
+                        "link_name": "bounding box",
+                        "to_concept": r["to_concept"],
+                        "link_value": r["link_value"],
+                    }
+                    for k, r in records.items()
+                ],
+            }
         )
 
     def get_image_reference(self, uuid: str) -> FakeResponse:
@@ -136,7 +184,7 @@ def image_row(
     return {
         "video_reference_uuid": "00000000-0000-0000-0000-0000000000e1",
         "imaged_moment_uuid": moment,
-        "observation_uuid": observation or association_uuid[:-4] + "0b5e",
+        "observation_uuid": observation or "b5e" + association_uuid[3:],
         "association_uuid": association_uuid,
         "image_reference_uuid": image_reference,
         "video_sequence_name": "Doc Ricketts 1234",

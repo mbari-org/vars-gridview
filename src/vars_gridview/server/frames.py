@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import hashlib
 import threading
+import time
 from collections import OrderedDict
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -45,52 +46,74 @@ class FrameCache:
 
     Many tiles share one frame, so concurrent requests for the same frame
     wait for one fetch instead of each hitting Beholder or the image host.
+    A failed load is remembered briefly so the requests that were waiting
+    on it fail too, instead of each retrying in turn.
     """
 
-    def __init__(self, max_bytes: int) -> None:
+    def __init__(
+        self,
+        max_bytes: int,
+        failure_ttl_seconds: float = 10.0,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
         self._max_bytes = max_bytes
+        self._failure_ttl = failure_ttl_seconds
+        self._clock = clock
         self._frames: OrderedDict[str, np.ndarray] = OrderedDict()
+        self._failed: dict[str, float] = {}
         self._bytes = 0
         self._lock = threading.Lock()
         self._loading: dict[str, threading.Lock] = {}
 
     def get(self, key: str, load: Callable[[], np.ndarray | None]) -> np.ndarray | None:
-        cached = self._lookup(key)
-        if cached is not None:
-            return cached
         with self._lock:
+            hit = self._lookup(key)
+            if hit is not None or self._recently_failed(key):
+                return hit
             key_lock = self._loading.setdefault(key, threading.Lock())
         with key_lock:
-            cached = self._lookup(key)
-            if cached is not None:
-                return cached
+            with self._lock:
+                hit = self._lookup(key)
+                if hit is not None or self._recently_failed(key):
+                    return hit
+            frame = None
             try:
                 frame = load()
             finally:
                 with self._lock:
+                    if frame is None:
+                        self._failed[key] = self._clock()
+                    else:
+                        self._store(key, frame)
                     self._loading.pop(key, None)
-            if frame is not None:
-                self._store(key, frame)
             return frame
+
+    # Callers hold self._lock.
 
     def _lookup(self, key: str) -> np.ndarray | None:
-        with self._lock:
-            frame = self._frames.get(key)
-            if frame is not None:
-                self._frames.move_to_end(key)
-            return frame
+        frame = self._frames.get(key)
+        if frame is not None:
+            self._frames.move_to_end(key)
+        return frame
+
+    def _recently_failed(self, key: str) -> bool:
+        failed_at = self._failed.get(key)
+        if failed_at is None:
+            return False
+        if self._clock() - failed_at < self._failure_ttl:
+            return True
+        del self._failed[key]
+        return False
 
     def _store(self, key: str, frame: np.ndarray) -> None:
-        if frame.nbytes > self._max_bytes:
+        self._failed.pop(key, None)
+        if frame.nbytes > self._max_bytes or key in self._frames:
             return
-        with self._lock:
-            if key in self._frames:
-                return
-            self._frames[key] = frame
-            self._bytes += frame.nbytes
-            while self._bytes > self._max_bytes:
-                _, evicted = self._frames.popitem(last=False)
-                self._bytes -= evicted.nbytes
+        self._frames[key] = frame
+        self._bytes += frame.nbytes
+        while self._bytes > self._max_bytes:
+            _, evicted = self._frames.popitem(last=False)
+            self._bytes -= evicted.nbytes
 
 
 def crop_frame(

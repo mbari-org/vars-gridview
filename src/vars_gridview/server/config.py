@@ -25,6 +25,8 @@ class ServerConfig:
         secure_cookies: Mark the session cookie Secure (set behind HTTPS).
         frame_cache_bytes: Memory budget for decoded frames shared by users.
         max_page_size: Largest page a client may request.
+        image_workers: Threads fetching and cropping frames for all users.
+        sessions_per_user: Signed-in sessions kept per username.
         static_dir: Built web app to serve, or ``None`` for API only.
     """
 
@@ -33,6 +35,8 @@ class ServerConfig:
     secure_cookies: bool = False
     frame_cache_bytes: int = 768 * 1024 * 1024
     max_page_size: int = 20_000
+    image_workers: int = 16
+    sessions_per_user: int = 3
     static_dir: Path | None = None
 
     @classmethod
@@ -48,6 +52,7 @@ class ServerConfig:
             secure_cookies=_bool(env.get("GRIDVIEW_SECURE_COOKIES", "")),
             frame_cache_bytes=int(env.get("GRIDVIEW_FRAME_CACHE_MB", 768)) * 1024**2,
             max_page_size=int(env.get("GRIDVIEW_MAX_PAGE_SIZE", cls.max_page_size)),
+            image_workers=int(env.get("GRIDVIEW_IMAGE_WORKERS", cls.image_workers)),
             static_dir=static_dir if (static_dir / "index.html").exists() else None,
         )
 

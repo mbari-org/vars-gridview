@@ -114,6 +114,16 @@ class AnnotationService:
         response.raise_for_status()
         _log.debug(f"Deleted observation {observation_uuid}")
 
+    def get_observation(self, observation_uuid: UUID) -> dict:
+        """Return the observation as Annosaurus has it now, with associations.
+
+        Raises:
+            requests.HTTPError: On network failure.
+        """
+        response = self._client.get_observation(str(observation_uuid))
+        response.raise_for_status()
+        return response.json()
+
     def get_observation_bounding_box_association_uuids(
         self, observation_uuid: UUID
     ) -> set[UUID]:
@@ -129,9 +139,7 @@ class AnnotationService:
             requests.HTTPError: On network failure.
             ValueError: If an association UUID in the response is malformed.
         """
-        response = self._client.get_observation(str(observation_uuid))
-        response.raise_for_status()
-        observation = response.json()
+        observation = self.get_observation(observation_uuid)
 
         uuids: set[UUID] = set()
         for association in observation.get("associations", []):

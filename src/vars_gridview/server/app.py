@@ -6,8 +6,11 @@ thread pool; the M3 clients they call are blocking.
 
 from __future__ import annotations
 
+import asyncio
 import logging
+import time
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from typing import Annotated
 from uuid import UUID
 
@@ -54,6 +57,9 @@ SESSION_COOKIE = "gridview_session"
 # scripts set it, which blocks cross-site form posts (CSRF).
 CSRF_HEADER = "x-gridview"
 IMAGE_CACHE = "private, max-age=604800, immutable"
+# A frame that has not loaded by then fails, rather than holding a worker
+# while Beholder or the image host is shedding load.
+FRAME_DEADLINE_SECONDS = 20.0
 
 
 def current_session(request: Request) -> UserSession:
@@ -74,8 +80,13 @@ def create_app(
     sessions: SessionStore | None = None,
 ) -> FastAPI:
     config = config or ServerConfig()
-    sessions = sessions or SessionStore(config.session_ttl_seconds)
+    sessions = sessions or SessionStore(
+        config.session_ttl_seconds, per_user=config.sessions_per_user
+    )
     frames = FrameCache(config.frame_cache_bytes)
+    # Frame fetches get their own pool so slow image hosts can't use up the
+    # threads that serve edits and sign-ins.
+    image_pool = ThreadPoolExecutor(config.image_workers, thread_name_prefix="frames")
 
     app = FastAPI(title="VARS GridView", version=__version__, docs_url="/api/docs")
     app.state.sessions = sessions
@@ -113,7 +124,8 @@ def create_app(
             httponly=True,
             samesite="lax",
             secure=config.secure_cookies,
-            max_age=config.session_ttl_seconds,
+            # No max_age: lives until the browser closes; the server's
+            # sliding idle timeout decides when the session ends.
         )
         _log.info("%s signed in (%d active sessions)", body.username, len(sessions))
         return SessionInfo(username=session.username)
@@ -160,7 +172,14 @@ def create_app(
             raise HTTPException(
                 422, f"Page size is limited to {config.max_page_size:,}"
             )
-        return _upstream(run_query, session, body.constraints, body.limit, body.offset)
+        return _upstream(
+            run_query,
+            session,
+            body.constraints,
+            body.limit,
+            body.offset,
+            body.previous_total,
+        )
 
     # Edits
 
@@ -168,26 +187,34 @@ def create_app(
         session: UserSession,
         uuids: list[UUID],
         apply: Callable[[list], BulkResult],
-        *,
-        deleting: bool = False,
     ) -> MutationResult:
         records, missing = session.registry.records(uuids)
-        by_uuid = {r.association.uuid: r for r in records}
         with session.edit_lock:
             result = apply([r.association for r in records])
         failures = [Failure(uuid=u, error=e) for u, e in result.failures.items()]
         failures += [
             Failure(uuid=u, error="Not loaded; run the query again") for u in missing
         ]
-        if deleting:
-            for assoc in result.succeeded:
-                session.registry.discard(assoc.uuid)
-            return MutationResult(
-                deleted=[a.uuid for a in result.succeeded], failures=failures
-            )
-        # Failed ones were rolled back; send them too so the client resyncs.
+        # Deleted here, or found deleted by someone else when reloading.
+        deleted = [r.association.uuid for r in records if r.association.deleted]
+        for uuid in deleted:
+            session.registry.discard(uuid)
+
+        # Send back every edited box, failed ones too (rolled back) so the
+        # client resyncs, plus loaded boxes on the same observations: the
+        # concept lives on the observation, so they changed as well.
+        changed = {r.association.uuid: r for r in records if not r.association.deleted}
+        for record in list(changed.values()):
+            observation = record.association.observation
+            for sibling in session.registry.on_observation(observation.uuid):
+                if sibling.association.deleted:
+                    continue
+                sibling.association.observation.concept = observation.concept
+                changed.setdefault(sibling.association.uuid, sibling)
         return MutationResult(
-            updated=[r.to_schema() for r in by_uuid.values()], failures=failures
+            updated=[r.to_schema() for r in changed.values()],
+            deleted=deleted,
+            failures=failures,
         )
 
     @api.post("/localizations/label")
@@ -260,34 +287,47 @@ def create_app(
             )
             return ops.delete(associations, dangling)
 
-        return _upstream(edit, session, body.uuids, apply, deleting=True)
+        return _upstream(edit, session, body.uuids, apply)
 
     # Images
 
-    def frame_for(session: UserSession, source_id: str):
+    async def run_images(fn, *args):
+        return await asyncio.get_running_loop().run_in_executor(image_pool, fn, *args)
+
+    def load_frame(session: UserSession, source_id: str):
         source = session.registry.source(source_id)
         if source is None:
             raise HTTPException(404, "Unknown frame; run the query again")
         roi = session.services.roi
-        frame = frames.get(
-            source.id,
-            lambda: roi.fetch_full_image(source.url, source.elapsed_time_millis),
-        )
+
+        def fetch():
+            deadline = time.monotonic() + FRAME_DEADLINE_SECONDS
+            return roi.fetch_full_image(
+                source.url,
+                source.elapsed_time_millis,
+                should_cancel=lambda: time.monotonic() > deadline,
+            )
+
+        frame = frames.get(source.id, fetch)
         if frame is None:
             raise HTTPException(502, "Could not load this frame")
         return source, frame
 
-    @api.get("/sources/{source_id}/frame")
-    def frame(source_id: str, session: Session) -> Response:
-        _, image = frame_for(session, source_id)
+    def jpeg(data: bytes) -> Response:
         return Response(
-            encode_jpeg(image, 92),
-            media_type="image/jpeg",
-            headers={"Cache-Control": IMAGE_CACHE},
+            data, media_type="image/jpeg", headers={"Cache-Control": IMAGE_CACHE}
         )
 
+    @api.get("/sources/{source_id}/frame")
+    async def frame(source_id: str, session: Session) -> Response:
+        def render() -> bytes:
+            _, image = load_frame(session, source_id)
+            return encode_jpeg(image, 92)
+
+        return jpeg(await run_images(render))
+
     @api.get("/sources/{source_id}/crop")
-    def crop(
+    async def crop(
         source_id: str,
         session: Session,
         x: Annotated[int, Query(ge=0)],
@@ -296,15 +336,14 @@ def create_app(
         h: Annotated[int, Query(gt=0)],
         max: Annotated[int, Query(ge=16, le=1024)] = 320,
     ) -> Response:
-        source, image = frame_for(session, source_id)
-        roi = crop_frame(image, source, x, y, w, h, max)
-        if roi is None:
-            raise HTTPException(422, "Box is outside the frame")
-        return Response(
-            encode_jpeg(roi),
-            media_type="image/jpeg",
-            headers={"Cache-Control": IMAGE_CACHE},
-        )
+        def render() -> bytes:
+            source, image = load_frame(session, source_id)
+            roi = crop_frame(image, source, x, y, w, h, max)
+            if roi is None:
+                raise HTTPException(422, "Box is outside the frame")
+            return encode_jpeg(roi)
+
+        return jpeg(await run_images(render))
 
     @api.get("/health")
     def health() -> dict:
