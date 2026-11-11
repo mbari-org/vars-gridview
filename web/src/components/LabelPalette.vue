@@ -1,0 +1,299 @@
+<script setup lang="ts">
+import { computed, nextTick, onMounted, ref, watch } from "vue";
+import Icon from "@/components/Icon.vue";
+import { conceptColor } from "@/lib/color";
+import { rankMatches } from "@/lib/fuzzy";
+import { labelOf } from "@/lib/labels";
+import { load, save } from "@/lib/storage";
+import { useEdits } from "@/stores/edits";
+import { useReference } from "@/stores/reference";
+import { useResults } from "@/stores/results";
+import { useSelection } from "@/stores/selection";
+
+const edits = useEdits();
+const reference = useReference();
+const selection = useSelection();
+const results = useResults();
+
+const text = ref("");
+const partText = ref("");
+const part = ref<string | null>(null);
+const active = ref(0);
+const field = ref<"concept" | "part">("concept");
+const conceptInput = ref<HTMLInputElement>();
+const partInput = ref<HTMLInputElement>();
+const list = ref<HTMLElement>();
+const recents = ref<string[]>(load("recentConcepts", []));
+const error = ref("");
+
+onMounted(() => {
+  conceptInput.value?.focus();
+  reference.ensure("concepts").catch((e) => (error.value = e.message));
+  reference.ensure("parts").catch(() => undefined);
+});
+
+/** The selection's current labels, most common first. */
+const current = computed(() => {
+  const counts = new Map<string, number>();
+  for (const uuid of selection.selected) {
+    const l = results.items[uuid];
+    if (l) counts.set(l.concept, (counts.get(l.concept) ?? 0) + 1);
+  }
+  return [...counts.entries()].sort((a, b) => b[1] - a[1]).map(([c]) => c);
+});
+
+const options = computed(() => {
+  if (field.value === "part") {
+    const parts = reference.parts ?? [];
+    return rankMatches(parts, partText.value, 30);
+  }
+  const concepts = reference.concepts ?? [];
+  if (!text.value.trim()) {
+    const seen = new Set<string>();
+    return [...recents.value, ...current.value].filter((c) => !seen.has(c) && seen.add(c)).slice(0, 12);
+  }
+  return rankMatches(concepts, text.value, 40);
+});
+watch(options, () => (active.value = 0));
+watch(active, async () => {
+  await nextTick();
+  list.value?.querySelector(".active")?.scrollIntoView({ block: "nearest" });
+});
+
+function close() {
+  edits.dialog = null;
+}
+
+function apply(concept: string | null) {
+  if (!concept && !part.value) return;
+  if (concept) {
+    recents.value = [concept, ...recents.value.filter((c) => c !== concept)].slice(0, 8);
+    save("recentConcepts", recents.value);
+  }
+  close();
+  edits.label(concept, part.value);
+}
+
+function choose(option: string) {
+  if (field.value === "part") {
+    part.value = option;
+    partText.value = "";
+    field.value = "concept";
+    conceptInput.value?.focus();
+  } else {
+    apply(option);
+  }
+}
+
+function onKey(event: KeyboardEvent) {
+  const n = options.value.length;
+  if (event.key === "ArrowDown") active.value = Math.min(active.value + 1, n - 1);
+  else if (event.key === "ArrowUp") active.value = Math.max(active.value - 1, 0);
+  else if (event.key === "Enter") {
+    const option = options.value[active.value];
+    if (option) choose(option);
+    else if (field.value === "concept" && !text.value.trim() && part.value) apply(null);
+  } else if (event.key === "Tab") {
+    field.value = field.value === "concept" ? "part" : "concept";
+    nextTick(() => (field.value === "part" ? partInput : conceptInput).value?.focus());
+  } else if (event.key === "Escape") close();
+  else return;
+  event.preventDefault();
+}
+</script>
+
+<template>
+  <div class="scrim" @mousedown.self="close">
+    <div class="palette" role="dialog" aria-label="Label boxes" @keydown="onKey">
+      <div class="head">
+        <span>Label {{ selection.count.toLocaleString() }} {{ selection.count === 1 ? "box" : "boxes" }}</span>
+        <span v-if="current.length" class="faint">
+          now {{ current.slice(0, 3).join(", ") }}{{ current.length > 3 ? ", ..." : "" }}
+        </span>
+      </div>
+      <div class="fields">
+        <label class="field concept" :class="{ on: field === 'concept' }">
+          <Icon name="search" class="faint" />
+          <input
+            ref="conceptInput"
+            v-model="text"
+            placeholder="Concept"
+            @focus="field = 'concept'"
+          />
+        </label>
+        <label class="field part" :class="{ on: field === 'part' }">
+          <span class="faint">Part</span>
+          <input
+            ref="partInput"
+            v-model="partText"
+            :placeholder="part ?? 'unchanged'"
+            @focus="field = 'part'"
+          />
+          <button v-if="part" class="clear" title="Leave part unchanged" @click="part = null">
+            <Icon name="x" :size="12" />
+          </button>
+        </label>
+      </div>
+      <p v-if="error" class="error">{{ error }}</p>
+      <ul ref="list" class="options">
+        <li
+          v-if="field === 'concept' && !text.trim() && options.length"
+          class="section faint"
+        >
+          Recent and current
+        </li>
+        <li
+          v-for="(option, i) in options"
+          :key="option"
+          :class="{ active: i === active }"
+          @mouseenter="active = i"
+          @mousedown.prevent="choose(option)"
+        >
+          <span
+            v-if="field === 'concept'"
+            class="dot"
+            :style="{ background: conceptColor(option) }"
+          />
+          <span class="name">{{ option }}</span>
+          <span v-if="field === 'concept' && part" class="faint">{{ labelOf({ concept: option, part }) }}</span>
+        </li>
+        <li v-if="!options.length && (text || partText)" class="none faint">No matches</li>
+        <li v-if="!reference.concepts && !error" class="none faint">
+          <Icon name="spinner" :size="14" /> Loading concepts...
+        </li>
+      </ul>
+      <div class="foot faint">
+        <span><kbd>&uarr;</kbd><kbd>&darr;</kbd> choose</span>
+        <span><kbd>Enter</kbd> apply</span>
+        <span><kbd>Tab</kbd> part</span>
+        <span><kbd>Esc</kbd> cancel</span>
+        <span class="note">Labeling also verifies</span>
+      </div>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.palette {
+  display: flex;
+  flex-direction: column;
+  width: min(560px, calc(100vw - 32px));
+  max-height: 70vh;
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  background: var(--bg-raised);
+  box-shadow: var(--shadow);
+  overflow: hidden;
+}
+.head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 12px 14px 0;
+  font-weight: 600;
+}
+.head .faint {
+  font-weight: 400;
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fields {
+  display: flex;
+  gap: 8px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--line);
+}
+.field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 38px;
+  padding: 0 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--bg-input);
+}
+.field.on {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+.field input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  font-size: 15px;
+}
+.concept {
+  flex: 1;
+}
+.part {
+  width: 190px;
+}
+.part input {
+  font-size: 13px;
+}
+.clear {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--bg-hover);
+  cursor: pointer;
+}
+.options {
+  flex: 1;
+  min-height: 60px;
+  overflow-y: auto;
+  margin: 0;
+  padding: 6px;
+  list-style: none;
+}
+.options li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.options li.active {
+  background: var(--bg-hover);
+}
+.options li.active .name {
+  color: var(--accent-strong);
+}
+.options .section,
+.options .none {
+  cursor: default;
+  font-size: 12px;
+}
+.name {
+  flex: 1;
+}
+.dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+}
+.foot {
+  display: flex;
+  gap: 14px;
+  padding: 8px 14px;
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+}
+.note {
+  margin-left: auto;
+}
+.error {
+  margin: 0;
+  padding: 8px 14px 0;
+  color: var(--danger);
+}
+</style>

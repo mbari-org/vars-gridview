@@ -1,0 +1,84 @@
+<script setup lang="ts">
+import { onMounted, ref } from "vue";
+import { MOD } from "@/lib/keys";
+import { useEdits } from "@/stores/edits";
+
+const edits = useEdits();
+const root = ref<HTMLElement>();
+onMounted(() => root.value?.focus());
+
+const groups: [string, [string, string][]][] = [
+  ["Selecting", [
+    ["Click", "Select one box"],
+    [`${MOD}+Click`, "Add or remove a box"],
+    ["Shift+Click", "Select a range"],
+    ["Arrows", "Move; Shift extends"],
+    ["Space", "Toggle the current box"],
+    [`${MOD}+A`, "Select all shown"],
+    ["Esc", "Clear selection"],
+  ]],
+  ["Editing", [
+    ["L", "Label (double-click a tile too)"],
+    ["V / Shift+V", "Verify / unverify"],
+    ["T / Shift+T", "Mark / unmark for training"],
+    ["A", "Accept: verify and mark for training"],
+    ["Del", "Delete"],
+  ]],
+  ["Navigating", [
+    [`${MOD}+Enter`, "Run query"],
+    ["[ / ]", "Previous / next page"],
+    ["/", "Filter loaded boxes"],
+    ["\\", "Toggle query panel"],
+    ["I", "Toggle inspector"],
+    ["F / Z", "Inspector: whole frame / zoom to box"],
+  ]],
+];
+</script>
+
+<template>
+  <div class="scrim" @mousedown.self="edits.dialog = null">
+    <div
+      ref="root"
+      class="modal wide"
+      role="dialog"
+      aria-label="Keyboard shortcuts"
+      tabindex="-1"
+    >
+      <header>Keyboard shortcuts</header>
+      <div class="body grid">
+        <section v-for="[title, items] in groups" :key="title">
+          <span class="eyebrow">{{ title }}</span>
+          <dl>
+            <template v-for="[keys, what] in items" :key="keys">
+              <dt><kbd>{{ keys }}</kbd></dt>
+              <dd>{{ what }}</dd>
+            </template>
+          </dl>
+        </section>
+      </div>
+      <footer><button class="btn" @click="edits.dialog = null">Close</button></footer>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.wide {
+  width: min(820px, calc(100vw - 32px));
+  outline: none;
+}
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: 18px;
+}
+dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 6px 10px;
+  margin: 8px 0 0;
+}
+dd {
+  margin: 0;
+  color: var(--text);
+}
+</style>

@@ -1,0 +1,139 @@
+<script setup lang="ts">
+import { onBeforeUnmount, onMounted } from "vue";
+import DeleteDialog from "@/components/DeleteDialog.vue";
+import Gallery from "@/components/Gallery.vue";
+import Inspector from "@/components/Inspector.vue";
+import LabelPalette from "@/components/LabelPalette.vue";
+import QueryPanel from "@/components/QueryPanel.vue";
+import SelectionBar from "@/components/SelectionBar.vue";
+import ShortcutsDialog from "@/components/ShortcutsDialog.vue";
+import Toasts from "@/components/Toasts.vue";
+import TopBar from "@/components/TopBar.vue";
+import { isTyping, primaryModifier } from "@/lib/keys";
+import { useEdits } from "@/stores/edits";
+import { useQuery } from "@/stores/query";
+import { useResults } from "@/stores/results";
+import { useSelection } from "@/stores/selection";
+import { useView } from "@/stores/view";
+
+const view = useView();
+const edits = useEdits();
+const selection = useSelection();
+const results = useResults();
+const query = useQuery();
+
+function onKey(event: KeyboardEvent) {
+  const mod = primaryModifier(event);
+  if (mod && event.key === "Enter") {
+    event.preventDefault();
+    query.run();
+    return;
+  }
+  if (edits.dialog && event.key === "Escape") {
+    event.preventDefault();
+    edits.dialog = null;
+    return;
+  }
+  if (edits.dialog || isTyping(event) || event.altKey && !["ArrowLeft", "ArrowRight"].includes(event.key)) {
+    return;
+  }
+  const has = selection.count > 0;
+  const handled = (() => {
+    if (mod && event.key.toLowerCase() === "a") return selection.selectAll(), true;
+    if (mod || event.metaKey || event.ctrlKey) return false;
+    switch (event.key) {
+      case "Escape":
+        return selection.clear(), true;
+      case "l":
+      case "L":
+        return has && ((edits.dialog = { kind: "label" }), true);
+      case "v":
+        return has && (edits.verify(true), true);
+      case "V":
+        return has && (edits.verify(false), true);
+      case "t":
+        return has && (edits.training(true), true);
+      case "T":
+        return has && (edits.training(false), true);
+      case "a":
+        return has && (edits.verifyAndTrain(), true);
+      case "Delete":
+      case "Backspace":
+        return has && (edits.askDelete(), true);
+      case "[":
+        return results.goToPage(results.page - 1), true;
+      case "]":
+        return results.goToPage(results.page + 1), true;
+      case "ArrowLeft":
+      case "ArrowRight":
+        if (!event.altKey) return false;
+        return results.goToPage(results.page + (event.key === "ArrowLeft" ? -1 : 1)), true;
+      case "\\":
+        return (view.queryOpen = !view.queryOpen), true;
+      case "i":
+        return (view.inspectorOpen = !view.inspectorOpen), true;
+      case "/":
+        return document.getElementById("gallery-search")?.focus(), true;
+      case "?":
+        return (edits.dialog = { kind: "shortcuts" }), true;
+      default:
+        return false;
+    }
+  })();
+  if (handled) event.preventDefault();
+}
+
+onMounted(() => window.addEventListener("keydown", onKey));
+onBeforeUnmount(() => window.removeEventListener("keydown", onKey));
+</script>
+
+<template>
+  <div
+    class="workspace"
+    :class="{ 'query-open': view.queryOpen, 'inspector-open': view.inspectorOpen }"
+  >
+    <TopBar class="top" />
+    <QueryPanel v-if="view.queryOpen" class="query" />
+    <Gallery class="gallery" />
+    <Inspector v-if="view.inspectorOpen" class="inspector" />
+    <SelectionBar />
+    <LabelPalette v-if="edits.dialog?.kind === 'label'" />
+    <DeleteDialog v-if="edits.dialog?.kind === 'delete'" />
+    <ShortcutsDialog v-if="edits.dialog?.kind === 'shortcuts'" />
+    <Toasts />
+  </div>
+</template>
+
+<style scoped>
+.workspace {
+  display: grid;
+  grid-template-rows: 48px minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas: "top" "gallery";
+  height: 100%;
+}
+.workspace.query-open {
+  grid-template-columns: 300px minmax(0, 1fr);
+  grid-template-areas: "top top" "query gallery";
+}
+.workspace.inspector-open {
+  grid-template-columns: minmax(0, 1fr) clamp(340px, 28vw, 500px);
+  grid-template-areas: "top top" "gallery inspector";
+}
+.workspace.query-open.inspector-open {
+  grid-template-columns: 300px minmax(0, 1fr) clamp(340px, 28vw, 500px);
+  grid-template-areas: "top top top" "query gallery inspector";
+}
+.top {
+  grid-area: top;
+}
+.query {
+  grid-area: query;
+}
+.gallery {
+  grid-area: gallery;
+}
+.inspector {
+  grid-area: inspector;
+}
+</style>

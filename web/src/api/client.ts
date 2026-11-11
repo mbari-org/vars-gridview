@@ -1,0 +1,126 @@
+import type {
+  Box,
+  Constraint,
+  MutationResult,
+  QueryPage,
+} from "@/api/types";
+
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+type Listener = () => void;
+const unauthorizedListeners = new Set<Listener>();
+
+/** Called whenever the server says the session is gone. */
+export function onUnauthorized(listener: Listener): () => void {
+  unauthorizedListeners.add(listener);
+  return () => unauthorizedListeners.delete(listener);
+}
+
+function detailOf(body: unknown, fallback: string): string {
+  if (body && typeof body === "object" && "detail" in body) {
+    const detail = (body as { detail: unknown }).detail;
+    if (typeof detail === "string") return detail;
+    if (Array.isArray(detail) && detail.length) {
+      return detail.map((d) => d?.msg ?? String(d)).join("; ");
+    }
+  }
+  return fallback;
+}
+
+async function request<T>(
+  method: string,
+  path: string,
+  body?: unknown,
+): Promise<T> {
+  const response = await fetch(`/api${path}`, {
+    method,
+    credentials: "same-origin",
+    headers: {
+      ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+      ...(method === "GET" ? {} : { "X-GridView": "1" }),
+    },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  if (response.status === 204) return undefined as T;
+  const payload = await response.json().catch(() => null);
+  if (!response.ok) {
+    if (response.status === 401 && path !== "/session") {
+      unauthorizedListeners.forEach((listener) => listener());
+    }
+    throw new ApiError(
+      response.status,
+      detailOf(payload, `${response.status} ${response.statusText}`),
+    );
+  }
+  return payload as T;
+}
+
+export const api = {
+  session: () => request<{ username: string }>("GET", "/session"),
+  signIn: (username: string, password: string) =>
+    request<{ username: string }>("POST", "/session", { username, password }),
+  signOut: () => request<void>("DELETE", "/session"),
+
+  concepts: () => request<string[]>("GET", "/kb/concepts"),
+  parts: () => request<string[]>("GET", "/kb/parts"),
+  descendants: (concept: string) =>
+    request<string[]>(
+      "GET",
+      `/kb/concepts/${encodeURIComponent(concept)}/descendants`,
+    ),
+  videoSequences: () => request<string[]>("GET", "/video-sequences"),
+  users: () => request<string[]>("GET", "/users"),
+
+  query: (constraints: Constraint[], limit: number, offset: number) =>
+    request<QueryPage>("POST", "/query", { constraints, limit, offset }),
+
+  label: (uuids: string[], concept: string | null, part: string | null) =>
+    request<MutationResult>("POST", "/localizations/label", {
+      uuids,
+      concept,
+      part,
+    }),
+  verify: (uuids: string[], verified: boolean) =>
+    request<MutationResult>("POST", "/localizations/verify", {
+      uuids,
+      verified,
+    }),
+  training: (uuids: string[], training: boolean) =>
+    request<MutationResult>("POST", "/localizations/training", {
+      uuids,
+      training,
+    }),
+  verifyAndTrain: (uuids: string[]) =>
+    request<MutationResult>("POST", "/localizations/verify-train", { uuids }),
+  moveBox: (uuid: string, box: Box) =>
+    request<MutationResult>("PUT", `/localizations/${uuid}/box`, box),
+  deletePlan: (uuids: string[]) =>
+    request<{ dangling_observations: number }>(
+      "POST",
+      "/localizations/delete-plan",
+      { uuids },
+    ),
+  delete: (uuids: string[], deleteDanglingObservations: boolean) =>
+    request<MutationResult>("POST", "/localizations/delete", {
+      uuids,
+      delete_dangling_observations: deleteDanglingObservations,
+    }),
+};
+
+/** Crop URL; *size* is bucketed so the browser cache gets reused. */
+export function cropUrl(sourceId: string, box: Box, size: number): string {
+  const bucket = size <= 160 ? 160 : size <= 320 ? 320 : 640;
+  const q = `x=${box.x}&y=${box.y}&w=${box.width}&h=${box.height}&max=${bucket}`;
+  return `/api/sources/${sourceId}/crop?${q}`;
+}
+
+export function frameUrl(sourceId: string): string {
+  return `/api/sources/${sourceId}/frame`;
+}

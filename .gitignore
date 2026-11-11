@@ -5,3 +5,5 @@ logs/
 build/
 dist/
 uv.lock
+# Built web app (npm run build in web/)
+src/vars_gridview/server/static/
