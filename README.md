@@ -82,6 +82,7 @@ Put it behind HTTPS. Sessions live in memory, so run a single process; restartin
 | `GRIDVIEW_SESSION_TTL_SECONDS` | `43200` | Idle time before a session expires |
 | `GRIDVIEW_FRAME_CACHE_MB` | `768` | Memory for decoded frames shared by all users |
 | `GRIDVIEW_MAX_PAGE_SIZE` | `20000` | Largest page a client may request |
+| `GRIDVIEW_IMAGE_WORKERS` | `16` | Threads fetching and cropping frames for all users |
 | `GRIDVIEW_STATIC_DIR` | packaged build | Serve a different web build |
 
 Not in the web version yet: similarity sort with embeddings, image-based sorts (sharpness, hue), and opening a box in a video player.
