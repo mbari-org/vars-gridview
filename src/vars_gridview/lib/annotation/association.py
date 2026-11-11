@@ -195,7 +195,14 @@ class BoundingBoxAssociation:
         Returns:
             Optional[UUID]: The image reference UUID, or None if not present.
         """
-        return self._data.get("image_reference_uuid", None)
+        value = self._data.get("image_reference_uuid")
+        if not value:
+            return None
+        # Stored as a string in the box JSON; callers key maps by UUID.
+        try:
+            return UUID(str(value))
+        except ValueError:
+            return None
 
     @property
     def observation(self) -> Observation:

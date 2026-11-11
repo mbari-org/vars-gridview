@@ -161,7 +161,7 @@ class ImageReferenceUUIDSort(SortMethod):
 
     @staticmethod
     def key(rect: SortableTile) -> str:
-        return rect.association.image_reference_uuid or ""
+        return str(rect.association.image_reference_uuid or "")
 
 
 class LabelSort(SortMethod):

@@ -63,3 +63,26 @@ def test_localization_store_maps_metadata_and_extracts_bounding_boxes():
     group = next(iter(store.association_groups.values()))
     assert len(group) == 1
     assert str(group[0].uuid) == "44444444-4444-4444-4444-444444444444"
+
+
+def test_image_boxes_find_their_url_without_an_extra_lookup() -> None:
+    """The box JSON holds the image reference as a string; the URL map is
+    keyed by UUID. They must match, or every image costs a request."""
+    from uuid import UUID
+
+    from vars_gridview.lib.annotation.association import BoundingBoxAssociation
+    from vars_gridview.lib.annotation.observation import Observation
+
+    ref = "00000000-0000-0000-0000-0000000000d1"
+    observation = Observation(
+        uuid=UUID(int=1),
+        concept="Aegina",
+        observer="x",
+        group="ROV",
+        imaged_moment_uuid=UUID(int=2),
+    )
+    box = {"x": 0, "y": 0, "width": 1, "height": 1, "image_reference_uuid": ref}
+    association = BoundingBoxAssociation(UUID(int=3), box, observation, "self")
+
+    assert association.image_reference_uuid == UUID(ref)
+    assert {UUID(ref): "https://x/a.png"}.get(association.image_reference_uuid)
