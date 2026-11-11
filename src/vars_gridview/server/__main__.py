@@ -16,12 +16,24 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8000)
     parser.add_argument("--log-level", default="info")
+    parser.add_argument(
+        "--demo",
+        action="store_true",
+        help="serve synthetic data instead of VARS; any login works",
+    )
     args = parser.parse_args(argv)
 
     logging.basicConfig(level=args.log_level.upper())
     # Sessions live in memory, so this must stay a single process.
+    config = ServerConfig.from_env()
+    if args.demo:
+        from vars_gridview.server.demo import demo_login
+
+        app = create_app(config, login=demo_login())
+    else:
+        app = create_app(config)
     uvicorn.run(
-        create_app(ServerConfig.from_env()),
+        app,
         host=args.host,
         port=args.port,
         log_level=args.log_level,
