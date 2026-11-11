@@ -438,7 +438,9 @@ def test_label_can_be_undone_and_redone(world) -> None:
     client = _signed_in(world)
     _query(client, limit=10)
 
-    done = _post(client, "/api/localizations/label", {"uuids": [A], "concept": "Nanomia"})
+    done = _post(
+        client, "/api/localizations/label", {"uuids": [A], "concept": "Nanomia"}
+    )
     assert done["change"]
 
     undone = _post(client, f"/api/history/{done['change']}/undo")
@@ -497,7 +499,9 @@ def test_deleted_box_comes_back_on_undo_and_goes_again_on_redo(world) -> None:
     assert world.annosaurus.box(new)["x"] == 10
 
     # The restored box is editable like any loaded one.
-    verified = _post(client, "/api/localizations/verify", {"uuids": [new], "verified": True})
+    verified = _post(
+        client, "/api/localizations/verify", {"uuids": [new], "verified": True}
+    )
     assert verified["failures"] == []
 
     redone = _post(client, f"/api/history/{done['change']}/redo")

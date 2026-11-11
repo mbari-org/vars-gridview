@@ -46,7 +46,7 @@ class _FakeAnnosaurusClient:
                             "uuid": "22222222-2222-2222-2222-222222222222",
                             "link_name": "comment",
                         },
-                    ]
+                    ],
                 }
 
         return _ObsResponse()

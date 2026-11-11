@@ -173,7 +173,10 @@ def test_no_op_edits_record_no_steps() -> None:
 
 def test_undo_skips_boxes_changed_by_someone_else() -> None:
     annosaurus = FakeAnnosaurus()
-    a, b = make_association(A), make_association(B, observation_uuid=str(UUID(int=0xB2)))
+    a, b = (
+        make_association(A),
+        make_association(B, observation_uuid=str(UUID(int=0xB2))),
+    )
     annosaurus.track(a, b)
     ops = _ops(annosaurus)
     done = ops.set_training([a, b], True)
@@ -205,7 +208,12 @@ def test_delete_is_one_request_and_undelete_restores_the_box() -> None:
 
     new = restored.restored[UUID(A)]
     assert str(new.uuid) in annosaurus.associations
-    assert annosaurus.box(str(new.uuid)) == {"x": 10, "y": 20, "width": 30, "height": 40}
+    assert annosaurus.box(str(new.uuid)) == {
+        "x": 10,
+        "y": 20,
+        "width": 30,
+        "height": 40,
+    }
     assert new.observation.uuid == UUID(obs)
 
 
@@ -224,7 +232,9 @@ def test_undelete_brings_a_whole_observation_back_with_its_uuids() -> None:
 
     assert restored.failures == {}
     assert restored.restored[UUID(A)].uuid == UUID(A)
-    assert annosaurus.observations[obs]["observation_timestamp"] == "2023-03-03T03:03:03Z"
+    assert (
+        annosaurus.observations[obs]["observation_timestamp"] == "2023-03-03T03:03:03Z"
+    )
     assert annosaurus.concept_of(A) == "Aegina"
 
 
