@@ -15,6 +15,7 @@ const groups: [string, [string, string][]][] = [
     ["Arrows", "Move; Shift extends"],
     ["Space", "Toggle the current box"],
     [`${MOD}+A`, "Select all shown"],
+    ["Click a frame", "Select every box on it"],
     ["Esc", "Clear selection"],
   ]],
   ["Editing", [
@@ -32,7 +33,10 @@ const groups: [string, [string, string][]][] = [
     ["/", "Filter loaded boxes"],
     ["\\", "Toggle query panel"],
     ["I", "Toggle inspector"],
-    ["F / Z", "Inspector: whole frame / zoom to box"],
+    ["G", "Show boxes or frames"],
+    ["J / K", "Next / previous frame"],
+    ["F / Z", "Stage: whole frame / zoom to box"],
+    ["B", "Stage: draw new boxes"],
   ]],
 ];
 </script>

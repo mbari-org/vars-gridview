@@ -69,6 +69,12 @@ function onKey(event: KeyboardEvent) {
       case "ArrowRight":
         if (!event.altKey) return false;
         return results.step(event.key === "ArrowLeft" ? -1 : 1), true;
+      case "g":
+        return (view.groupBy = view.groupBy === "box" ? "frame" : "box"), true;
+      case "j":
+        return selection.stepFrame(1), true;
+      case "k":
+        return selection.stepFrame(-1), true;
       case "\\":
         return (view.queryOpen = !view.queryOpen), true;
       case "i":
@@ -103,13 +109,14 @@ onBeforeUnmount(() => {
   <div
     class="workspace"
     :class="{ 'query-open': view.queryOpen, 'inspector-open': view.inspectorOpen }"
+    :style="{ '--inspector-width': `min(${view.inspectorWidth}px, calc(100vw - ${view.queryOpen ? 540 : 240}px))` }"
   >
     <TopBar class="top" />
     <QueryPanel v-if="view.queryOpen" class="query" />
     <Gallery class="gallery" />
     <Inspector v-if="view.inspectorOpen" class="inspector" />
     <SelectionBar />
-    <LabelPalette v-if="edits.dialog?.kind === 'label'" />
+    <LabelPalette v-if="edits.dialog?.kind === 'label' || edits.dialog?.kind === 'create'" />
     <DeleteDialog v-if="edits.dialog?.kind === 'delete'" />
     <ShortcutsDialog v-if="edits.dialog?.kind === 'shortcuts'" />
     <SkippedDialog v-if="edits.dialog?.kind === 'skipped'" />
@@ -130,11 +137,11 @@ onBeforeUnmount(() => {
   grid-template-areas: "top top" "query gallery";
 }
 .workspace.inspector-open {
-  grid-template-columns: minmax(0, 1fr) clamp(340px, 28vw, 500px);
+  grid-template-columns: minmax(0, 1fr) var(--inspector-width);
   grid-template-areas: "top top" "gallery inspector";
 }
 .workspace.query-open.inspector-open {
-  grid-template-columns: 300px minmax(0, 1fr) clamp(340px, 28vw, 500px);
+  grid-template-columns: 300px minmax(0, 1fr) var(--inspector-width);
   grid-template-areas: "top top top" "query gallery inspector";
 }
 .top {

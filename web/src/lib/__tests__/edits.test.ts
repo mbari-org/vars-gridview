@@ -2,6 +2,7 @@ import { createPinia, setActivePinia } from "pinia";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { Localization } from "@/api/types";
 import * as P from "@/lib/predict";
+import { emptySelection, selectGroup } from "@/lib/selection";
 import { useResults } from "@/stores/results";
 
 function loc(uuid: string, extra: Partial<Localization> = {}): Localization {
@@ -90,11 +91,64 @@ describe("results store edits", () => {
     const results = seeded();
     const keepVerified = (l: Localization) => ({ ...l, verifier: "kevin" });
     results.apply(
-      { updated: [loc("a", { training: true })], deleted: ["c"], restored: [], failures: [], concept_remapped: null, change: null },
+      { created: [], updated: [loc("a", { training: true })], deleted: ["c"], restored: [], failures: [], concept_remapped: null, change: null },
       keepVerified,
     );
     expect(results.items.a.training).toBe(true);
     expect(results.items.a.verifier).toBe("kevin");
     expect(results.order).toEqual(["a", "b", "d"]);
+  });
+});
+
+describe("off-page boxes", () => {
+  beforeEach(() => setActivePinia(createPinia()));
+
+  it("never count toward the page, and come back where they were", () => {
+    const results = useResults();
+    results.items = { a: loc("a"), b: loc("b") };
+    results.order = ["a", "b"];
+    results.total = 2;
+    results.addContext([loc("x", { source_id: "s" })]);
+    expect(results.list.map((l) => l.uuid)).toEqual(["a", "b"]);
+    expect(results.onSameFrame("s").map((l) => l.uuid)).toEqual(["a", "b", "x"]);
+
+    const removed = results.remove(["x", "a"]);
+    expect(results.total).toBe(1);
+    results.reinsert(removed);
+    expect(results.order).toEqual(["a", "b"]);
+    expect(results.items.x).toBeDefined();
+    expect(results.total).toBe(2);
+  });
+});
+
+describe("frame selection", () => {
+  const groups = [["a", "b"], ["c"], ["d", "e"]];
+
+  it("a click selects every box on the frame", () => {
+    const s = selectGroup(emptySelection(), groups, 2, "none");
+    expect([...s.selected]).toEqual(["d", "e"]);
+    expect(s.focus).toBe("d");
+  });
+
+  it("toggle adds a frame, or removes it when it is all selected", () => {
+    let s = selectGroup(emptySelection(), groups, 0, "none");
+    s = selectGroup(s, groups, 1, "toggle");
+    expect([...s.selected].sort()).toEqual(["a", "b", "c"]);
+    s = selectGroup(s, groups, 0, "toggle");
+    expect([...s.selected]).toEqual(["c"]);
+  });
+
+  it("shift selects every frame between", () => {
+    let s = selectGroup(emptySelection(), groups, 0, "none");
+    s = selectGroup(s, groups, 2, "range");
+    expect(s.selected.size).toBe(5);
+  });
+});
+
+describe("drawing", () => {
+  it("spans the corners in any order and stays on the frame", async () => {
+    const { boxFromCorners } = await import("@/lib/boxes");
+    expect(boxFromCorners([50, 40], [10.4, 20.6], 100, 100)).toEqual({ x: 10, y: 21, width: 40, height: 19 });
+    expect(boxFromCorners([-5, -5], [120, 30], 100, 100)).toEqual({ x: 0, y: 0, width: 100, height: 30 });
   });
 });

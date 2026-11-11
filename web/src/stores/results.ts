@@ -3,13 +3,19 @@ import { computed, ref, shallowRef } from "vue";
 import { api } from "@/api/client";
 import type { Constraint, Localization, MutationResult, SkippedBox } from "@/api/types";
 
-/** A box taken out of the page, and where it was. */
+/** A box taken away, and where it was (-1: on a frame, not in the page). */
 export interface Removed {
   loc: Localization;
   index: number;
 }
 
-/** The loaded page of localizations and how it was fetched. */
+/**
+ * The loaded page of localizations and how it was fetched.
+ *
+ * `items` holds every box the app knows: the page's (listed in `order`)
+ * plus others on frames that were opened, which the stage shows and edits
+ * but which never count toward the page.
+ */
 export const useResults = defineStore("results", () => {
   const items = shallowRef<Record<string, Localization>>({});
   const order = shallowRef<string[]>([]);
@@ -38,6 +44,19 @@ export const useResults = defineStore("results", () => {
       : 0,
   );
   const list = computed(() => order.value.map((u) => items.value[u]).filter(Boolean));
+  const inPage = computed(() => new Set(order.value));
+  /** Every known box by frame, page boxes first, each in page order. */
+  const byFrame = computed(() => {
+    const map = new Map<string, Localization[]>();
+    const add = (loc: Localization) => {
+      const list = map.get(loc.source_id);
+      if (list) list.push(loc);
+      else map.set(loc.source_id, [loc]);
+    };
+    for (const loc of list.value) add(loc);
+    for (const loc of Object.values(items.value)) if (!inPage.value.has(loc.uuid)) add(loc);
+    return map;
+  });
 
   /** Load a page; a newer call wins if they overlap. */
   async function load(next: Constraint[], pageSize: number, start = 0, previousTotal?: number) {
@@ -107,20 +126,31 @@ export const useResults = defineStore("results", () => {
     items.value = next;
   }
 
-  /** Take boxes off the page; returns them with their positions. */
+  /** Add boxes seen on a frame; page boxes among them are refreshed. */
+  function addContext(locs: Localization[]) {
+    if (!locs.length) return;
+    const next = { ...items.value };
+    for (const loc of locs) next[loc.uuid] = loc;
+    items.value = next;
+  }
+
+  /** Take boxes away; returns them with their positions. */
   function remove(uuids: Iterable<string>): Removed[] {
     const gone = new Set([...uuids].filter((u) => items.value[u]));
     if (!gone.size) return [];
-    const removed: Removed[] = [];
-    order.value.forEach((u, index) => {
-      if (gone.has(u)) removed.push({ loc: items.value[u], index });
-    });
+    const positions = new Map(order.value.map((u, i) => [u, i]));
+    const removed: Removed[] = [...gone]
+      .map((u) => ({ loc: items.value[u], index: positions.get(u) ?? -1 }))
+      .sort((a, b) => a.index - b.index);
+    const fromPage = removed.filter((r) => r.index >= 0).length;
     const next = { ...items.value };
     for (const uuid of gone) delete next[uuid];
     items.value = next;
-    order.value = order.value.filter((u) => !gone.has(u));
-    total.value = Math.max(0, total.value - gone.size);
-    removedHere += gone.size;
+    if (fromPage) {
+      order.value = order.value.filter((u) => !gone.has(u));
+      total.value = Math.max(0, total.value - fromPage);
+      removedHere += fromPage;
+    }
     return removed;
   }
 
@@ -130,19 +160,22 @@ export const useResults = defineStore("results", () => {
     if (!back.length) return;
     const next = { ...items.value };
     const nextOrder = [...order.value];
+    let toPage = 0;
     for (const { loc, index } of [...back].sort((a, b) => a.index - b.index)) {
       next[loc.uuid] = loc;
+      if (index < 0) continue;
       nextOrder.splice(Math.min(index, nextOrder.length), 0, loc.uuid);
+      toPage++;
     }
     items.value = next;
     order.value = nextOrder;
-    total.value += back.length;
-    removedHere -= back.length;
+    total.value += toPage;
+    removedHere -= toPage;
   }
 
   /** Swap a box for its restored copy, which may have a new UUID. */
   function replace(previous: string, loc: Localization) {
-    if (!items.value[previous]) return;
+    if (!items.value[previous]) return addContext([loc]);
     const next = { ...items.value };
     delete next[previous];
     next[loc.uuid] = loc;
@@ -155,6 +188,7 @@ export const useResults = defineStore("results", () => {
    * keep their predicted look on boxes this reply touches.
    */
   function apply(result: MutationResult, adjust: (loc: Localization) => Localization = (l) => l) {
+    if (result.created.length) addContext(result.created.map(adjust));
     for (const { previous_uuid, localization } of result.restored) {
       replace(previous_uuid, adjust(localization));
     }
@@ -162,13 +196,14 @@ export const useResults = defineStore("results", () => {
     if (result.deleted.length) remove(result.deleted);
   }
 
-  /** Other boxes drawn on the same frame. */
+  /** Every known box on a frame, page and otherwise. */
   function onSameFrame(sourceId: string): Localization[] {
-    return list.value.filter((l) => l.source_id === sourceId);
+    return byFrame.value.get(sourceId) ?? [];
   }
 
   return {
     items, order, list, total, offset, limit, skipped, skippedBoxes, loading, error, hasQueried, resultSet,
-    page, pages, load, reload, step, apply, patch, remove, reinsert, replace, onSameFrame, clear,
+    inPage, page, pages, load, reload, step, apply, patch, addContext, remove, reinsert, replace,
+    onSameFrame, clear,
   };
 });

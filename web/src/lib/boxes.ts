@@ -87,3 +87,19 @@ export function zoomAt(view: Rect, factor: number, px: number, py: number): Rect
 export function sameBox(a: Box, b: Box): boolean {
   return a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
 }
+
+/** The box spanned by two corners (any order), clipped to the frame, in whole pixels. */
+export function boxFromCorners(
+  a: [number, number],
+  b: [number, number],
+  frameW: number,
+  frameH: number,
+): Box {
+  const clampX = (v: number) => Math.min(Math.max(v, 0), frameW);
+  const clampY = (v: number) => Math.min(Math.max(v, 0), frameH);
+  const x0 = Math.round(clampX(Math.min(a[0], b[0])));
+  const y0 = Math.round(clampY(Math.min(a[1], b[1])));
+  const x1 = Math.round(clampX(Math.max(a[0], b[0])));
+  const y1 = Math.round(clampY(Math.max(a[1], b[1])));
+  return { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
+}

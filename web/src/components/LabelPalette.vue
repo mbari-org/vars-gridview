@@ -35,10 +35,12 @@ onMounted(() => {
 /** The selection's current labels, most common first. */
 const current = computed(() => {
   const counts = new Map<string, number>();
-  for (const uuid of selection.selected) {
-    const l = results.items[uuid];
-    if (l) counts.set(l.concept, (counts.get(l.concept) ?? 0) + 1);
-  }
+  // A new box: what is already on its frame is the likeliest label.
+  const boxes =
+    edits.dialog?.kind === "create"
+      ? results.onSameFrame(edits.dialog.sourceId)
+      : [...selection.selected].map((u) => results.items[u]).filter(Boolean);
+  for (const l of boxes) counts.set(l.concept, (counts.get(l.concept) ?? 0) + 1);
   return [...counts.entries()].sort((a, b) => b[1] - a[1]).map(([c]) => c);
 });
 
@@ -64,8 +66,21 @@ function close() {
   edits.dialog = null;
 }
 
+/** Naming a box just drawn on the stage, rather than relabeling. */
+const creating = computed(() => (edits.dialog?.kind === "create" ? edits.dialog : null));
+
 function apply(concept: string | null) {
   if (!concept && !part.value) return;
+  const drawn = creating.value;
+  if (drawn) {
+    // A new box needs a concept; the part is optional.
+    if (!concept) return;
+    recents.value = [concept, ...recents.value.filter((c) => c !== concept)].slice(0, 8);
+    save("recentConcepts", recents.value);
+    close();
+    edits.create(drawn.sourceId, drawn.box, concept, part.value);
+    return;
+  }
   if (concept) {
     recents.value = [concept, ...recents.value.filter((c) => c !== concept)].slice(0, 8);
     save("recentConcepts", recents.value);
@@ -104,10 +119,18 @@ function onKey(event: KeyboardEvent) {
 
 <template>
   <div class="scrim" @mousedown.self="close">
-    <div class="palette" role="dialog" aria-label="Label boxes" @keydown="onKey">
+    <div
+      class="palette"
+      role="dialog"
+      :aria-label="creating ? 'Name the new box' : 'Label boxes'"
+      @keydown="onKey"
+    >
       <div class="head">
-        <span>Label {{ selection.count.toLocaleString() }} {{ selection.count === 1 ? "box" : "boxes" }}</span>
-        <span v-if="current.length" class="faint">
+        <span v-if="creating">
+          New box <span class="faint mono">{{ creating.box.width }} x {{ creating.box.height }}</span>
+        </span>
+        <span v-else>Label {{ selection.count.toLocaleString() }} {{ selection.count === 1 ? "box" : "boxes" }}</span>
+        <span v-if="current.length && !creating" class="faint">
           now {{ current.slice(0, 3).join(", ") }}{{ current.length > 3 ? ", ..." : "" }}
         </span>
       </div>
@@ -126,7 +149,7 @@ function onKey(event: KeyboardEvent) {
           <input
             ref="partInput"
             v-model="partText"
-            :placeholder="part ?? 'unchanged'"
+            :placeholder="part ?? (creating ? 'self' : 'unchanged')"
             @focus="field = 'part'"
           />
           <button v-if="part" class="clear" title="Leave part unchanged" @click="part = null">
@@ -167,7 +190,7 @@ function onKey(event: KeyboardEvent) {
         <span><kbd>Enter</kbd> apply</span>
         <span><kbd>Tab</kbd> part</span>
         <span><kbd>Esc</kbd> cancel</span>
-        <span class="note">Labeling also verifies</span>
+        <span class="note">{{ creating ? "Saved as verified by you" : "Labeling also verifies" }}</span>
       </div>
     </div>
   </div>

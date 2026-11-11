@@ -74,3 +74,36 @@ export function step(
   }[key];
   return next >= 0 && next < count ? next : null;
 }
+
+/**
+ * Apply a click on group *index* (a frame: all its boxes at once).
+ * A group counts as selected when every box in it is.
+ */
+export function selectGroup(
+  state: SelectionState,
+  groups: string[][],
+  index: number,
+  modifier: Modifier,
+): SelectionState {
+  const boxes = groups[index];
+  if (!boxes?.length) return state;
+  const first = boxes[0];
+  if (modifier === "toggle") {
+    const selected = new Set(state.selected);
+    const all = boxes.every((u) => selected.has(u));
+    for (const u of boxes) {
+      if (all) selected.delete(u);
+      else selected.add(u);
+    }
+    return { selected, anchor: first, focus: first };
+  }
+  const anchorIndex = state.anchor ? groups.findIndex((g) => g.includes(state.anchor!)) : -1;
+  if ((modifier === "range" || modifier === "range-add") && anchorIndex >= 0) {
+    const [lo, hi] = [Math.min(anchorIndex, index), Math.max(anchorIndex, index)];
+    const range = groups.slice(lo, hi + 1).flat();
+    const selected =
+      modifier === "range-add" ? new Set([...state.selected, ...range]) : new Set(range);
+    return { selected, anchor: state.anchor, focus: first };
+  }
+  return { selected: new Set(boxes), anchor: first, focus: first };
+}

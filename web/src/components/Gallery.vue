@@ -1,19 +1,41 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import Icon from "@/components/Icon.vue";
+import FrameTile from "@/components/FrameTile.vue";
+import Tile from "@/components/Tile.vue";
 import TileGrid from "@/components/TileGrid.vue";
+import type { Modifier } from "@/lib/selection";
 import { MOD } from "@/lib/keys";
 import { plural } from "@/lib/labels";
 import { SORT_OPTIONS, type StatusFilter } from "@/lib/view";
 import { useEdits } from "@/stores/edits";
 import { useQuery } from "@/stores/query";
 import { useResults } from "@/stores/results";
+import { useSelection } from "@/stores/selection";
 import { useView } from "@/stores/view";
 
 const view = useView();
 const results = useResults();
 const query = useQuery();
 const edits = useEdits();
+const selection = useSelection();
+
+const frameKeys = computed(() => view.frames.map((f) => f.sourceId));
+const framesById = computed(() => new Map(view.frames.map((f) => [f.sourceId, f])));
+
+function onBox(uuid: string, modifier: Modifier | "focus") {
+  if (modifier === "focus") selection.focusOnly(uuid);
+  else selection.click(uuid, modifier);
+}
+
+function onFrame(sourceId: string, modifier: Modifier | "focus") {
+  const first = framesById.value.get(sourceId)?.boxes[0];
+  if (modifier === "focus") {
+    if (first) selection.focusOnly(first.uuid);
+  } else {
+    selection.clickFrame(sourceId, modifier);
+  }
+}
 
 const counts = computed(() => {
   let verified = 0;
@@ -46,6 +68,15 @@ const STATUS: { id: StatusFilter; label: string; count?: keyof typeof counts.val
         >
           {{ option.label }}
           <span v-if="option.count !== undefined" class="n">{{ counts[option.count] }}</span>
+        </button>
+      </div>
+      <div class="segmented group" role="group" aria-label="Show as">
+        <button :class="{ on: view.groupBy === 'box' }" title="One tile per box (G)" @click="view.groupBy = 'box'">
+          <Icon name="grid" :size="14" /> Boxes
+        </button>
+        <button :class="{ on: view.groupBy === 'frame' }" title="One tile per frame (G)" @click="view.groupBy = 'frame'">
+          <Icon name="image" :size="14" /> Frames
+          <span class="n">{{ view.frames.length }}</span>
         </button>
       </div>
       <label class="search">
@@ -84,7 +115,43 @@ const STATUS: { id: StatusFilter; label: string; count?: keyof typeof counts.val
     </div>
 
     <div class="body">
-      <TileGrid v-if="view.visible.length" :items="view.visible" :tile-size="view.tileSize" />
+      <TileGrid
+        v-if="view.visible.length && view.groupBy === 'box'"
+        :keys="view.visibleIds"
+        :tile-size="view.tileSize"
+        :focus-key="selection.focus"
+        @activate="onBox"
+        @open="edits.dialog = { kind: 'label' }"
+      >
+        <template #default="{ itemKey, width }">
+          <Tile
+            :loc="results.items[itemKey]"
+            :size="width"
+            :selected="selection.selected.has(itemKey)"
+            :focused="selection.focus === itemKey"
+            :pending="edits.pending.has(itemKey)"
+          />
+        </template>
+      </TileGrid>
+      <TileGrid
+        v-else-if="view.visible.length"
+        :keys="frameKeys"
+        :tile-size="Math.round(view.tileSize * 1.6)"
+        :ratio="0.62"
+        :focus-key="selection.focused?.source_id ?? null"
+        @activate="onFrame"
+        @open="edits.dialog = { kind: 'label' }"
+      >
+        <template #default="{ itemKey, width }">
+          <FrameTile
+            :group="framesById.get(itemKey)!"
+            :width="width"
+            :selected="selection.selected"
+            :focused="selection.focused?.source_id === itemKey"
+            :pending="edits.pending"
+          />
+        </template>
+      </TileGrid>
       <div v-else-if="results.loading" class="empty">
         <Icon name="spinner" :size="22" />
         <p>Loading boxes...</p>
@@ -138,6 +205,11 @@ const STATUS: { id: StatusFilter; label: string; count?: keyof typeof counts.val
   gap: 8px;
   padding: 8px 16px;
   border-bottom: 1px solid var(--line);
+}
+.group button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
 }
 .n {
   margin-left: 3px;

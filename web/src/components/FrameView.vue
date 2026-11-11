@@ -4,6 +4,7 @@ import { frameUrl } from "@/api/client";
 import type { Box, Localization } from "@/api/types";
 import Icon from "@/components/Icon.vue";
 import {
+  boxFromCorners,
   HANDLE_CURSOR,
   HANDLES,
   handlePoint,
@@ -16,32 +17,66 @@ import {
   type Rect,
 } from "@/lib/boxes";
 import { conceptColor } from "@/lib/color";
-import { isTyping } from "@/lib/keys";
-import { labelOf } from "@/lib/labels";
+import { isTyping, primaryModifier } from "@/lib/keys";
+import { labelOf, plural } from "@/lib/labels";
+import type { Modifier } from "@/lib/selection";
 import { load, save } from "@/lib/storage";
 import { useEdits } from "@/stores/edits";
+import { useResults } from "@/stores/results";
+import { useSelection } from "@/stores/selection";
+import { useStage } from "@/stores/stage";
+import { useView } from "@/stores/view";
 
+/**
+ * The stage: one frame with every box on it. The focused box can be moved
+ * and resized; any other box is a click away from being selected; the
+ * draw tool adds new boxes. Boxes that are not on the current page are
+ * dashed, so the page's own stay easy to pick out.
+ */
 const props = defineProps<{ loc: Localization; boxes: Localization[] }>();
-const emit = defineEmits<{ focus: [uuid: string] }>();
 
 const edits = useEdits();
+const results = useResults();
+const selection = useSelection();
+const stage = useStage();
+const gallery = useView();
 const svg = ref<SVGSVGElement>();
 const status = ref<"loading" | "ready" | "error">("loading");
 const frame = ref({ w: 0, h: 0 }); // in box (source) pixels
 const view = ref<Rect>({ x: 0, y: 0, w: 1, h: 1 });
 const viewport = ref({ w: 1, h: 1 });
 const draft = ref<Box | null>(null);
-// Shown dashed until the server has it; edits queue, so dragging stays live.
-const saving = computed(() => edits.pending.has(props.loc.uuid));
+const sketch = ref<Box | null>(null); // a box being drawn
 const autoZoom = ref<boolean>(load("autoZoom", false));
 watch(autoZoom, (v) => save("autoZoom", v));
 
+// Shown dashed until the server has it; edits queue, so dragging stays live.
+const saving = computed(() => edits.pending.has(props.loc.uuid));
 const src = computed(() => frameUrl(props.loc.source_id));
 const box = computed(() => draft.value ?? props.loc.box);
 /** Source pixels per screen pixel (meet scaling uses the larger ratio). */
 const unit = computed(() => Math.max(view.value.w / viewport.value.w, view.value.h / viewport.value.h));
 const others = computed(() => props.boxes.filter((b) => b.uuid !== props.loc.uuid));
+const offPage = computed(() => props.boxes.filter((b) => !results.inPage.has(b.uuid)).length);
 const dirty = computed(() => draft.value !== null && !sameBox(draft.value, props.loc.box));
+const drafts = computed(() => edits.drafts.filter((d) => d.sourceId === props.loc.source_id));
+/** The drawn box waiting for its label. */
+const naming = computed(() =>
+  edits.dialog?.kind === "create" && edits.dialog.sourceId === props.loc.source_id
+    ? edits.dialog.box
+    : null,
+);
+const outline = computed(() => sketch.value ?? naming.value);
+const frameIndex = computed(() => gallery.frames.findIndex((f) => f.sourceId === props.loc.source_id));
+const loadingAll = computed(() => stage.loading.has(props.loc.source_id));
+const missingAll = computed(() => stage.failed.has(props.loc.source_id));
+
+// Every frame opened shows all of its boxes, not only the page's.
+watch(
+  () => props.loc.source_id,
+  (sourceId) => stage.ensure(sourceId),
+  { immediate: true },
+);
 
 function fit() {
   view.value = { x: 0, y: 0, w: frame.value.w || 1, h: frame.value.h || 1 };
@@ -71,6 +106,7 @@ function onImageLoad(event: Event) {
 watch(src, () => {
   status.value = "loading";
   draft.value = null;
+  sketch.value = null;
 });
 watch(
   () => props.loc.uuid,
@@ -102,10 +138,16 @@ onBeforeUnmount(() => {
 
 function onKey(event: KeyboardEvent) {
   if (edits.dialog || isTyping(event) || event.ctrlKey || event.metaKey || event.altKey) return;
-  if (event.key === "f") fit();
-  else if (event.key === "z") zoomToBox();
-  else if (event.key === "Escape" && draft.value) draft.value = null;
-  else return;
+  const key = event.key.toLowerCase();
+  if (key === "f") fit();
+  else if (key === "z") zoomToBox();
+  else if (key === "b") stage.drawing = !stage.drawing;
+  else if (event.key === "Escape" && (draft.value || sketch.value || stage.drawing)) {
+    // Esc backs out one step at a time: a drag, then the draw tool.
+    if (draft.value || sketch.value) draft.value = sketch.value = null;
+    else stage.drawing = false;
+    event.stopImmediatePropagation();
+  } else return;
   event.preventDefault();
 }
 
@@ -127,21 +169,49 @@ function onWheel(event: WheelEvent) {
 }
 
 type Drag =
-  | { mode: "pan"; start: [number, number]; view: Rect; screen: [number, number]; moved: boolean }
-  | { mode: "move" | "resize"; handle?: Handle; start: [number, number]; box: Box; moved: boolean };
+  | { mode: "pan"; view: Rect; screen: [number, number] }
+  | { mode: "draw"; start: [number, number] }
+  | { mode: "move" | "resize"; handle?: Handle; start: [number, number]; box: Box };
 let drag: Drag | null = null;
 
-function startPan(event: PointerEvent) {
-  if (event.button !== 0) return;
-  drag = { mode: "pan", start: [event.clientX, event.clientY], view: { ...view.value }, screen: [event.clientX, event.clientY], moved: false };
+function capture(event: PointerEvent) {
   svg.value!.setPointerCapture(event.pointerId);
 }
 
-function startEdit(event: PointerEvent, handle?: Handle) {
-  if (event.button !== 0) return;
+/** Empty space: draw with the draw tool, otherwise pan. */
+function onBackground(event: PointerEvent) {
+  if (event.button !== 0 || status.value !== "ready") return;
+  if (stage.drawing) {
+    drag = { mode: "draw", start: toFrame(event) };
+    sketch.value = null;
+  } else {
+    drag = { mode: "pan", view: { ...view.value }, screen: [event.clientX, event.clientY] };
+  }
+  capture(event);
+}
+
+function modifierOf(event: PointerEvent): Modifier {
+  if (event.shiftKey) return "range-add";
+  if (primaryModifier(event)) return "toggle";
+  return "none";
+}
+
+/** A box other than the focused one: select it (the draw tool draws over it). */
+function onOther(event: PointerEvent, uuid: string) {
+  if (event.button !== 0 || stage.drawing) return;
   event.stopPropagation();
-  drag = { mode: handle ? "resize" : "move", handle, start: toFrame(event), box: { ...box.value }, moved: false };
-  svg.value!.setPointerCapture(event.pointerId);
+  selection.pick(uuid, modifierOf(event));
+}
+
+function startEdit(event: PointerEvent, handle?: Handle) {
+  if (event.button !== 0 || stage.drawing) return;
+  event.stopPropagation();
+  if (!handle && modifierOf(event) !== "none") {
+    selection.pick(props.loc.uuid, modifierOf(event));
+    return;
+  }
+  drag = { mode: handle ? "resize" : "move", handle, start: toFrame(event), box: { ...box.value } };
+  capture(event);
 }
 
 function onMove(event: PointerEvent) {
@@ -149,15 +219,17 @@ function onMove(event: PointerEvent) {
   if (drag.mode === "pan") {
     const dx = (event.clientX - drag.screen[0]) * unit.value;
     const dy = (event.clientY - drag.screen[1]) * unit.value;
-    drag.moved ||= Math.abs(dx) + Math.abs(dy) > 2 * unit.value;
     view.value = { ...drag.view, x: drag.view.x - dx, y: drag.view.y - dy };
     return;
   }
-  const [x, y] = toFrame(event);
-  const dx = x - drag.start[0];
-  const dy = y - drag.start[1];
-  drag.moved ||= Math.abs(dx) + Math.abs(dy) > 1;
+  const point = toFrame(event);
   const { w, h } = frame.value;
+  if (drag.mode === "draw") {
+    sketch.value = boxFromCorners(drag.start, point, w, h);
+    return;
+  }
+  const dx = point[0] - drag.start[0];
+  const dy = point[1] - drag.start[1];
   draft.value =
     drag.mode === "move"
       ? moveBox(drag.box, dx, dy, w, h)
@@ -168,8 +240,17 @@ function onUp(event: PointerEvent) {
   const finished = drag;
   drag = null;
   if (svg.value?.hasPointerCapture(event.pointerId)) svg.value.releasePointerCapture(event.pointerId);
-  if (!finished || finished.mode === "pan" || !dirty.value) return;
-  commit();
+  if (!finished) return;
+  if (finished.mode === "draw") {
+    const drawn = sketch.value;
+    sketch.value = null;
+    // A click, or a sliver, is not a box.
+    if (drawn && drawn.width >= 3 * unit.value && drawn.height >= 3 * unit.value) {
+      edits.dialog = { kind: "create", sourceId: props.loc.source_id, box: drawn };
+    }
+    return;
+  }
+  if (finished.mode !== "pan" && dirty.value) commit();
 }
 
 function commit() {
@@ -177,12 +258,6 @@ function commit() {
   // The edit shows the new box at once; a failure puts the old one back.
   edits.moveBox(props.loc.uuid, draft.value);
   draft.value = null;
-}
-
-function selectOther(event: PointerEvent, uuid: string) {
-  if (event.button !== 0) return;
-  event.stopPropagation();
-  emit("focus", uuid);
 }
 
 const handles = computed(() =>
@@ -201,9 +276,9 @@ const labelSize = computed(() => 12 * unit.value);
       class="canvas"
       :viewBox="`${view.x} ${view.y} ${view.w} ${view.h}`"
       preserveAspectRatio="xMidYMid meet"
-      :class="{ ready: status === 'ready' }"
+      :class="{ ready: status === 'ready', drawing: stage.drawing }"
       @wheel.prevent="onWheel"
-      @pointerdown="startPan"
+      @pointerdown="onBackground"
       @pointermove="onMove"
       @pointerup="onUp"
       @pointercancel="onUp"
@@ -220,7 +295,17 @@ const labelSize = computed(() => 12 * unit.value);
         @error="status = 'error'"
       />
       <g v-if="status === 'ready'">
-        <g v-for="o in others" :key="o.uuid" class="other" @pointerdown="selectOther($event, o.uuid)">
+        <g
+          v-for="o in others"
+          :key="o.uuid"
+          class="other"
+          :class="{
+            selected: selection.selected.has(o.uuid),
+            context: !results.inPage.has(o.uuid),
+            pending: edits.pending.has(o.uuid),
+          }"
+          @pointerdown="onOther($event, o.uuid)"
+        >
           <rect
             :x="o.box.x"
             :y="o.box.y"
@@ -232,7 +317,7 @@ const labelSize = computed(() => 12 * unit.value);
             {{ labelOf(o) }}
           </text>
         </g>
-        <g class="focused" :class="{ saving }">
+        <g class="focused" :class="{ saving, context: !results.inPage.has(loc.uuid) }">
           <rect
             class="body"
             :x="box.x"
@@ -245,18 +330,37 @@ const labelSize = computed(() => 12 * unit.value);
           <text :x="box.x" :y="box.y - 5 * unit" :font-size="labelSize * 1.1" :fill="conceptColor(loc.concept)">
             {{ labelOf(loc) }}
           </text>
-          <rect
-            v-for="hp in handles"
-            :key="hp.h"
-            class="handle"
-            :x="hp.x - 4 * unit"
-            :y="hp.y - 4 * unit"
-            :width="8 * unit"
-            :height="8 * unit"
-            :style="{ cursor: HANDLE_CURSOR[hp.h] }"
-            @pointerdown="startEdit($event, hp.h)"
-          />
+          <template v-if="!stage.drawing">
+            <rect
+              v-for="hp in handles"
+              :key="hp.h"
+              class="handle"
+              :x="hp.x - 4 * unit"
+              :y="hp.y - 4 * unit"
+              :width="8 * unit"
+              :height="8 * unit"
+              :style="{ cursor: HANDLE_CURSOR[hp.h] }"
+              @pointerdown="startEdit($event, hp.h)"
+            />
+          </template>
         </g>
+        <rect
+          v-for="d in drafts"
+          :key="d.id"
+          class="new saving"
+          :x="d.box.x"
+          :y="d.box.y"
+          :width="d.box.width"
+          :height="d.box.height"
+        />
+        <rect
+          v-if="outline"
+          class="new"
+          :x="outline.x"
+          :y="outline.y"
+          :width="outline.width"
+          :height="outline.height"
+        />
       </g>
     </svg>
 
@@ -265,8 +369,32 @@ const labelSize = computed(() => 12 * unit.value);
       <Icon name="image" :size="22" />
       <span>Could not load this frame</span>
     </div>
+    <div v-if="stage.drawing && status === 'ready'" class="hint">
+      Drag to draw a box <kbd>Esc</kbd> to stop
+    </div>
 
     <div class="controls">
+      <div class="nav">
+        <button
+          class="btn ghost icon sm"
+          title="Previous frame (K)"
+          :disabled="frameIndex <= 0"
+          @click="selection.stepFrame(-1)"
+        >
+          <Icon name="left" :size="14" />
+        </button>
+        <span class="mono dim" title="Frame in this page">
+          {{ frameIndex >= 0 ? `${frameIndex + 1}/${gallery.frames.length}` : "–" }}
+        </span>
+        <button
+          class="btn ghost icon sm"
+          title="Next frame (J)"
+          :disabled="frameIndex < 0 || frameIndex >= gallery.frames.length - 1"
+          @click="selection.stepFrame(1)"
+        >
+          <Icon name="right" :size="14" />
+        </button>
+      </div>
       <div class="segmented">
         <button :class="{ on: !autoZoom }" title="Show whole frame (F)" @click="autoZoom = false; fit()">
           <Icon name="fit" :size="14" /> Frame
@@ -275,11 +403,25 @@ const labelSize = computed(() => 12 * unit.value);
           <Icon name="focus" :size="14" /> Box
         </button>
       </div>
-      <span class="mono dim geometry">
-        {{ box.width }} x {{ box.height }} at {{ box.x }}, {{ box.y }}
+      <button
+        class="btn sm draw"
+        :class="{ on: stage.drawing }"
+        title="Draw new boxes (B)"
+        @click="stage.drawing = !stage.drawing"
+      >
+        <Icon name="draw" :size="14" /> Draw
+      </button>
+      <span class="boxes dim">
+        <Icon v-if="loadingAll" name="spinner" :size="12" />
+        {{ plural(boxes.length, "box", "boxes") }}
+        <template v-if="offPage"> · {{ offPage }} off page</template>
+        <span v-if="missingAll" class="warn" title="Only this page's boxes are shown">· others unavailable</span>
       </span>
       <span v-if="saving" class="saving-note"><Icon name="spinner" :size="13" /> Saving</span>
-      <span v-else-if="dirty" class="faint">Release to save, Esc to cancel</span>
+      <span v-else-if="dirty" class="faint end">Release to save, Esc to cancel</span>
+      <span v-else class="mono faint end">
+        {{ box.width }} x {{ box.height }} at {{ box.x }}, {{ box.y }}
+      </span>
     </div>
   </div>
 </template>
@@ -305,6 +447,11 @@ const labelSize = computed(() => 12 * unit.value);
 .canvas:active {
   cursor: grabbing;
 }
+.canvas.drawing,
+.canvas.drawing .other rect,
+.canvas.drawing .body {
+  cursor: crosshair;
+}
 image {
   image-rendering: auto;
 }
@@ -312,7 +459,7 @@ image {
   fill: transparent;
   stroke-width: 1.5;
   vector-effect: non-scaling-stroke;
-  stroke-opacity: 0.75;
+  stroke-opacity: 0.8;
   cursor: pointer;
 }
 .other:hover rect {
@@ -321,7 +468,30 @@ image {
 }
 .other text {
   opacity: 0.85;
-  pointer-events: none;
+}
+/* Not on this page: there for context, quieter until you reach for it. */
+.other.context rect {
+  stroke-dasharray: 5 4;
+  stroke-opacity: 0.55;
+}
+.other.context text {
+  opacity: 0.5;
+}
+.other.context:hover rect {
+  stroke-opacity: 1;
+}
+.other.context:hover text {
+  opacity: 1;
+}
+.other.selected rect {
+  fill: rgba(63, 208, 201, 0.1);
+  stroke: var(--accent);
+  stroke-width: 2.5;
+  stroke-opacity: 1;
+}
+.other.pending rect,
+.saving .body {
+  stroke-dasharray: 6 4;
 }
 text {
   font-family: var(--font);
@@ -339,17 +509,33 @@ text {
   vector-effect: non-scaling-stroke;
   cursor: move;
 }
+.focused.context .body {
+  stroke-dasharray: 8 3;
+}
 .handle {
   fill: #fff;
   stroke: rgba(0, 0, 0, 0.7);
   stroke-width: 1;
   vector-effect: non-scaling-stroke;
 }
-.saving .body {
-  stroke-dasharray: 6 4;
-}
 .saving .handle {
   display: none;
+}
+.new {
+  fill: rgba(63, 208, 201, 0.12);
+  stroke: var(--accent);
+  stroke-width: 2;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
+}
+.new.saving {
+  stroke-dasharray: 6 4;
+  animation: march 0.6s linear infinite;
+}
+@keyframes march {
+  to {
+    stroke-dashoffset: -10;
+  }
 }
 .overlay {
   position: absolute;
@@ -362,22 +548,56 @@ text {
   color: var(--text-faint);
   pointer-events: none;
 }
+.hint {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(4, 8, 10, 0.8);
+  color: var(--accent);
+  font-size: 12px;
+  white-space: nowrap;
+  pointer-events: none;
+}
 .controls {
   display: flex;
   align-items: center;
-  gap: 10px;
-  height: 44px;
-  padding: 0 12px;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  min-height: 44px;
+  padding: 6px 10px;
   background: var(--bg-panel);
   border-top: 1px solid var(--line);
   font-size: 12px;
 }
-.controls .segmented button {
+.nav {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.controls .segmented button,
+.draw {
   display: inline-flex;
   align-items: center;
   gap: 4px;
 }
-.geometry {
+.draw.on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+.boxes {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.warn {
+  color: var(--warn);
+}
+.end,
+.saving-note {
   margin-left: auto;
 }
 .saving-note {

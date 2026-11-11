@@ -88,6 +88,7 @@ export interface Restored {
 }
 
 export interface MutationResult {
+  created: Localization[];
   updated: Localization[];
   deleted: string[];
   restored: Restored[];

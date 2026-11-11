@@ -7,6 +7,7 @@ import { useEdits } from "@/stores/edits";
 import { useResults } from "@/stores/results";
 import { useSelection } from "@/stores/selection";
 import { useSession } from "@/stores/session";
+import { useStage } from "@/stores/stage";
 
 const session = useSession();
 
@@ -19,6 +20,7 @@ watch(
     useResults().clear();
     useSelection().reset();
     useEdits().reset();
+    useStage().reset();
   },
 );
 onMounted(() => session.check().catch(() => (session.status = "signed-out")));

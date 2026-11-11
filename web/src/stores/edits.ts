@@ -2,7 +2,8 @@ import { defineStore } from "pinia";
 import { computed, ref, shallowRef, watch } from "vue";
 import { api, ApiError } from "@/api/client";
 import type { Box, Localization, MutationResult } from "@/api/types";
-import { plural } from "@/lib/labels";
+import { newId } from "@/lib/browser";
+import { labelOf, plural } from "@/lib/labels";
 import * as P from "@/lib/predict";
 import { load, save } from "@/lib/storage";
 import { type Removed, useResults } from "@/stores/results";
@@ -15,6 +16,7 @@ export type Dialog =
   | { kind: "delete"; uuids: string[]; dangling: number | null; token: number }
   | { kind: "shortcuts" }
   | { kind: "skipped" }
+  | { kind: "create"; sourceId: string; box: Box }
   | null;
 
 /** What to do with observations a delete leaves without boxes. */
@@ -22,14 +24,14 @@ export type DanglingPolicy = "ask" | "keep" | "delete";
 
 /** One undoable change, as this tab sees it. */
 interface Entry {
-  kind: "edit" | "delete";
+  kind: "edit" | "delete" | "create";
   summary: string;
   /** Server id; null until the server answers (or if nothing changed). */
   change: string | null;
   /** Edits: the boxes before and after. */
   before: Localization[];
   after: Localization[];
-  /** Deletes: the boxes taken off the page and where they were. */
+  /** Deletes and creates: the boxes taken away or added, and where. */
   removed: Removed[];
   resultSet: number;
   /** Toast offering to undo it, closed once it is undone some other way. */
@@ -362,46 +364,7 @@ export const useEdits = defineStore("edits", () => {
     }
     undoStack.value = undoStack.value.filter((e) => e !== entry);
     if (entry.toast !== undefined) toasts.dismiss(entry.toast);
-    const here = () => entry.resultSet === results.resultSet;
-
-    let mine: Overlay[] = [];
-    if (entry.kind === "edit") {
-      mine = [{ uuids: new Set(entry.before.map((l) => l.uuid)), predict: P.restoredFrom(entry.before) }];
-      show(mine);
-      results.patch(entry.before.map(adjust));
-    } else if (here()) {
-      results.reinsert(entry.removed);
-    }
-
-    return enqueue(async () => {
-      if (!entry.change) {
-        drop(mine);
-        return;
-      }
-      try {
-        const result = await api.undo(entry.change);
-        drop(mine);
-        results.apply(result, adjust);
-        if (entry.kind === "delete") {
-          const back = new Map(result.restored.map((r) => [r.previous_uuid, r.localization]));
-          if (here()) results.remove(entry.removed.filter((r) => !back.has(r.loc.uuid)).map((r) => r.loc.uuid));
-          entry.removed = entry.removed
-            .filter((r) => back.has(r.loc.uuid))
-            .map((r) => ({ index: r.index, loc: back.get(r.loc.uuid)! }));
-        }
-        redoStack.value = [...redoStack.value, entry];
-        report(result, null);
-        if (!result.failures.length) toasts.push("info", `Undid: ${entry.summary}`);
-      } catch (error) {
-        drop(mine);
-        if (entry.kind === "edit") results.patch(entry.after.map(adjust));
-        else if (here()) results.remove(entry.removed.map((r) => r.loc.uuid));
-        if (!(error instanceof ApiError && [404, 409].includes(error.status))) {
-          undoStack.value = [...undoStack.value, entry];
-        }
-        failed("Undo", error);
-      }
-    });
+    return travel(entry, "undo");
   }
 
   function redo() {
@@ -411,17 +374,41 @@ export const useEdits = defineStore("edits", () => {
       return;
     }
     redoStack.value = redoStack.value.slice(0, -1);
+    return travel(entry, "redo");
+  }
+
+  /**
+   * Undo or redo *entry*. An edit swaps box states. A delete and a create
+   * are each other's inverse: one direction brings boxes back, the other
+   * takes them away.
+   */
+  function travel(entry: Entry, direction: "undo" | "redo") {
+    const undoing = direction === "undo";
+    const effect =
+      entry.kind === "edit" ? "states" : (entry.kind === "delete") === undoing ? "back" : "away";
+    const target = undoing ? entry.before : entry.after;
+    const origin = undoing ? entry.after : entry.before;
     const here = () => entry.resultSet === results.resultSet;
+    const uuids = () => entry.removed.map((r) => r.loc.uuid);
 
     let mine: Overlay[] = [];
-    if (entry.kind === "edit") {
-      mine = [{ uuids: new Set(entry.after.map((l) => l.uuid)), predict: P.restoredFrom(entry.after) }];
+    if (effect === "states") {
+      mine = [{ uuids: new Set(target.map((l) => l.uuid)), predict: P.restoredFrom(target) }];
       show(mine);
-      results.patch(entry.after.map(adjust));
-    } else if (here()) {
-      const removed = results.remove(entry.removed.map((r) => r.loc.uuid));
+      results.patch(target.map(adjust));
+    } else if (effect === "back") {
+      if (here()) results.reinsert(entry.removed);
+    } else {
+      const removed = results.remove(uuids());
       if (removed.length) entry.removed = removed;
     }
+
+    const goBack = () => {
+      if (!(effect === "away" || here())) return;
+      if (effect === "states") results.patch(origin.map(adjust));
+      else if (effect === "back") results.remove(uuids());
+      else results.reinsert(entry.removed);
+    };
 
     return enqueue(async () => {
       if (!entry.change) {
@@ -429,31 +416,83 @@ export const useEdits = defineStore("edits", () => {
         return;
       }
       try {
-        const result = await api.redo(entry.change);
+        const result = await (undoing ? api.undo : api.redo)(entry.change);
         drop(mine);
         results.apply(result, adjust);
-        if (entry.kind === "edit") {
+        if (effect === "states" && !undoing) {
           const done = new Set(entry.after.map((l) => l.uuid));
           entry.after = result.updated.filter((l) => done.has(l.uuid));
+        } else if (effect === "back") {
+          // Restored boxes may come back under new UUIDs; keep only those.
+          const back = new Map(result.restored.map((r) => [r.previous_uuid, r.localization]));
+          if (here()) results.remove(uuids().filter((u) => !back.has(u)));
+          entry.removed = entry.removed
+            .filter((r) => back.has(r.loc.uuid))
+            .map((r) => ({ index: r.index, loc: back.get(r.loc.uuid)! }));
         }
-        undoStack.value = [...undoStack.value, entry];
+        const stack = undoing ? redoStack : undoStack;
+        stack.value = [...stack.value, entry];
         report(result, null);
-        if (!result.failures.length) toasts.push("info", `Redid: ${entry.summary}`);
+        if (!result.failures.length) {
+          toasts.push("info", `${undoing ? "Undid" : "Redid"}: ${entry.summary}`);
+        }
       } catch (error) {
         drop(mine);
-        if (entry.kind === "edit") results.patch(entry.before.map(adjust));
-        else if (here()) results.reinsert(entry.removed);
+        goBack();
         if (!(error instanceof ApiError && [404, 409].includes(error.status))) {
-          redoStack.value = [...redoStack.value, entry];
+          const stack = undoing ? undoStack : redoStack;
+          stack.value = [...stack.value, entry];
         }
-        failed("Redo", error);
+        failed(undoing ? "Undo" : "Redo", error);
+      }
+    });
+  }
+
+  // Drawing
+
+  /** Boxes drawn but not yet saved, shown on the stage meanwhile. */
+  const drafts = shallowRef<{ id: string; sourceId: string; box: Box }[]>([]);
+
+  /** Save a box drawn on a frame as a new observation. */
+  function create(sourceId: string, box: Box, concept: string, part: string | null) {
+    const draft = { id: newId(), sourceId, box: { ...box } };
+    drafts.value = [...drafts.value, draft];
+    const entry: Entry = {
+      kind: "create",
+      summary: `Added ${labelOf({ concept, part: part ?? "self" })}`,
+      change: null,
+      before: [],
+      after: [],
+      removed: [],
+      resultSet: results.resultSet,
+    };
+    remember(entry);
+    return enqueue(async () => {
+      try {
+        const result = await api.create(sourceId, box, concept, part);
+        results.apply(result, adjust);
+        entry.change = result.change;
+        entry.removed = result.created.map((loc) => ({ loc, index: -1 }));
+        if (result.created[0]) entry.summary = `Added ${labelOf(result.created[0])}`;
+        if (!result.change) forget(entry);
+        report(result, null);
+        // The new box takes focus, ready to adjust, if its frame is still open.
+        const made = result.created[0];
+        if (made && selection.focused?.source_id === sourceId) selection.pick(made.uuid);
+        return result;
+      } catch (error) {
+        forget(entry);
+        failed("Adding the box", error);
+        return null;
+      } finally {
+        drafts.value = drafts.value.filter((d) => d !== draft);
       }
     });
   }
 
   return {
     dialog, saving, pending, danglingPolicy, canUndo, canRedo, nextUndo, nextRedo,
-    label, verify, training, verifyAndTrain, moveBox, askDelete, confirmDelete,
+    drafts, label, verify, training, verifyAndTrain, moveBox, askDelete, confirmDelete, create,
     undo, redo, reset,
   };
 });

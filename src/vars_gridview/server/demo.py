@@ -196,7 +196,12 @@ class DemoFrames:
         with self._annosaurus._lock:
             rows = [r for r in self._annosaurus._rows() if r["image_url"] == url]
         for row in rows:
-            box = json.loads(row["link_value"])
+            # Seeded broken boxes are drawn where they can be, never crash.
+            try:
+                raw = json.loads(row["link_value"])
+                box = {k: round(float(raw[k])) for k in ("x", "y", "width", "height")}
+            except (ValueError, KeyError, TypeError):
+                continue
             hue = zlib.crc32(row["concept"].encode()) % 180
             color = cv2.cvtColor(np.uint8([[[hue, 120, 235]]]), cv2.COLOR_HSV2BGR)[0, 0]
             center = (box["x"] + box["width"] // 2, box["y"] + box["height"] // 2)

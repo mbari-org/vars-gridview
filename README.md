@@ -46,6 +46,8 @@ You will first be prompted to log in. Enter your VARS username and password.
 
 A browser-based GridView is in development: a FastAPI server (`src/vars_gridview/server`) and a Vue 3 app (`web/`). It covers the core review loop: query, grid, label, verify, mark for training, delete, and box editing. One shared server serves everyone; each person signs in with their own VARS account, and edits are recorded under their username.
 
+Boxes can be reviewed one tile per box or one tile per frame (G); either way you select boxes, and clicking a frame selects all of its boxes. The side panel shows the focused box's whole frame with every box VARS has on it, including ones your query did not return (dashed), all editable; drag its edge to make it as wide as you like, and step through frames with J and K. Press B on the frame to draw new boxes; each becomes a new observation, verified by you.
+
 Edits show immediately and are saved in the background, in order. Every edit, including deletes, can be undone and redone (Ctrl+Z, Ctrl+Shift+Z); undo only touches boxes nobody has changed since. A deleted box comes back on its observation with a new UUID; an observation deleted whole comes back with its original UUIDs.
 
 ### Try it without VARS

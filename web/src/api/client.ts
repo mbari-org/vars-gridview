@@ -1,6 +1,7 @@
 import type {
   Box,
   Constraint,
+  Localization,
   MutationResult,
   QueryPage,
   RepairResult,
@@ -123,6 +124,9 @@ export const api = {
       uuids,
       delete_dangling_observations: deleteDanglingObservations,
     }),
+  frameBoxes: (sourceId: string) => request<Localization[]>("GET", `/sources/${sourceId}/boxes`),
+  create: (sourceId: string, box: Box, concept: string, part: string | null) =>
+    request<MutationResult>("POST", "/localizations", { source_id: sourceId, box, concept, part }),
   repairSkipped: (uuids: string[]) =>
     request<RepairResult>("POST", "/skipped/repair", { uuids }),
   undo: (change: string) =>
@@ -138,6 +142,6 @@ export function cropUrl(sourceId: string, box: Box, size: number): string {
   return `/api/sources/${sourceId}/crop?${q}`;
 }
 
-export function frameUrl(sourceId: string): string {
-  return `/api/sources/${sourceId}/frame`;
+export function frameUrl(sourceId: string, max?: number): string {
+  return `/api/sources/${sourceId}/frame${max ? `?max=${max}` : ""}`;
 }

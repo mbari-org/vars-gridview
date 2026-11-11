@@ -6,12 +6,14 @@ import Icon from "@/components/Icon.vue";
 import { conceptColor } from "@/lib/color";
 import { formatTimestamp, labelOf } from "@/lib/labels";
 import { useResults } from "@/stores/results";
+import { DEFAULT_INSPECTOR_WIDTH, useView } from "@/stores/view";
 import { useSelection } from "@/stores/selection";
 import { useToasts } from "@/stores/toasts";
 
 const selection = useSelection();
 const results = useResults();
 const toasts = useToasts();
+const view = useView();
 
 const loc = computed(() => selection.focused);
 const siblings = computed(() => (loc.value ? results.onSameFrame(loc.value.source_id) : []));
@@ -83,14 +85,45 @@ async function copy(text: string) {
   }
 }
 
-function focusSibling(uuid: string) {
-  selection.click(uuid, "none");
+// Drag the left edge to give the stage any width; double-click resets it.
+const MIN_WIDTH = 320;
+const MIN_GALLERY = 240;
+let resizing: { startX: number; startWidth: number } | null = null;
+
+function maxWidth() {
+  return Math.max(MIN_WIDTH, window.innerWidth - (view.queryOpen ? 300 : 0) - MIN_GALLERY);
+}
+
+function startResize(event: PointerEvent) {
+  resizing = { startX: event.clientX, startWidth: view.inspectorWidth };
+  (event.target as HTMLElement).setPointerCapture(event.pointerId);
+}
+
+function onResize(event: PointerEvent) {
+  if (!resizing) return;
+  const width = resizing.startWidth + resizing.startX - event.clientX;
+  view.inspectorWidth = Math.round(Math.min(Math.max(width, MIN_WIDTH), maxWidth()));
+}
+
+function endResize() {
+  resizing = null;
 }
 </script>
 
 <template>
   <aside class="inspector">
-    <template v-if="loc">
+    <div
+      class="splitter"
+      role="separator"
+      aria-orientation="vertical"
+      title="Drag to resize; double-click to reset"
+      @pointerdown.prevent="startResize"
+      @pointermove="onResize"
+      @pointerup="endResize"
+      @pointercancel="endResize"
+      @dblclick="view.inspectorWidth = DEFAULT_INSPECTOR_WIDTH"
+    />
+    <div v-if="loc" class="layout">
       <header>
         <span class="swatch" :style="{ background: conceptColor(loc.concept) }" />
         <div class="title">
@@ -101,10 +134,17 @@ function focusSibling(uuid: string) {
           <span v-if="loc.verifier" class="pill verified"><Icon name="check" :size="12" /> {{ loc.verifier }}</span>
           <span v-else class="pill">Unverified</span>
           <span v-if="loc.training" class="pill training"><Icon name="train" :size="12" /> Training</span>
+          <span
+            v-if="!results.inPage.has(loc.uuid)"
+            class="pill"
+            title="On this frame, but not among the boxes your query loaded"
+          >
+            Off page
+          </span>
         </div>
       </header>
 
-      <FrameView :loc="loc" :boxes="siblings" @focus="focusSibling" />
+      <FrameView :loc="loc" :boxes="siblings" />
 
       <div class="scroll">
         <section v-if="mix.length" class="mix">
@@ -145,7 +185,7 @@ function focusSibling(uuid: string) {
           </dl>
         </section>
       </div>
-    </template>
+    </div>
 
     <div v-else class="empty">
       <Icon name="focus" :size="22" />
@@ -156,11 +196,37 @@ function focusSibling(uuid: string) {
 
 <style scoped>
 .inspector {
+  position: relative;
+  container-type: inline-size;
   display: flex;
   flex-direction: column;
   min-height: 0;
   border-left: 1px solid var(--line);
   background: var(--bg-panel);
+}
+.splitter {
+  position: absolute;
+  z-index: 5;
+  top: 0;
+  bottom: 0;
+  left: -4px;
+  width: 8px;
+  cursor: col-resize;
+  touch-action: none;
+}
+.splitter::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 3px;
+  width: 2px;
+  background: transparent;
+  transition: background 0.15s;
+}
+.splitter:hover::after,
+.splitter:active::after {
+  background: var(--accent);
 }
 header {
   display: flex;
@@ -211,6 +277,27 @@ h2 {
 }
 .inspector :deep(.frame) {
   flex: 0 0 52%;
+}
+.layout {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+/* A wide stage is for looking at frames: details move beside it, and the
+   frame gets the full height. */
+@container (min-width: 760px) {
+  .layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 300px;
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  .layout > header {
+    grid-column: 1 / -1;
+  }
+  .layout > .scroll {
+    border-left: 1px solid var(--line);
+  }
 }
 .scroll {
   flex: 1;

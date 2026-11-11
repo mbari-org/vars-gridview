@@ -6,7 +6,17 @@ import {
   sortLocalizations,
   type StatusFilter,
 } from "@/lib/view";
+import type { Localization } from "@/api/types";
 import { useResults } from "@/stores/results";
+
+/** One frame in the gallery, with its shown boxes in display order. */
+export interface FrameGroup {
+  sourceId: string;
+  boxes: Localization[];
+}
+
+export type GroupBy = "box" | "frame";
+export const DEFAULT_INSPECTOR_WIDTH = 420;
 
 /** How the loaded page is shown: filters, sort and tile size. */
 export const useView = defineStore("view", () => {
@@ -18,12 +28,16 @@ export const useView = defineStore("view", () => {
   const tileSize = ref(load("tileSize", 180));
   const inspectorOpen = ref(load("inspectorOpen", true));
   const queryOpen = ref(load("queryOpen", true));
+  const groupBy = ref<GroupBy>(load("groupBy", "box"));
+  const inspectorWidth = ref<number>(load("inspectorWidth", DEFAULT_INSPECTOR_WIDTH));
 
   watch(sortId, (v) => save("sort", v));
   watch(descending, (v) => save("descending", v));
   watch(tileSize, (v) => save("tileSize", v));
   watch(inspectorOpen, (v) => save("inspectorOpen", v));
   watch(queryOpen, (v) => save("queryOpen", v));
+  watch(groupBy, (v) => save("groupBy", v));
+  watch(inspectorWidth, (v) => save("inspectorWidth", v));
 
   const visible = computed(() => {
     const f = { status: status.value, text: text.value };
@@ -31,6 +45,16 @@ export const useView = defineStore("view", () => {
     return sortLocalizations(filtered, sortId.value, descending.value);
   });
   const visibleIds = computed(() => visible.value.map((l) => l.uuid));
+  /** Shown boxes grouped by frame, frames in order of their first box. */
+  const frames = computed<FrameGroup[]>(() => {
+    const groups = new Map<string, FrameGroup>();
+    for (const loc of visible.value) {
+      const group = groups.get(loc.source_id);
+      if (group) group.boxes.push(loc);
+      else groups.set(loc.source_id, { sourceId: loc.source_id, boxes: [loc] });
+    }
+    return [...groups.values()];
+  });
   const filtering = computed(
     () => status.value !== "all" || text.value.trim() !== "",
   );
@@ -41,7 +65,7 @@ export const useView = defineStore("view", () => {
   }
 
   return {
-    status, text, sortId, descending, tileSize, inspectorOpen, queryOpen,
-    visible, visibleIds, filtering, clearFilters,
+    status, text, sortId, descending, tileSize, inspectorOpen, queryOpen, groupBy, inspectorWidth,
+    visible, visibleIds, frames, filtering, clearFilters,
   };
 });
