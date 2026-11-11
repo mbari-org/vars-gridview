@@ -78,6 +78,13 @@ watch(
   },
 );
 
+// mousedown.prevent stops text selection but also keeps focus where it
+// was; leave a text field so the keyboard shortcuts work on the grid.
+function releaseFocus() {
+  const active = document.activeElement as HTMLElement | null;
+  if (active && active !== document.body) active.blur();
+}
+
 function modifierOf(event: MouseEvent | KeyboardEvent): Modifier {
   if (event.shiftKey) return primaryModifier(event) ? "range-add" : "range";
   if (primaryModifier(event)) return "toggle";
@@ -119,7 +126,7 @@ function onKey(event: KeyboardEvent) {
           width: `${layout.tile}px`,
           height: `${layout.tile}px`,
         }"
-        @mousedown.prevent
+        @mousedown.prevent="releaseFocus"
         @click="selection.click(item.loc.uuid, modifierOf($event))"
         @dblclick="edits.dialog = { kind: 'label' }"
       >

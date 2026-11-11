@@ -2,6 +2,7 @@ import { defineStore } from "pinia";
 import { computed, ref, watch } from "vue";
 import { describe, toConstraints, type QueryFilter } from "@/lib/filters";
 import { load, save } from "@/lib/storage";
+import { useSession } from "@/stores/session";
 import { useResults } from "@/stores/results";
 import { useSelection } from "@/stores/selection";
 import { useToasts } from "@/stores/toasts";
@@ -18,13 +19,25 @@ const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value));
 /** The query being built, and recently run ones. */
 export const useQuery = defineStore("query", () => {
   const results = useResults();
-  const filters = ref<QueryFilter[]>(load("filters", []));
-  const pageSize = ref<number>(load("pageSize", 2000));
-  const history = ref<SavedQuery[]>(load("history", []));
+  const session = useSession();
+  // Per user, so people sharing a workstation don't see each other's queries.
+  const key = (name: string) => `${session.username}:${name}`;
+  const filters = ref<QueryFilter[]>([]);
+  const pageSize = ref<number>(2000);
+  const history = ref<SavedQuery[]>([]);
 
-  watch(filters, (v) => save("filters", v), { deep: true });
-  watch(pageSize, (v) => save("pageSize", v));
-  watch(history, (v) => save("history", v), { deep: true });
+  watch(
+    () => session.username,
+    () => {
+      filters.value = load(key("filters"), []);
+      pageSize.value = load(key("pageSize"), 2000);
+      history.value = load(key("history"), []);
+    },
+    { immediate: true },
+  );
+  watch(filters, (v) => save(key("filters"), v), { deep: true });
+  watch(pageSize, (v) => save(key("pageSize"), v));
+  watch(history, (v) => save(key("history"), v), { deep: true });
 
   const summary = computed(() => filters.value.map(describe));
 

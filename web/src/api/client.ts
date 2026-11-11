@@ -78,8 +78,18 @@ export const api = {
   videoSequences: () => request<string[]>("GET", "/video-sequences"),
   users: () => request<string[]>("GET", "/users"),
 
-  query: (constraints: Constraint[], limit: number, offset: number) =>
-    request<QueryPage>("POST", "/query", { constraints, limit, offset }),
+  query: (
+    constraints: Constraint[],
+    limit: number,
+    offset: number,
+    previousTotal?: number,
+  ) =>
+    request<QueryPage>("POST", "/query", {
+      constraints,
+      limit,
+      offset,
+      previous_total: previousTotal ?? null,
+    }),
 
   label: (uuids: string[], concept: string | null, part: string | null) =>
     request<MutationResult>("POST", "/localizations/label", {

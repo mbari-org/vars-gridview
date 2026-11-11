@@ -38,36 +38,34 @@ function onKey(event: KeyboardEvent) {
     return;
   }
   const has = selection.count > 0;
+  // Letters go by Shift, not case, so Caps Lock can't turn verify into unverify.
+  const letter = event.key.length === 1 ? event.key.toLowerCase() : event.key;
+  const shift = event.shiftKey;
   const handled = (() => {
-    if (mod && event.key.toLowerCase() === "a") return selection.selectAll(), true;
+    if (mod && letter === "a") return selection.selectAll(), true;
     if (mod || event.metaKey || event.ctrlKey) return false;
-    switch (event.key) {
+    switch (letter) {
       case "Escape":
         return selection.clear(), true;
       case "l":
-      case "L":
         return has && ((edits.dialog = { kind: "label" }), true);
       case "v":
-        return has && (edits.verify(true), true);
-      case "V":
-        return has && (edits.verify(false), true);
+        return has && (edits.verify(!shift), true);
       case "t":
-        return has && (edits.training(true), true);
-      case "T":
-        return has && (edits.training(false), true);
+        return has && (edits.training(!shift), true);
       case "a":
-        return has && (edits.verifyAndTrain(), true);
+        return has && !shift && (edits.verifyAndTrain(), true);
       case "Delete":
       case "Backspace":
         return has && (edits.askDelete(), true);
       case "[":
-        return results.goToPage(results.page - 1), true;
+        return results.step(-1), true;
       case "]":
-        return results.goToPage(results.page + 1), true;
+        return results.step(1), true;
       case "ArrowLeft":
       case "ArrowRight":
         if (!event.altKey) return false;
-        return results.goToPage(results.page + (event.key === "ArrowLeft" ? -1 : 1)), true;
+        return results.step(event.key === "ArrowLeft" ? -1 : 1), true;
       case "\\":
         return (view.queryOpen = !view.queryOpen), true;
       case "i":

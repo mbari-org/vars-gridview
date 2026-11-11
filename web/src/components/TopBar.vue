@@ -49,7 +49,7 @@ const edits = useEdits();
             class="btn ghost icon"
             :disabled="results.page <= 1 || results.loading"
             title="Previous page ( [ )"
-            @click="results.goToPage(results.page - 1)"
+            @click="results.step(-1)"
           >
             <Icon name="left" />
           </button>
@@ -58,7 +58,7 @@ const edits = useEdits();
             class="btn ghost icon"
             :disabled="results.page >= results.pages || results.loading"
             title="Next page ( ] )"
-            @click="results.goToPage(results.page + 1)"
+            @click="results.step(1)"
           >
             <Icon name="right" />
           </button>

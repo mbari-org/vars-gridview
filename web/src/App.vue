@@ -1,11 +1,26 @@
 <script setup lang="ts">
-import { onMounted } from "vue";
+import { onMounted, watch } from "vue";
 import Icon from "@/components/Icon.vue";
 import SignIn from "@/components/SignIn.vue";
 import Workspace from "@/components/Workspace.vue";
+import { useEdits } from "@/stores/edits";
+import { useResults } from "@/stores/results";
+import { useSelection } from "@/stores/selection";
 import { useSession } from "@/stores/session";
 
 const session = useSession();
+
+// A new session has none of the old one's boxes loaded; drop the stale page
+// so nothing is shown that can't be edited (or belongs to someone else).
+watch(
+  () => session.status,
+  (status) => {
+    if (status !== "signed-out") return;
+    useResults().clear();
+    useSelection().reset();
+    useEdits().dialog = null;
+  },
+);
 onMounted(() => session.check().catch(() => (session.status = "signed-out")));
 </script>
 
