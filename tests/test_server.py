@@ -288,7 +288,7 @@ def test_box_on_proxy_video_crops_the_right_region(world) -> None:
     row = image_row(A, box={"x": 400, "y": 200, "width": 120, "height": 100})
     row.update(image_reference_uuid="", image_url="", video_uri="urn:master:1")
     row["link_value"] = '{"x": 400, "y": 200, "width": 120, "height": 100}'
-    world.annosaurus.rows = [row]
+    world.annosaurus = FakeAnnosaurus([row])
     sequence = {
         "name": "Doc Ricketts 1234",
         "videos": [
@@ -348,13 +348,13 @@ def test_edit_does_not_undo_another_users_change(world) -> None:
     (loc,) = body["updated"]
     assert loc["box"]["x"] == 100  # Bob's verify kept Alice's move
     assert loc["verifier"] == "bob"
-    assert '"x": 100' in world.annosaurus.remote[C]["link_value"]
+    assert world.annosaurus.box(C)["x"] == 100
 
 
 def test_box_deleted_elsewhere_is_reported_and_dropped(world) -> None:
     client = _signed_in(world)
     _query(client, limit=10)
-    del world.annosaurus.remote[A]
+    world.annosaurus.delete_associations([A])
 
     body = client.post(
         "/api/localizations/verify",
@@ -402,7 +402,7 @@ def test_relabel_across_pages_reaches_the_server(world) -> None:
             headers=HEADERS,
         )
 
-    assert world.annosaurus.remote[A]["concept"] == "Aegina"
+    assert world.annosaurus.concept_of(A) == "Aegina"
 
 
 def test_paging_forward_backs_up_by_boxes_that_left_the_results(world) -> None:
@@ -410,7 +410,8 @@ def test_paging_forward_backs_up_by_boxes_that_left_the_results(world) -> None:
     world.annosaurus = FakeAnnosaurus(rows)
     client = _signed_in(world)
     _query(client, limit=3)  # rows 1-3; total 6
-    world.annosaurus.rows = rows[2:]  # rows 1 and 2 were relabeled away
+    # Rows 1 and 2 leave the results (relabeled by someone, say).
+    world.annosaurus.delete_associations([r["association_uuid"] for r in rows[:2]])
 
     page = _query(client, limit=3, offset=3, previous_total=6)
 
@@ -425,3 +426,97 @@ def test_registry_keeps_only_recent_queries(world) -> None:
     session = next(iter(client.app.state.sessions._sessions.values()))
 
     assert len(session.registry) == 3
+
+
+def _post(client: TestClient, path: str, body: dict | None = None) -> dict:
+    response = client.post(path, json=body, headers=HEADERS)
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def test_label_can_be_undone_and_redone(world) -> None:
+    client = _signed_in(world)
+    _query(client, limit=10)
+
+    done = _post(client, "/api/localizations/label", {"uuids": [A], "concept": "Nanomia"})
+    assert done["change"]
+
+    undone = _post(client, f"/api/history/{done['change']}/undo")
+    assert world.annosaurus.concept_of(A) == "Aegina"
+    (loc,) = [u for u in undone["updated"] if u["uuid"] == A]
+    assert (loc["concept"], loc["verifier"]) == ("Aegina", None)
+
+    _post(client, f"/api/history/{done['change']}/redo")
+    assert world.annosaurus.concept_of(A) == "Nanomia"
+
+
+def test_undo_twice_is_rejected_and_unknown_changes_404(world) -> None:
+    client = _signed_in(world)
+    _query(client, limit=10)
+    done = _post(client, "/api/localizations/verify", {"uuids": [A], "verified": True})
+
+    _post(client, f"/api/history/{done['change']}/undo")
+    again = client.post(f"/api/history/{done['change']}/undo", headers=HEADERS)
+    unknown = client.post("/api/history/nope/undo", headers=HEADERS)
+
+    assert again.status_code == 409
+    assert unknown.status_code == 404
+
+
+def test_edits_that_change_nothing_have_no_change_id(world) -> None:
+    client = _signed_in(world)
+    _query(client, limit=10)
+
+    body = _post(client, "/api/localizations/verify", {"uuids": [A], "verified": False})
+
+    assert body["change"] is None
+
+
+def test_other_sessions_cannot_undo_my_changes(world) -> None:
+    mine, theirs = _signed_in(world), _signed_in(world, "bob")
+    _query(mine, limit=10)
+    done = _post(mine, "/api/localizations/verify", {"uuids": [A], "verified": True})
+
+    response = theirs.post(f"/api/history/{done['change']}/undo", headers=HEADERS)
+
+    assert response.status_code == 404
+
+
+def test_deleted_box_comes_back_on_undo_and_goes_again_on_redo(world) -> None:
+    client = _signed_in(world)
+    _query(client, limit=10)
+
+    done = _post(client, "/api/localizations/delete", {"uuids": [A]})
+    assert done["deleted"] == [A]
+
+    undone = _post(client, f"/api/history/{done['change']}/undo")
+    (restored,) = undone["restored"]
+    assert restored["previous_uuid"] == A
+    new = restored["localization"]["uuid"]
+    assert restored["localization"]["source_id"]
+    assert world.annosaurus.box(new)["x"] == 10
+
+    # The restored box is editable like any loaded one.
+    verified = _post(client, "/api/localizations/verify", {"uuids": [new], "verified": True})
+    assert verified["failures"] == []
+
+    redone = _post(client, f"/api/history/{done['change']}/redo")
+    assert redone["deleted"] == [new]
+    assert new not in world.annosaurus.associations
+
+
+def test_undo_of_a_whole_observation_delete_keeps_its_uuids(world) -> None:
+    client = _signed_in(world)
+    _query(client, limit=10)
+
+    done = _post(
+        client,
+        "/api/localizations/delete",
+        {"uuids": [C], "delete_dangling_observations": True},
+    )
+    assert world.annosaurus.writes[-1][0] == "delete_observation"
+
+    undone = _post(client, f"/api/history/{done['change']}/undo")
+
+    assert undone["restored"][0]["localization"]["uuid"] == C
+    assert C in world.annosaurus.associations

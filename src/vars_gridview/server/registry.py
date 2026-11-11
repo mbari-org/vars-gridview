@@ -106,6 +106,12 @@ class ResultRegistry:
                 self._remove(uuid)
             return self._generation
 
+    @property
+    def generation(self) -> int:
+        """The newest result set; records added now are kept with it."""
+        with self._lock:
+            return self._generation
+
     def add(self, record: LocalizationRecord) -> None:
         with self._lock:
             self._remove(record.association.uuid)

@@ -128,11 +128,21 @@ class ConceptRemap(BaseModel):
     canonical: str
 
 
+class Restored(BaseModel):
+    """A deleted box brought back by undo, possibly under a new UUID."""
+
+    previous_uuid: UUID
+    localization: Localization
+
+
 class MutationResult(BaseModel):
     updated: list[Localization] = Field(default_factory=list)
     deleted: list[UUID] = Field(default_factory=list)
+    restored: list[Restored] = Field(default_factory=list)
     failures: list[Failure] = Field(default_factory=list)
     concept_remapped: ConceptRemap | None = None
+    # Id to undo (or redo) this change with; None when nothing changed.
+    change: str | None = None
 
 
 __all__ = [
@@ -148,6 +158,7 @@ __all__ = [
     "MutationResult",
     "QueryPage",
     "QueryRequest",
+    "Restored",
     "SelectionRequest",
     "SessionInfo",
     "TrainingRequest",

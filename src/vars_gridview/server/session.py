@@ -11,6 +11,7 @@ from typing import Any
 
 from vars_gridview.lib.auth.raziel import authenticate
 from vars_gridview.lib.m3 import M3Context
+from vars_gridview.server.history import History
 from vars_gridview.server.registry import ResultRegistry
 from vars_gridview.services.annotation_operations import AnnotationOperations
 from vars_gridview.services.annotation_service import AnnotationService
@@ -62,6 +63,7 @@ class UserSession:
     username: str
     services: Services
     registry: ResultRegistry = field(default_factory=ResultRegistry)
+    history: History = field(default_factory=History)
     video_sequences: dict[str, dict | None] = field(default_factory=dict)
     # Edits to one user's associations run one at a time.
     edit_lock: threading.Lock = field(default_factory=threading.Lock)

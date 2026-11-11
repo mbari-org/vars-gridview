@@ -11,6 +11,7 @@ import logging
 import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from typing import Annotated
 from uuid import UUID
 
@@ -22,6 +23,8 @@ from fastapi.staticfiles import StaticFiles
 from vars_gridview import __version__
 from vars_gridview.server.config import ServerConfig
 from vars_gridview.server.frames import FrameCache, crop_frame, encode_jpeg
+from vars_gridview.server.history import Change
+from vars_gridview.server.registry import LocalizationRecord
 from vars_gridview.server.results import run_query
 from vars_gridview.server.schemas import (
     Box,
@@ -34,6 +37,7 @@ from vars_gridview.server.schemas import (
     MutationResult,
     QueryPage,
     QueryRequest,
+    Restored,
     SelectionRequest,
     SessionInfo,
     TrainingRequest,
@@ -47,6 +51,7 @@ from vars_gridview.server.session import (
 )
 from vars_gridview.services.annotation_operations import (
     BulkResult,
+    EditStep,
     UnknownConceptError,
 )
 
@@ -183,14 +188,13 @@ def create_app(
 
     # Edits
 
-    def edit(
+    def respond(
         session: UserSession,
-        uuids: list[UUID],
-        apply: Callable[[list], BulkResult],
+        records: list[LocalizationRecord],
+        result: BulkResult,
+        missing: list[UUID] = (),
     ) -> MutationResult:
-        records, missing = session.registry.records(uuids)
-        with session.edit_lock:
-            result = apply([r.association for r in records])
+        """Turn an operation's outcome into the client's view of it."""
         failures = [Failure(uuid=u, error=e) for u, e in result.failures.items()]
         failures += [
             Failure(uuid=u, error="Not loaded; run the query again") for u in missing
@@ -216,6 +220,124 @@ def create_app(
             deleted=deleted,
             failures=failures,
         )
+
+    def edit(
+        session: UserSession,
+        uuids: list[UUID],
+        apply: Callable[[list], BulkResult],
+        delete_dangling: bool = False,
+    ) -> MutationResult:
+        records, missing = session.registry.records(uuids)
+        with session.edit_lock:
+            result = apply([r.association for r in records])
+        response = respond(session, records, result, missing)
+        by_uuid = {r.association.uuid: r for r in records}
+        if result.deletion is not None and result.deletion.associations:
+            change = Change(
+                records={a.uuid: by_uuid[a.uuid] for a in result.deletion.associations},
+                deletion=result.deletion,
+                delete_dangling=delete_dangling,
+            )
+            response.change = session.history.add(change)
+        elif result.steps:
+            change = Change(
+                records={
+                    s.association.uuid: by_uuid[s.association.uuid]
+                    for s in result.steps
+                },
+                steps=result.steps,
+            )
+            response.change = session.history.add(change)
+        return response
+
+    def change_for(session: UserSession, change_id: str, undone: bool) -> Change:
+        change = session.history.get(change_id)
+        if change is None:
+            raise HTTPException(404, "That change is too old to undo")
+        if change.undone != undone:
+            raise HTTPException(
+                409, "Already undone" if change.undone else "Not undone"
+            )
+        return change
+
+    def current_steps(session: UserSession, change: Change) -> list[EditStep]:
+        """Steps on the registry's copy of each box, if it was loaded again."""
+        steps = []
+        for step in change.steps:
+            record = session.registry.record(step.association.uuid)
+            assoc = record.association if record else step.association
+            steps.append(EditStep(assoc, step.before, step.after))
+        return steps
+
+    def records_of(session: UserSession, change: Change) -> list[LocalizationRecord]:
+        return [session.registry.record(u) or r for u, r in change.records.items()]
+
+    @api.post("/history/{change_id}/undo")
+    def undo(change_id: str, session: Session) -> MutationResult:
+        ops = session.services.operations
+        with session.edit_lock:
+            change = change_for(session, change_id, undone=False)
+            if change.deletion is None:
+                steps = current_steps(session, change)
+                result = _upstream(ops.revert, steps)
+                change.steps = [
+                    s for s in steps if s.association.uuid not in result.failures
+                ]
+                records = records_of(session, change)
+            else:
+                result = _upstream(ops.undelete, change.deletion)
+                records = []
+                restored: list[Restored] = []
+                kept: dict[UUID, LocalizationRecord] = {}
+                for old_uuid, assoc in result.restored.items():
+                    old = change.records[old_uuid]
+                    record = replace(
+                        old, association=assoc, generation=session.registry.generation
+                    )
+                    session.registry.add(record)
+                    kept[assoc.uuid] = record
+                    records.append(record)
+                    restored.append(
+                        Restored(
+                            previous_uuid=old_uuid, localization=record.to_schema()
+                        )
+                    )
+                change.records = kept
+            change.undone = True
+        response = respond(session, records, result)
+        if change.deletion is not None:
+            response.restored = restored
+            restored_uuids = {r.localization.uuid for r in restored}
+            response.updated = [
+                u for u in response.updated if u.uuid not in restored_uuids
+            ]
+        response.change = change_id
+        return response
+
+    @api.post("/history/{change_id}/redo")
+    def redo(change_id: str, session: Session) -> MutationResult:
+        ops = session.services.operations
+        with session.edit_lock:
+            change = change_for(session, change_id, undone=True)
+            records = records_of(session, change)
+            if change.deletion is None:
+                steps = current_steps(session, change)
+                result = _upstream(ops.reapply, steps)
+                change.steps = [
+                    s for s in steps if s.association.uuid not in result.failures
+                ]
+            else:
+                result = _upstream(
+                    ops.delete, [r.association for r in records], change.delete_dangling
+                )
+                change.deletion = result.deletion
+                change.records = {
+                    a.uuid: change.records[a.uuid] for a in result.deletion.associations
+                }
+            change.undone = False
+        response = respond(session, records, result)
+        response.change = change_id
+        return response
 
     @api.post("/localizations/label")
     def label(body: LabelRequest, session: Session) -> MutationResult:
@@ -278,16 +400,14 @@ def create_app(
     @api.post("/localizations/delete")
     def delete(body: DeleteRequest, session: Session) -> MutationResult:
         ops = session.services.operations
-
-        def apply(associations: list) -> BulkResult:
-            dangling = (
-                ops.plan_delete(associations)
-                if body.delete_dangling_observations
-                else set()
-            )
-            return ops.delete(associations, dangling)
-
-        return _upstream(edit, session, body.uuids, apply)
+        dangling = body.delete_dangling_observations
+        return _upstream(
+            edit,
+            session,
+            body.uuids,
+            lambda a: ops.delete(a, dangling),
+            delete_dangling=dangling,
+        )
 
     # Images
 
