@@ -13,6 +13,7 @@ import logging
 from uuid import UUID
 
 from vars_gridview.lib.annotation.association import BoundingBoxAssociation
+from vars_gridview.lib.annotation.observation import Observation
 from vars_gridview.lib.m3.clients import AnnosaurusClient
 
 _log = logging.getLogger(__name__)
@@ -69,7 +70,8 @@ class AnnotationService:
         do_modify_box = False
 
         if assoc._dirty_concept:
-            self._update_observation_concept(assoc.observation.uuid, assoc.concept, obs)
+            self._update_observation_concept(assoc.observation, assoc.concept, obs)
+            assoc.observation.observer = obs
             assoc._dirty_concept = False
             do_modify_box = True
 
@@ -114,6 +116,65 @@ class AnnotationService:
         response.raise_for_status()
         _log.debug(f"Deleted observation {observation_uuid}")
 
+    def delete_associations(self, association_uuids: list[UUID]) -> None:
+        """Delete many associations in one request.
+
+        Raises:
+            requests.HTTPError: On any Annosaurus error.
+        """
+        response = self._client.delete_associations([str(u) for u in association_uuids])
+        response.raise_for_status()
+
+    def delete_observations(self, observation_uuids: list[UUID]) -> None:
+        """Delete many observations, with all their associations, in one request.
+
+        Raises:
+            requests.HTTPError: On any Annosaurus error.
+        """
+        response = self._client.delete_observations([str(u) for u in observation_uuids])
+        response.raise_for_status()
+
+    def create_association(self, observation_uuid: UUID, association: dict) -> dict:
+        """Add an association to an existing observation; returns the new record.
+
+        *association* holds ``link_name``, ``to_concept``, ``link_value`` and
+        optionally ``mime_type``. Annosaurus assigns a new UUID.
+
+        Raises:
+            requests.HTTPError: On any Annosaurus error.
+        """
+        data = {
+            "observation_uuid": str(observation_uuid),
+            "link_name": association["link_name"],
+            "to_concept": association.get("to_concept") or "self",
+            "link_value": association.get("link_value") or "",
+        }
+        if association.get("mime_type"):
+            data["mime_type"] = association["mime_type"]
+        response = self._client.create_association(data)
+        response.raise_for_status()
+        return response.json()
+
+    def create_annotations(self, annotations: list[dict]) -> list[dict]:
+        """Create annotations in bulk, keeping any UUIDs they carry.
+
+        Raises:
+            requests.HTTPError: On any Annosaurus error.
+        """
+        response = self._client.create_annotations(annotations)
+        response.raise_for_status()
+        return response.json()
+
+    def get_imaged_moment(self, imaged_moment_uuid: UUID) -> dict:
+        """Return an imaged moment with its image references and ancillary data.
+
+        Raises:
+            requests.HTTPError: On network failure.
+        """
+        response = self._client.get_imaged_moment(str(imaged_moment_uuid))
+        response.raise_for_status()
+        return response.json()
+
     def get_observation(self, observation_uuid: UUID) -> dict:
         """Return the observation as Annosaurus has it now, with associations.
 
@@ -151,12 +212,21 @@ class AnnotationService:
     # ── Private helpers ────────────────────────────────────────────────────────
 
     def _update_observation_concept(
-        self, observation_uuid: UUID, concept: str, observer: str
+        self, observation: Observation, concept: str, observer: str
     ) -> None:
+        # Annosaurus sets observation_timestamp to "now" unless it is sent,
+        # which would rewrite when the observation was made.
+        if observation.observation_timestamp is None:
+            current = self.get_observation(observation.uuid)
+            observation.observation_timestamp = current.get("observation_timestamp")
         data = {"concept": concept, "observer": observer}
-        response = self._client.update_observation(str(observation_uuid), data)
+        if observation.observation_timestamp:
+            data["observation_timestamp"] = observation.observation_timestamp
+        response = self._client.update_observation(str(observation.uuid), data)
         response.raise_for_status()
-        _log.debug(f"Updated concept for observation {observation_uuid} → {concept!r}")
+        _log.debug(
+            f"Updated concept for observation {observation.uuid} to {concept!r}"
+        )
 
     def _update_association_part(self, association_uuid: UUID, part: str) -> None:
         response = self._client.update_association(

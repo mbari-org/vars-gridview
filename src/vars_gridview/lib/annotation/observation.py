@@ -19,6 +19,9 @@ class Observation(BaseModel):
         observer: Username of the observer who created this annotation.
         group: Observation group tag (e.g. ``"deep-sea"`` or ``"ROV"``).
         imaged_moment_uuid: UUID of the parent imaged moment.
+        observation_timestamp: When the observation was made (ISO 8601), once
+            loaded from Annosaurus. Updates must send it back, or Annosaurus
+            resets it to the time of the update.
     """
 
     uuid: UUID
@@ -26,6 +29,7 @@ class Observation(BaseModel):
     observer: str
     group: str
     imaged_moment_uuid: UUID
+    observation_timestamp: str | None = None
 
 
 __all__ = ["Observation"]

@@ -36,6 +36,7 @@ class _FakeAnnosaurusClient:
         class _ObsResponse(_FakeResponse):
             def json(self_inner):
                 return {
+                    "observation_timestamp": "2020-05-01T12:00:00Z",
                     "associations": [
                         {
                             "uuid": "11111111-1111-1111-1111-111111111111",
@@ -54,6 +55,8 @@ class _FakeAnnosaurusClient:
 class _FakeObservation:
     def __init__(self, uuid: str) -> None:
         self.uuid = UUID(uuid)
+        self.observer = "someone"
+        self.observation_timestamp = None
 
 
 class _FakeAssociation:
@@ -82,7 +85,11 @@ def test_push_changes_updates_only_dirty_fields() -> None:
     assert client.updated_observations == [
         (
             "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
-            {"concept": "animal", "observer": "default"},
+            {
+                "concept": "animal",
+                "observer": "default",
+                "observation_timestamp": "2020-05-01T12:00:00Z",
+            },
         )
     ]
     assert len(client.updated_associations) == 2
@@ -126,7 +133,11 @@ def test_push_changes_uses_observer_override() -> None:
     assert client.updated_observations == [
         (
             "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
-            {"concept": "animal", "observer": "override-user"},
+            {
+                "concept": "animal",
+                "observer": "override-user",
+                "observation_timestamp": "2020-05-01T12:00:00Z",
+            },
         )
     ]
 
@@ -162,3 +173,17 @@ def test_failed_box_update_keeps_box_dirty() -> None:
         service.push_changes(assoc)
 
     assert assoc._dirty_box is True  # still unsaved: can be retried or rolled back
+
+
+def test_concept_update_sends_the_known_timestamp_without_refetching() -> None:
+    client = _FakeAnnosaurusClient()
+    service = AnnotationService(client, default_observer="default")
+    assoc = _FakeAssociation()
+    assoc.observation.observation_timestamp = "2019-01-01T00:00:00Z"
+    assoc._dirty_concept = True
+
+    service.push_changes(assoc)
+
+    (_, data) = client.updated_observations[0]
+    assert data["observation_timestamp"] == "2019-01-01T00:00:00Z"
+    assert assoc.observation.observer == "default"
