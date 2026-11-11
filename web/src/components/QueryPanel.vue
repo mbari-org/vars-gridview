@@ -2,6 +2,7 @@
 import { computed, nextTick, ref, watch } from "vue";
 import FilterEditor from "@/components/FilterEditor.vue";
 import Icon from "@/components/Icon.vue";
+import { newId } from "@/lib/browser";
 import { describe, FILTERS, filterDef, toConstraints, type QueryFilter } from "@/lib/filters";
 import { rankMatches } from "@/lib/fuzzy";
 import { MOD } from "@/lib/keys";
@@ -32,7 +33,7 @@ function chooseKind(kind: string) {
   choosing.value = false;
   kindSearch.value = "";
   if (filterDef(kind).input.type === "flag") {
-    addFilter({ id: crypto.randomUUID(), kind, values: [] });
+    addFilter({ id: newId(), kind, values: [] });
   } else {
     editing.value = kind;
   }

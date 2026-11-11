@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from "vue";
 import { api } from "@/api/client";
 import PickList from "@/components/PickList.vue";
+import { newId } from "@/lib/browser";
 import { filterDef, isComplete, parseUuids, type QueryFilter } from "@/lib/filters";
 import { useReference } from "@/stores/reference";
 
@@ -35,7 +36,7 @@ onMounted(() => {
 
 function draft(): QueryFilter {
   const input = def.value.input;
-  const id = crypto.randomUUID();
+  const id = newId();
   if (input.type === "text") {
     const vals = text.value.split(/\s*[,\n]\s*/).map((v) => v.trim()).filter(Boolean);
     return { id, kind: props.kind, values: vals };

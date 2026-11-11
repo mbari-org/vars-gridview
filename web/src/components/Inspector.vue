@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { copyText } from "@/lib/browser";
 import { computed } from "vue";
 import FrameView from "@/components/FrameView.vue";
 import Icon from "@/components/Icon.vue";
@@ -75,7 +76,7 @@ const mix = computed(() => {
 
 async function copy(text: string) {
   try {
-    await navigator.clipboard.writeText(text);
+    await copyText(text);
     toasts.push("info", "Copied");
   } catch {
     toasts.push("error", "Could not copy to the clipboard");
