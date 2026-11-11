@@ -21,6 +21,8 @@ const matches = computed(() =>
   props.items ? rankMatches(props.items, text.value, 40).filter((i) => !model.value.includes(i)) : [],
 );
 watch(matches, () => (active.value = 0));
+// Stays enabled while the list loads: a disabled field can't take focus,
+// and typing would then reach the global single-key shortcuts instead.
 onMounted(() => props.autofocus && input.value?.focus());
 
 function choose(item: string) {
@@ -29,6 +31,19 @@ function choose(item: string) {
   if (!props.multiple) open.value = false;
 }
 
+/** Take what is typed: an exact match if there is one, else the best match. */
+function commit(): boolean {
+  const typed = text.value.trim().toLowerCase();
+  if (!typed) return false;
+  const exact = matches.value.find((m) => m.toLowerCase() === typed);
+  const item = exact ?? matches.value[active.value] ?? matches.value[0];
+  if (!item) return false;
+  choose(item);
+  return true;
+}
+
+defineExpose({ commit });
+
 function onKey(event: KeyboardEvent) {
   if (event.key === "ArrowDown") {
     active.value = Math.min(active.value + 1, matches.value.length - 1);
@@ -36,8 +51,13 @@ function onKey(event: KeyboardEvent) {
     active.value = Math.max(active.value - 1, 0);
   } else if (event.key === "Enter") {
     const item = matches.value[active.value];
-    if (open.value && text.value && item) choose(item);
-    else if (model.value.length) emit("submit");
+    if (text.value && item) {
+      choose(item);
+      // One value is all a single pick needs; don't make Enter be pressed twice.
+      if (!props.multiple) emit("submit");
+    } else if (model.value.length) {
+      emit("submit");
+    }
   } else if (event.key === "Backspace" && !text.value && model.value.length) {
     model.value = model.value.slice(0, -1);
   } else if (event.key === "Escape" && open.value && text.value) {
@@ -65,8 +85,7 @@ function onKey(event: KeyboardEvent) {
         ref="input"
         v-model="text"
         class="input"
-        :placeholder="items ? (placeholder ?? 'Type to search') : 'Loading...'"
-        :disabled="!items"
+        :placeholder="items ? (placeholder ?? 'Type to search') : 'Loading list...'"
         @focus="open = true"
         @blur="open = false"
         @input="open = true"
@@ -83,7 +102,7 @@ function onKey(event: KeyboardEvent) {
           {{ item }}
         </li>
       </ul>
-      <div v-else-if="open && text && items" class="menu empty">No matches</div>
+      <div v-else-if="open && text" class="menu empty">{{ items ? "No matches" : "Loading list..." }}</div>
     </div>
   </div>
 </template>

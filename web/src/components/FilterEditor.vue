@@ -17,6 +17,7 @@ const max = ref<number | null>(null);
 const error = ref("");
 const busy = ref(false);
 const textInput = ref<HTMLInputElement | HTMLTextAreaElement>();
+const pickList = ref<InstanceType<typeof PickList>>();
 
 const items = computed(() => {
   const input = def.value.input;
@@ -46,6 +47,8 @@ function draft(): QueryFilter {
 async function add() {
   error.value = "";
   const input = def.value.input;
+  // Typed but not picked from the list yet: take the match.
+  if (input.type === "pick") pickList.value?.commit();
   if (input.type === "uuids") {
     const { valid, invalid } = parseUuids(text.value);
     if (invalid.length) {
@@ -60,7 +63,8 @@ async function add() {
   }
   const filter = draft();
   if (!isComplete(filter)) {
-    error.value = "Enter a value first";
+    error.value =
+      input.type === "pick" ? "Type and pick a value from the list" : "Enter a value first";
     return;
   }
   if (def.value.expandsDescendants) {
@@ -87,6 +91,7 @@ async function add() {
 
     <PickList
       v-if="def.input.type === 'pick'"
+      ref="pickList"
       v-model="values"
       :items="items"
       :multiple="def.input.multiple"
