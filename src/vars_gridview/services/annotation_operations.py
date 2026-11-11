@@ -24,9 +24,11 @@ import json
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
-from uuid import UUID
+from datetime import UTC, datetime
+from uuid import UUID, uuid4
 
 from vars_gridview.lib.annotation.association import BoundingBoxAssociation
+from vars_gridview.lib.annotation.observation import Observation
 from vars_gridview.services.annotation_service import AnnotationService
 from vars_gridview.services.knowledge_base_service import KnowledgeBaseService
 
@@ -242,6 +244,90 @@ class AnnotationOperations:
         if (current.get("link_value") or "") != expected_link_value:
             raise RuntimeError(CHANGED_ELSEWHERE)
         self._annotations.update_box_data(association_uuid, data)
+
+    def create(
+        self,
+        *,
+        imaged_moment_uuid: UUID,
+        video_reference_uuid: UUID | str | None,
+        recorded_timestamp: str | None,
+        elapsed_time_millis: int | None,
+        concept: str,
+        part: str | None,
+        box: dict,
+        extra: dict | None = None,
+        group: str | None = None,
+    ) -> BoundingBoxAssociation:
+        """Add a new observation with one box to an existing imaged moment.
+
+        The box is verified by the current user, who drew it. *extra* adds
+        keys to the box JSON (``image_reference_uuid`` for still images).
+        *concept* must already be canonical.
+
+        Raises:
+            KeyError, ValueError: If *box* is not a valid bounding box.
+            requests.HTTPError: On any Annosaurus error.
+            RuntimeError: If Annosaurus did not return the new box.
+        """
+        data = {
+            **{k: box[k] for k in BOX_KEYS},
+            **(extra or {}),
+            "verifier": self.observer,
+        }
+        BoundingBoxAssociation.validate_data(data)
+        observation_uuid, association_uuid = uuid4(), uuid4()
+        now = datetime.now(UTC).isoformat().replace("+00:00", "Z")
+        payload = {
+            "observation_uuid": str(observation_uuid),
+            "imaged_moment_uuid": str(imaged_moment_uuid),
+            "concept": concept,
+            "observer": self.observer,
+            "observation_timestamp": now,
+            "associations": [
+                {
+                    "uuid": str(association_uuid),
+                    "link_name": BOX_LINK_NAME,
+                    "to_concept": part or "self",
+                    "link_value": json.dumps(data),
+                    "mime_type": "application/json",
+                }
+            ],
+        }
+        optional = {
+            "video_reference_uuid": str(video_reference_uuid)
+            if video_reference_uuid
+            else None,
+            "recorded_timestamp": recorded_timestamp,
+            "elapsed_time_millis": elapsed_time_millis,
+            "group": group,
+        }
+        payload |= {k: v for k, v in optional.items() if v is not None}
+        created = self._annotations.create_annotations([payload])
+        remote = _created_observation(created, observation_uuid)
+        stub = BoundingBoxAssociation(
+            association_uuid,
+            data,
+            Observation(
+                uuid=observation_uuid,
+                concept=concept,
+                observer=self.observer,
+                group=group or "",
+                imaged_moment_uuid=imaged_moment_uuid,
+                observation_timestamp=now,
+            ),
+            part or "self",
+        )
+        match = _match_box(remote, stub) if remote else None
+        if match is None:
+            raise RuntimeError("Annosaurus did not return the new box")
+        if remote.get("uuid"):
+            stub.observation.uuid = UUID(str(remote["uuid"]))
+        return BoundingBoxAssociation(
+            UUID(str(match["uuid"])),
+            json.loads(match["link_value"]),
+            stub.observation,
+            match.get("to_concept") or "self",
+        )
 
     # Deletes
 

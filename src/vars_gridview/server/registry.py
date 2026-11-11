@@ -93,6 +93,7 @@ class ResultRegistry:
         self._generation = 0
         self._records: dict[UUID, LocalizationRecord] = {}
         self._by_observation: dict[UUID, set[UUID]] = {}
+        self._by_source: dict[str, set[UUID]] = {}
         self._sources: dict[str, FrameSource] = {}
         self._source_refs: dict[str, int] = {}
         # Skipped boxes this session may repair: uuid -> (generation, obs, link_value)
@@ -139,6 +140,7 @@ class ResultRegistry:
             self._by_observation.setdefault(
                 record.association.observation.uuid, set()
             ).add(uuid)
+            self._by_source.setdefault(record.source.id, set()).add(uuid)
             self._retain(record.source)
 
     def record(self, uuid: UUID) -> LocalizationRecord | None:
@@ -164,6 +166,12 @@ class ResultRegistry:
             uuids = self._by_observation.get(observation_uuid, set())
             return [self._records[u] for u in uuids if u in self._records]
 
+    def on_source(self, source_id: str) -> list[LocalizationRecord]:
+        """Loaded boxes drawn on one frame."""
+        with self._lock:
+            uuids = self._by_source.get(source_id, set())
+            return [self._records[u] for u in uuids if u in self._records]
+
     def discard(self, uuid: UUID) -> None:
         with self._lock:
             self._remove(uuid)
@@ -186,6 +194,11 @@ class ResultRegistry:
             siblings.discard(uuid)
             if not siblings:
                 del self._by_observation[observation]
+        on_frame = self._by_source.get(record.source.id)
+        if on_frame is not None:
+            on_frame.discard(uuid)
+            if not on_frame:
+                del self._by_source[record.source.id]
         self._release(record.source)
 
     def _retain(self, source: FrameSource) -> None:

@@ -581,3 +581,84 @@ def test_boxes_without_a_frame_are_listed_with_the_reason(world) -> None:
     assert skip["stage"] == "frame"
     assert skip["reason"] == "Image reference could not be loaded"
     assert skip["association_uuid"] == A
+
+
+def test_frame_lists_every_box_on_it_and_makes_them_editable(world) -> None:
+    client = _signed_in(world)
+    (a,) = _query(client, limit=1)["localizations"]  # only A is on the page
+
+    boxes = client.get(f"/api/sources/{a['source_id']}/boxes").json()
+
+    assert sorted(b["uuid"] for b in boxes) == [A, B]
+    verified = _post(
+        client, "/api/localizations/verify", {"uuids": [B], "verified": True}
+    )
+    assert verified["failures"] == []
+
+
+def test_frame_boxes_of_an_unknown_frame_404(world) -> None:
+    client = _signed_in(world)
+    assert client.get("/api/sources/nope/boxes").status_code == 404
+
+
+def test_frame_thumbnail_reports_the_full_size(world) -> None:
+    client = _signed_in(world)
+    (a,) = _query(client, limit=1)["localizations"]
+
+    response = client.get(f"/api/sources/{a['source_id']}/frame?max=100")
+
+    assert response.headers["X-Frame-Width"] == "300"
+    image = cv2.imdecode(np.frombuffer(response.content, np.uint8), cv2.IMREAD_COLOR)
+    assert max(image.shape[:2]) == 100
+
+
+def test_drawn_box_becomes_a_new_observation_and_undoes(world) -> None:
+    client = _signed_in(world)
+    (a,) = _query(client, limit=1)["localizations"]
+
+    done = _post(
+        client,
+        "/api/localizations",
+        {
+            "source_id": a["source_id"],
+            "concept": "jelly",
+            "box": {"x": 1, "y": 2, "width": 30, "height": 40},
+        },
+    )
+
+    (new,) = done["created"]
+    assert (new["concept"], new["verifier"], new["observer"]) == (
+        "Aegina",
+        "kevin",
+        "kevin",
+    )
+    assert new["source_id"] == a["source_id"]
+    assert new["imaged_moment_uuid"] == a["imaged_moment_uuid"]
+    assert new["observation_uuid"] != a["observation_uuid"]
+    stored = world.annosaurus.box(new["uuid"])
+    assert stored["image_reference_uuid"] == a["image_reference_uuid"]
+
+    undone = _post(client, f"/api/history/{done['change']}/undo")
+    assert undone["deleted"] == [new["uuid"]]
+    assert new["observation_uuid"] not in world.annosaurus.observations
+
+    redone = _post(client, f"/api/history/{done['change']}/redo")
+    assert redone["restored"][0]["localization"]["uuid"] == new["uuid"]
+    assert new["uuid"] in world.annosaurus.associations
+
+
+def test_drawing_needs_a_known_concept(world) -> None:
+    client = _signed_in(world)
+    (a,) = _query(client, limit=1)["localizations"]
+
+    response = client.post(
+        "/api/localizations",
+        json={
+            "source_id": a["source_id"],
+            "concept": "nope",
+            "box": {"x": 0, "y": 0, "width": 5, "height": 5},
+        },
+        headers=HEADERS,
+    )
+
+    assert response.status_code == 422

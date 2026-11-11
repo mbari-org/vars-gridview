@@ -12,6 +12,7 @@ import secrets
 import threading
 from collections import OrderedDict
 from dataclasses import dataclass, field
+from typing import Literal
 from uuid import UUID
 
 from vars_gridview.server.registry import LocalizationRecord
@@ -23,6 +24,8 @@ class Change:
     """One edit request, as far as it reached the server.
 
     Attributes:
+        kind: ``edit`` changes boxes; ``delete`` and ``create`` remove and
+            add them (each one's undo is the other's redo).
         records: Localizations involved, by their current UUID.
         steps: Before and after state of each edited box.
         deletion: For deletes, what was removed.
@@ -30,6 +33,7 @@ class Change:
         undone: Whether the change is currently undone.
     """
 
+    kind: Literal["edit", "delete", "create"]
     records: dict[UUID, LocalizationRecord]
     steps: list[EditStep] = field(default_factory=list)
     deletion: Deletion | None = None

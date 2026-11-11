@@ -161,7 +161,17 @@ class RepairResult(BaseModel):
     failures: list[Failure] = Field(default_factory=list)
 
 
+class CreateRequest(BaseModel):
+    """A new box drawn on a loaded frame."""
+
+    source_id: str
+    concept: str = Field(min_length=1)
+    part: str | None = None
+    box: Box
+
+
 class MutationResult(BaseModel):
+    created: list[Localization] = Field(default_factory=list)
     updated: list[Localization] = Field(default_factory=list)
     deleted: list[UUID] = Field(default_factory=list)
     restored: list[Restored] = Field(default_factory=list)
@@ -175,6 +185,7 @@ __all__ = [
     "Box",
     "ConceptRemap",
     "Constraint",
+    "CreateRequest",
     "DeletePlan",
     "DeleteRequest",
     "Failure",

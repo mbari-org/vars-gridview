@@ -15,7 +15,13 @@ from vars_gridview.lib.m3.query import QueryConstraint, merge_constraints
 from vars_gridview.lib.m3.query import QueryRequest as M3QueryRequest
 from vars_gridview.server.frames import FrameSource
 from vars_gridview.server.registry import LocalizationRecord
-from vars_gridview.server.schemas import Box, Constraint, QueryPage, SkippedBox
+from vars_gridview.server.schemas import (
+    Box,
+    Constraint,
+    Localization,
+    QueryPage,
+    SkippedBox,
+)
 from vars_gridview.server.session import UserSession
 from vars_gridview.services.localization_store import LocalizationStore
 from vars_gridview.services.query_rows import QUERY_SELECT_COLUMNS, Row
@@ -81,7 +87,63 @@ def run_query(
     if previous_total is not None and offset > 0 and total < previous_total:
         offset = max(offset - min(previous_total - total, limit), 0)
     request = build_request(constraints, limit, offset)
+    records, skips, rows = fetch_records(
+        session, request, session.registry.begin_query()
+    )
+    for record in records:
+        session.registry.add(record)
+    localizations = [r.to_schema() for r in records]
 
+    skipped = _describe(session, skips, rows)
+    return QueryPage(
+        total=total,
+        offset=offset,
+        limit=limit,
+        localizations=localizations,
+        skipped=len(skipped),
+        skipped_boxes=skipped,
+    )
+
+
+# Enough for any one frame; real frames hold a few dozen boxes at most.
+FRAME_BOX_LIMIT = 5000
+
+
+def frame_boxes(session: UserSession, source_id: str) -> list[Localization] | None:
+    """Every box on a frame, loaded from VARS, not only those on the page.
+
+    They are registered with the newest result set, so they can be edited
+    like any loaded box. Returns ``None`` if the frame is not loaded.
+
+    Raises:
+        requests.HTTPError: If Annosaurus rejects the query.
+    """
+    known = session.registry.on_source(source_id)
+    if not known:
+        return None
+    moments = sorted({str(r.association.observation.imaged_moment_uuid) for r in known})
+    request = build_request(
+        [Constraint(column="imaged_moment_uuid", **{"in": moments})], FRAME_BOX_LIMIT, 0
+    )
+    records, _, _ = fetch_records(session, request, session.registry.generation)
+    on_frame = [r for r in records if r.source.id == source_id]
+    for record in on_frame:
+        session.registry.add(record)
+    return [r.to_schema() for r in on_frame]
+
+
+def fetch_records(
+    session: UserSession, request: M3QueryRequest, generation: int
+) -> tuple[list[LocalizationRecord], list[Skip], list[Row]]:
+    """Download one query and build a record per showable box.
+
+    Records are not registered; callers decide. Returns them with the
+    skipped boxes and the parsed rows.
+
+    Raises:
+        requests.HTTPError: If Annosaurus rejects the query.
+    """
+    services = session.services
     response = services.annosaurus.query_download(request)
     response.raise_for_status()
     headers, raw_rows = parse_tsv(response.text)
@@ -136,8 +198,7 @@ def run_query(
     )
 
     skips += store.skips + specs.skips
-    generation = session.registry.begin_query()
-    localizations = []
+    records: list[LocalizationRecord] = []
     for spec in specs.widget_specs:
         association = spec.associations[spec.association_index]
         if spec.is_image:
@@ -161,18 +222,8 @@ def run_query(
             ancillary=spec.ancillary_data,
             generation=generation,
         )
-        session.registry.add(record)
-        localizations.append(record.to_schema())
-
-    skipped = _describe(session, skips, rows)
-    return QueryPage(
-        total=total,
-        offset=offset,
-        limit=limit,
-        localizations=localizations,
-        skipped=len(skipped),
-        skipped_boxes=skipped,
-    )
+        records.append(record)
+    return records, skips, rows
 
 
 def _first_error(exc: Exception) -> str:
@@ -262,4 +313,4 @@ def _uuid(value: str | None) -> UUID | None:
         return None
 
 
-__all__ = ["build_request", "run_query"]
+__all__ = ["build_request", "fetch_records", "frame_boxes", "run_query"]

@@ -25,14 +25,16 @@ from vars_gridview.server.config import ServerConfig
 from vars_gridview.server.frames import FrameCache, crop_frame, encode_jpeg
 from vars_gridview.server.history import Change
 from vars_gridview.server.registry import LocalizationRecord
-from vars_gridview.server.results import run_query
+from vars_gridview.server.results import frame_boxes, run_query
 from vars_gridview.server.schemas import (
     Box,
     ConceptRemap,
+    CreateRequest,
     DeletePlan,
     DeleteRequest,
     Failure,
     LabelRequest,
+    Localization,
     LoginRequest,
     MutationResult,
     QueryPage,
@@ -236,6 +238,7 @@ def create_app(
         by_uuid = {r.association.uuid: r for r in records}
         if result.deletion is not None and result.deletion.associations:
             change = Change(
+                kind="delete",
                 records={a.uuid: by_uuid[a.uuid] for a in result.deletion.associations},
                 deletion=result.deletion,
                 delete_dangling=delete_dangling,
@@ -243,6 +246,7 @@ def create_app(
             response.change = session.history.add(change)
         elif result.steps:
             change = Change(
+                kind="edit",
                 records={
                     s.association.uuid: by_uuid[s.association.uuid]
                     for s in result.steps
@@ -262,84 +266,156 @@ def create_app(
             )
         return change
 
-    def current_steps(session: UserSession, change: Change) -> list[EditStep]:
-        """Steps on the registry's copy of each box, if it was loaded again."""
+    def records_of(session: UserSession, change: Change) -> list[LocalizationRecord]:
+        return [session.registry.record(u) or r for u, r in change.records.items()]
+
+    # Undo and redo: an edit swaps states; a delete and a create each undo
+    # with the other's action, so both come down to taking boxes away and
+    # bringing them back.
+
+    def swap_states(
+        session: UserSession, change: Change, forward: bool
+    ) -> MutationResult:
+        ops = session.services.operations
         steps = []
         for step in change.steps:
             record = session.registry.record(step.association.uuid)
             assoc = record.association if record else step.association
             steps.append(EditStep(assoc, step.before, step.after))
-        return steps
+        result = _upstream(ops.reapply if forward else ops.revert, steps)
+        # Only what moved is part of the change from now on.
+        change.steps = [s for s in steps if s.association.uuid not in result.failures]
+        return respond(session, records_of(session, change), result)
 
-    def records_of(session: UserSession, change: Change) -> list[LocalizationRecord]:
-        return [session.registry.record(u) or r for u, r in change.records.items()]
+    def take_away(
+        session: UserSession, change: Change, dangling: bool
+    ) -> MutationResult:
+        records = records_of(session, change)
+        result = _upstream(
+            session.services.operations.delete,
+            [r.association for r in records],
+            dangling,
+        )
+        change.deletion = result.deletion
+        change.records = {
+            a.uuid: change.records[a.uuid] for a in result.deletion.associations
+        }
+        return respond(session, records, result)
+
+    def bring_back(session: UserSession, change: Change) -> MutationResult:
+        result = _upstream(session.services.operations.undelete, change.deletion)
+        records: list[LocalizationRecord] = []
+        restored: list[Restored] = []
+        for old_uuid, assoc in result.restored.items():
+            record = replace(
+                change.records[old_uuid],
+                association=assoc,
+                generation=session.registry.generation,
+            )
+            session.registry.add(record)
+            records.append(record)
+            restored.append(
+                Restored(previous_uuid=old_uuid, localization=record.to_schema())
+            )
+        change.records = {r.association.uuid: r for r in records}
+        response = respond(session, records, result)
+        back = {r.localization.uuid for r in restored}
+        response.updated = [u for u in response.updated if u.uuid not in back]
+        response.restored = restored
+        return response
 
     @api.post("/history/{change_id}/undo")
     def undo(change_id: str, session: Session) -> MutationResult:
-        ops = session.services.operations
         with session.edit_lock:
             change = change_for(session, change_id, undone=False)
-            if change.deletion is None:
-                steps = current_steps(session, change)
-                result = _upstream(ops.revert, steps)
-                change.steps = [
-                    s for s in steps if s.association.uuid not in result.failures
-                ]
-                records = records_of(session, change)
+            if change.kind == "edit":
+                response = swap_states(session, change, forward=False)
+            elif change.kind == "delete":
+                response = bring_back(session, change)
             else:
-                result = _upstream(ops.undelete, change.deletion)
-                records = []
-                restored: list[Restored] = []
-                kept: dict[UUID, LocalizationRecord] = {}
-                for old_uuid, assoc in result.restored.items():
-                    old = change.records[old_uuid]
-                    record = replace(
-                        old, association=assoc, generation=session.registry.generation
-                    )
-                    session.registry.add(record)
-                    kept[assoc.uuid] = record
-                    records.append(record)
-                    restored.append(
-                        Restored(
-                            previous_uuid=old_uuid, localization=record.to_schema()
-                        )
-                    )
-                change.records = kept
+                response = take_away(session, change, dangling=True)
             change.undone = True
-        response = respond(session, records, result)
-        if change.deletion is not None:
-            response.restored = restored
-            restored_uuids = {r.localization.uuid for r in restored}
-            response.updated = [
-                u for u in response.updated if u.uuid not in restored_uuids
-            ]
         response.change = change_id
         return response
 
     @api.post("/history/{change_id}/redo")
     def redo(change_id: str, session: Session) -> MutationResult:
-        ops = session.services.operations
         with session.edit_lock:
             change = change_for(session, change_id, undone=True)
-            records = records_of(session, change)
-            if change.deletion is None:
-                steps = current_steps(session, change)
-                result = _upstream(ops.reapply, steps)
-                change.steps = [
-                    s for s in steps if s.association.uuid not in result.failures
-                ]
+            if change.kind == "edit":
+                response = swap_states(session, change, forward=True)
+            elif change.kind == "delete":
+                response = take_away(session, change, change.delete_dangling)
             else:
-                result = _upstream(
-                    ops.delete, [r.association for r in records], change.delete_dangling
-                )
-                change.deletion = result.deletion
-                change.records = {
-                    a.uuid: change.records[a.uuid] for a in result.deletion.associations
-                }
+                response = bring_back(session, change)
             change.undone = False
-        response = respond(session, records, result)
         response.change = change_id
         return response
+
+    # Frames
+
+    @api.get("/sources/{source_id}/boxes")
+    def boxes_on_frame(source_id: str, session: Session) -> list[Localization]:
+        """Every box on a frame, including ones the query did not return."""
+        boxes = _upstream(frame_boxes, session, source_id)
+        if boxes is None:
+            raise HTTPException(404, "Unknown frame; run the query again")
+        return boxes
+
+    @api.post("/localizations")
+    def create(body: CreateRequest, session: Session) -> MutationResult:
+        """Draw a new box on a loaded frame, as a new observation."""
+        ops = session.services.operations
+        on_frame = session.registry.on_source(body.source_id)
+        if not on_frame:
+            raise HTTPException(404, "Unknown frame; run the query again")
+        try:
+            concept = _upstream(ops.canonical_concept, body.concept)
+        except UnknownConceptError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        part = body.part or "self"
+        if part != "self" and part not in _upstream(
+            session.services.knowledge_base.get_parts
+        ):
+            raise HTTPException(422, f"'{body.part}' is not a known part")
+        # Any box on the frame knows its moment, video and image.
+        template = on_frame[0]
+        image_reference = template.association.image_reference_uuid
+        with session.edit_lock:
+            try:
+                assoc = _upstream(
+                    ops.create,
+                    imaged_moment_uuid=template.association.observation.imaged_moment_uuid,
+                    video_reference_uuid=template.video.get("video_reference_uuid"),
+                    recorded_timestamp=template.recorded_timestamp.isoformat()
+                    if template.recorded_timestamp
+                    else None,
+                    elapsed_time_millis=template.video.get("elapsed_time_millis"),
+                    concept=concept,
+                    part=part,
+                    box=body.box.model_dump(),
+                    extra={"image_reference_uuid": str(image_reference)}
+                    if template.is_image and image_reference
+                    else None,
+                    group=template.association.observation.group or None,
+                )
+            except (KeyError, ValueError) as exc:
+                raise HTTPException(422, str(exc)) from exc
+            record = replace(
+                template, association=assoc, generation=session.registry.generation
+            )
+            session.registry.add(record)
+            change_id = session.history.add(
+                Change(kind="create", records={assoc.uuid: record})
+            )
+        remap = (
+            ConceptRemap(requested=body.concept, canonical=concept)
+            if concept != body.concept
+            else None
+        )
+        return MutationResult(
+            created=[record.to_schema()], change=change_id, concept_remapped=remap
+        )
 
     @api.post("/localizations/label")
     def label(body: LabelRequest, session: Session) -> MutationResult:
@@ -471,12 +547,32 @@ def create_app(
         )
 
     @api.get("/sources/{source_id}/frame")
-    async def frame(source_id: str, session: Session) -> Response:
-        def render() -> bytes:
-            _, image = load_frame(session, source_id)
-            return encode_jpeg(image, 92)
+    async def frame(
+        source_id: str,
+        session: Session,
+        max: Annotated[int | None, Query(ge=64, le=4096)] = None,
+    ) -> Response:
+        """The whole frame; *max* downsizes it (frame thumbnails).
 
-        return jpeg(await run_images(render))
+        Headers give its size in box coordinates, so boxes can be drawn on
+        a downsized copy.
+        """
+
+        def render() -> tuple[bytes, float, float]:
+            source, image = load_frame(session, source_id)
+            width = image.shape[1] * source.scale_x
+            height = image.shape[0] * source.scale_y
+            if max is not None and (image.shape[0] > max or image.shape[1] > max):
+                image = crop_frame(
+                    image, source, 0, 0, round(width), round(height), max
+                )
+            return encode_jpeg(image, 92 if max is None else 85), width, height
+
+        data, width, height = await run_images(render)
+        response = jpeg(data)
+        response.headers["X-Frame-Width"] = str(round(width))
+        response.headers["X-Frame-Height"] = str(round(height))
+        return response
 
     @api.get("/sources/{source_id}/crop")
     async def crop(
