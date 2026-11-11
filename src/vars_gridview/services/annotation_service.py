@@ -79,11 +79,13 @@ class AnnotationService:
             do_modify_box = True
 
         if assoc._dirty_box:
-            assoc._dirty_box = False
             do_modify_box = True
 
         if do_modify_box:
             self._update_bounding_box_data(assoc.uuid, assoc.data)
+            # Only now has the box data reached the server; clearing the flag
+            # earlier lost the edit (and its rollback) when this call failed.
+            assoc._dirty_box = False
 
     def delete_association(self, assoc: BoundingBoxAssociation) -> None:
         """Delete *assoc* from Annosaurus and mark it locally as deleted.

@@ -144,3 +144,21 @@ def test_push_changes_box_only_updates_link_value() -> None:
     association_uuid, payload = client.updated_associations[0]
     assert association_uuid == "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
     assert "link_value" in payload
+
+
+class _FailingBoxClient(_FakeAnnosaurusClient):
+    def update_association(self, association_uuid: str, data: dict):
+        raise RuntimeError("500 Internal Server Error")
+
+
+def test_failed_box_update_keeps_box_dirty() -> None:
+    import pytest
+
+    service = AnnotationService(_FailingBoxClient(), default_observer="default")
+    assoc = _FakeAssociation()
+    assoc._dirty_box = True
+
+    with pytest.raises(RuntimeError):
+        service.push_changes(assoc)
+
+    assert assoc._dirty_box is True  # still unsaved: can be retried or rolled back

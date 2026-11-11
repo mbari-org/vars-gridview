@@ -14,6 +14,7 @@ Design note:
 
 from __future__ import annotations
 
+import copy
 from uuid import UUID
 
 from vars_gridview.lib.annotation.observation import Observation
@@ -368,6 +369,33 @@ class BoundingBoxAssociation:
         if "tags" in self._data and "training" in self._data["tags"]:
             self._data["tags"].remove("training")
             self._dirty_box = True
+
+    def snapshot(self) -> dict:
+        """Capture local state so unpushed edits can be rolled back."""
+        return {
+            "concept": self._observation.concept,
+            "to_concept": self._to_concept,
+            "data": copy.deepcopy(self._data),
+            "dirty_concept": self._dirty_concept,
+            "dirty_part": self._dirty_part,
+            "dirty_box": self._dirty_box,
+        }
+
+    def revert_unpushed(self, snapshot: dict) -> None:
+        """Roll back whatever is still dirty to *snapshot*.
+
+        The push clears each dirty flag only once that part reaches the
+        server, so a part still dirty after a failed push was never saved.
+        """
+        if self._dirty_concept:
+            self._observation.concept = snapshot["concept"]
+            self._dirty_concept = snapshot["dirty_concept"]
+        if self._dirty_part:
+            self._to_concept = snapshot["to_concept"]
+            self._dirty_part = snapshot["dirty_part"]
+        if self._dirty_box:
+            self._data = copy.deepcopy(snapshot["data"])
+            self._dirty_box = snapshot["dirty_box"]
 
     @property
     def is_training(self) -> bool:
