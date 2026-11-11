@@ -9,7 +9,7 @@ import requests
 
 from vars_gridview.lib.annotation.association import BoundingBoxAssociation
 from vars_gridview.lib.annotation.observation import Observation
-from vars_gridview.services.query_rows import QUERY_SELECT_COLUMNS
+from vars_gridview.server.memory import InMemoryAnnosaurus, MemoryResponse
 
 
 class FakeResponse:
@@ -54,97 +54,34 @@ def make_association(
     )
 
 
-class FakeAnnosaurus:
-    """Keeps server-side box state; UUIDs in ``fail`` get a 500 on any write."""
+class FakeAnnosaurus(InMemoryAnnosaurus):
+    """In-memory Annosaurus; UUIDs in ``fail`` get a 500 on any write."""
 
     def __init__(self, rows: list[dict] | None = None) -> None:
-        self.rows = rows or []
         self.fail: set[str] = set()
         self.writes: list[tuple] = []
-        # association uuid -> observation uuid, concept, to_concept, link_value
-        self.remote: dict[str, dict] = {
-            r["association_uuid"]: {
-                "observation": r["observation_uuid"],
-                "concept": r["concept"],
-                "to_concept": r["to_concept"],
-                "link_value": r["link_value"],
-            }
-            for r in self.rows
-        }
+        super().__init__(rows)
+
+    def _before_write(self, kind: str, uuid: str, data=None) -> MemoryResponse | None:
+        self.writes.append((kind, uuid, data))
+        return MemoryResponse({}, status=500) if uuid in self.fail else None
 
     def track(self, *associations: BoundingBoxAssociation) -> None:
         """Make the server know these locally built associations."""
         for a in associations:
-            self.remote[str(a.uuid)] = {
-                "observation": str(a.observation.uuid),
-                "concept": a.concept,
-                "to_concept": a.part,
-                "link_value": json.dumps(a.data),
-            }
-
-    def _write(self, kind: str, uuid: str, data=None) -> FakeResponse:
-        self.writes.append((kind, uuid, data))
-        if uuid in self.fail:
-            return FakeResponse({}, status=500)
-        if kind == "update_observation":
-            for record in self.remote.values():
-                if record["observation"] == uuid:
-                    record["concept"] = data["concept"]
-        elif kind == "update_association" and uuid in self.remote:
-            self.remote[uuid].update(
-                {k: v for k, v in data.items() if k in ("to_concept", "link_value")}
+            self.add_row(
+                {
+                    "imaged_moment_uuid": str(a.observation.imaged_moment_uuid),
+                    "observation_uuid": str(a.observation.uuid),
+                    "association_uuid": str(a.uuid),
+                    "observer": a.observation.observer,
+                    "concept": a.concept,
+                    "observation_group": a.observation.group,
+                    "to_concept": a.part,
+                    "link_value": json.dumps(a.data),
+                    "image_reference_uuid": "00000000-0000-0000-0000-0000000000d0",
+                }
             )
-        elif kind == "delete_association":
-            self.remote.pop(uuid, None)
-        elif kind == "delete_observation":
-            for key in [k for k, r in self.remote.items() if r["observation"] == uuid]:
-                del self.remote[key]
-        return FakeResponse({})
-
-    def update_observation(self, uuid: str, data: dict) -> FakeResponse:
-        return self._write("update_observation", uuid, data)
-
-    def update_association(self, uuid: str, data: dict) -> FakeResponse:
-        return self._write("update_association", uuid, data)
-
-    def delete_association(self, uuid: str) -> FakeResponse:
-        return self._write("delete_association", uuid)
-
-    def delete_observation(self, uuid: str) -> FakeResponse:
-        return self._write("delete_observation", uuid)
-
-    def get_observation(self, uuid: str) -> FakeResponse:
-        records = {k: r for k, r in self.remote.items() if r["observation"] == uuid}
-        if not records:
-            return FakeResponse(None, status=404)
-        return FakeResponse(
-            {
-                "uuid": uuid,
-                "concept": next(iter(records.values()))["concept"],
-                "associations": [
-                    {
-                        "uuid": k,
-                        "link_name": "bounding box",
-                        "to_concept": r["to_concept"],
-                        "link_value": r["link_value"],
-                    }
-                    for k, r in records.items()
-                ],
-            }
-        )
-
-    def get_image_reference(self, uuid: str) -> FakeResponse:
-        return FakeResponse({"url": f"https://images.example/{uuid}.png"})
-
-    def query_count(self, request) -> FakeResponse:
-        return FakeResponse({"count": len(self.rows)})
-
-    def query_download(self, request) -> FakeResponse:
-        page = self.rows[request.offset : request.offset + request.limit]
-        lines = ["\t".join(QUERY_SELECT_COLUMNS)]
-        for row in page:
-            lines.append("\t".join(str(row.get(c, "")) for c in QUERY_SELECT_COLUMNS))
-        return FakeResponse(text="\n".join(lines) + "\n")
 
 
 class FakeKnowledgeBase:

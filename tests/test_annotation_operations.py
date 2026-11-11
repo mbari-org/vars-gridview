@@ -38,6 +38,7 @@ def test_label_verifies_and_pushes_each_association() -> None:
         {
             "concept": "Nanomia",
             "observer": "me",
+            "observation_timestamp": "2024-01-01T00:00:00Z",
         },
     ) in annosaurus.writes
 
@@ -117,8 +118,123 @@ def test_delete_removes_dangling_observation_once() -> None:
     obs = "00000000-0000-0000-0000-0000000000f1"
     a = make_association(A, observation_uuid=obs)
     b = make_association(B, observation_uuid=obs)
+    annosaurus.track(a, b)
 
-    result = _ops(annosaurus).delete([a, b], {UUID(obs)})
+    result = _ops(annosaurus).delete([a, b], delete_dangling_observations=True)
 
     assert len(result.succeeded) == 2
     assert annosaurus.writes == [("delete_observation", obs, None)]
+
+
+def test_relabel_keeps_the_observation_timestamp() -> None:
+    annosaurus = FakeAnnosaurus()
+    a = make_association(A)
+    annosaurus.track(a)
+
+    _ops(annosaurus).label([a], "Nanomia", None)
+
+    observation = annosaurus.observations[str(a.observation.uuid)]
+    assert observation["observation_timestamp"] == "2024-01-01T00:00:00Z"
+    assert observation["concept"] == "Nanomia"
+
+
+def test_edit_records_steps_that_undo_and_redo() -> None:
+    annosaurus = FakeAnnosaurus()
+    a = make_association(A)
+    annosaurus.track(a)
+    ops = _ops(annosaurus)
+
+    done = ops.label([a], "Nanomia", "tentacle")
+    (step,) = done.steps
+    assert (step.before.concept, step.after.concept) == ("Aegina", "Nanomia")
+
+    undone = ops.revert(done.steps)
+    assert undone.failures == {}
+    assert annosaurus.concept_of(A) == "Aegina"
+    assert annosaurus.observations[str(a.observation.uuid)]["observer"] == "someone"
+    assert "verifier" not in annosaurus.box(A)
+
+    ops.reapply(done.steps)
+    assert annosaurus.concept_of(A) == "Nanomia"
+    assert annosaurus.box(A)["verifier"] == "me"
+
+
+def test_no_op_edits_record_no_steps() -> None:
+    annosaurus = FakeAnnosaurus()
+    a = make_association(A)
+    a.verify("me")
+    annosaurus.track(a)
+
+    result = _ops(annosaurus).set_verified([a], True)
+
+    assert result.succeeded == [a]
+    assert result.steps == []
+
+
+def test_undo_skips_boxes_changed_by_someone_else() -> None:
+    annosaurus = FakeAnnosaurus()
+    a, b = make_association(A), make_association(B, observation_uuid=str(UUID(int=0xB2)))
+    annosaurus.track(a, b)
+    ops = _ops(annosaurus)
+    done = ops.set_training([a, b], True)
+    annosaurus.update_association(
+        A, {"link_value": '{"x": 1, "y": 1, "width": 5, "height": 5}'}
+    )
+
+    undone = ops.revert(done.steps)
+
+    assert undone.failures == {UUID(A): "Changed by someone else since"}
+    assert annosaurus.box(A)["x"] == 1
+    assert "tags" not in annosaurus.box(B) or annosaurus.box(B)["tags"] == []
+
+
+def test_delete_is_one_request_and_undelete_restores_the_box() -> None:
+    annosaurus = FakeAnnosaurus()
+    obs = "00000000-0000-0000-0000-0000000000f1"
+    a = make_association(A, observation_uuid=obs)
+    b = make_association(B, observation_uuid=obs)
+    annosaurus.track(a, b)
+    ops = _ops(annosaurus)
+
+    deleted = ops.delete([a])
+
+    assert [w[0] for w in annosaurus.writes] == ["delete_association"]
+    assert A not in annosaurus.associations
+
+    restored = ops.undelete(deleted.deletion)
+
+    new = restored.restored[UUID(A)]
+    assert str(new.uuid) in annosaurus.associations
+    assert annosaurus.box(str(new.uuid)) == {"x": 10, "y": 20, "width": 30, "height": 40}
+    assert new.observation.uuid == UUID(obs)
+
+
+def test_undelete_brings_a_whole_observation_back_with_its_uuids() -> None:
+    annosaurus = FakeAnnosaurus()
+    obs = "00000000-0000-0000-0000-0000000000f1"
+    a = make_association(A, observation_uuid=obs)
+    annosaurus.track(a)
+    annosaurus.observations[obs]["observation_timestamp"] = "2023-03-03T03:03:03Z"
+    ops = _ops(annosaurus)
+
+    deleted = ops.delete([a], delete_dangling_observations=True)
+    assert obs not in annosaurus.observations
+
+    restored = ops.undelete(deleted.deletion)
+
+    assert restored.failures == {}
+    assert restored.restored[UUID(A)].uuid == UUID(A)
+    assert annosaurus.observations[obs]["observation_timestamp"] == "2023-03-03T03:03:03Z"
+    assert annosaurus.concept_of(A) == "Aegina"
+
+
+def test_failed_bulk_delete_fails_every_box_in_it() -> None:
+    annosaurus = FakeAnnosaurus()
+    a, b = make_association(A), make_association(B)
+    annosaurus.track(a, b)
+    annosaurus.fail.add(B)
+
+    result = _ops(annosaurus).delete([a, b])
+
+    assert set(result.failures) == {UUID(A), UUID(B)}
+    assert A in annosaurus.associations and not a.deleted

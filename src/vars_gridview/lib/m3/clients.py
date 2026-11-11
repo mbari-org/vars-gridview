@@ -212,6 +212,12 @@ class AnnosaurusClient(M3Client):
         """Delete an association by UUID."""
         return self.delete(f"/associations/{association_uuid}")
 
+    @reauth
+    @needs_auth
+    def delete_associations(self, association_uuids: list[str]) -> requests.Response:
+        """Delete many associations in one request."""
+        return self.post("/associations/delete", json=association_uuids)
+
     def get_observation(self, observation_uuid: str) -> requests.Response:
         """Fetch an observation by UUID."""
         return self.get(f"/observations/{observation_uuid}")
@@ -235,6 +241,18 @@ class AnnosaurusClient(M3Client):
     def delete_observation(self, observation_uuid: str) -> requests.Response:
         """Delete an observation by UUID."""
         return self.delete(f"/observations/{observation_uuid}")
+
+    @reauth
+    @needs_auth
+    def delete_observations(self, observation_uuids: list[str]) -> requests.Response:
+        """Delete many observations (and their associations) in one request."""
+        return self.post("/observations/delete", json=observation_uuids)
+
+    @reauth
+    @needs_auth
+    def create_annotations(self, annotations: list[dict]) -> requests.Response:
+        """Create annotations in bulk; UUIDs given in the payload are kept."""
+        return self.post("/annotations/bulk", json=annotations)
 
     def get_imaged_moment(self, imaged_moment_uuid: str) -> requests.Response:
         """Fetch an imaged moment by UUID."""
