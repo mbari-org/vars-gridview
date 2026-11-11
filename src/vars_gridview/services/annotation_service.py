@@ -224,9 +224,7 @@ class AnnotationService:
             data["observation_timestamp"] = observation.observation_timestamp
         response = self._client.update_observation(str(observation.uuid), data)
         response.raise_for_status()
-        _log.debug(
-            f"Updated concept for observation {observation.uuid} to {concept!r}"
-        )
+        _log.debug(f"Updated concept for observation {observation.uuid} to {concept!r}")
 
     def _update_association_part(self, association_uuid: UUID, part: str) -> None:
         response = self._client.update_association(
