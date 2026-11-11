@@ -28,6 +28,7 @@ from vars_gridview.lib.m3.query import (
     merge_constraints,
 )
 from vars_gridview.lib.runtime.runnables import Worker
+from vars_gridview.services.query_rows import QUERY_SELECT_COLUMNS
 
 _LOG = logging.getLogger(__name__)
 
@@ -122,41 +123,7 @@ class QueryController(QObject):
         """
         merged = merge_constraints(list(constraints))
         request = QueryRequest(
-            select=[
-                "video_reference_uuid",
-                "imaged_moment_uuid",
-                "observation_uuid",
-                "association_uuid",
-                "image_reference_uuid",
-                "video_sequence_name",
-                "chief_scientist",
-                "camera_platform",
-                "dive_number",
-                "video_start_timestamp",
-                "video_container",
-                "video_uri",
-                "video_width",
-                "video_height",
-                "index_elapsed_time_millis",
-                "index_recorded_timestamp",
-                "index_timecode",
-                "image_url",
-                "image_format",
-                "observer",
-                "concept",
-                "link_name",
-                "to_concept",
-                "link_value",
-                "depth_meters",
-                "latitude",
-                "longitude",
-                "oxygen_ml_per_l",
-                "pressure_dbar",
-                "salinity",
-                "temperature_celsius",
-                "light_transmission",
-                "observation_group",
-            ],
+            select=list(QUERY_SELECT_COLUMNS),
             where=[QueryConstraint("link_name", equals="bounding box"), *merged],
             order_by=["index_recorded_timestamp"],
             limit=limit,

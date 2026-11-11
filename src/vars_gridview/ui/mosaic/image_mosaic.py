@@ -8,13 +8,10 @@ CRUD operations on bounding-box annotations.
 from __future__ import annotations
 
 from collections.abc import Callable
-from datetime import datetime
 from threading import Event
 from typing import TYPE_CHECKING, Any, cast
 from uuid import UUID
 
-from iso8601 import parse_date
-from pydantic import BaseModel
 from PyQt6 import QtCore, QtGui, QtWidgets
 
 from vars_gridview.controllers.selection_model import SelectionModel
@@ -25,6 +22,7 @@ from vars_gridview.lib.runtime.log import LOGGER
 from vars_gridview.lib.sorting.sort_methods import SortMethod, SortMethodGroup
 from vars_gridview.services.localization_store import LocalizationStore
 from vars_gridview.services.mosaic_pipeline import MosaicPipeline
+from vars_gridview.services.query_rows import Row
 from vars_gridview.services.roi_loader import RoiLoader, RoiLoadResult
 from vars_gridview.ui.coordinators.mosaic_embedding_coordinator import (
     MosaicEmbeddingCoordinator,
@@ -50,104 +48,6 @@ if TYPE_CHECKING:
     from vars_gridview.lib.m3.clients import AnnosaurusClient, VampireSquidClient
     from vars_gridview.lib.vision.embedding import Embedding
     from vars_gridview.services.roi_service import RoiService
-
-
-class Row(BaseModel):
-    # Keys
-    video_reference_uuid: UUID
-    imaged_moment_uuid: UUID
-    observation_uuid: UUID
-    association_uuid: UUID
-    image_reference_uuid: UUID | None
-
-    # Video sequence
-    video_sequence_name: str | None
-    chief_scientist: str | None
-    camera_platform: str | None
-    dive_number: str | None  # from cached video reference info
-
-    # Video/video reference
-    video_start_timestamp: datetime | None
-    video_container: str | None
-    video_uri: str | None
-    video_width: int | None
-    video_height: int | None
-
-    # Imaged moment
-    index_elapsed_time_millis: int | None
-    index_recorded_timestamp: datetime | None
-    index_timecode: str | None
-
-    # Image reference
-    image_url: str | None
-    image_format: str | None
-
-    # Observation
-    observer: str | None
-    concept: str | None
-    observation_group: str | None
-
-    # Association
-    link_name: str | None
-    to_concept: str | None
-    link_value: str | None
-
-    # Ancillary data
-    depth_meters: float | None
-    latitude: float | None
-    longitude: float | None
-    oxygen_ml_per_l: float | None
-    pressure_dbar: float | None
-    salinity: float | None
-    temperature_celsius: float | None
-    light_transmission: float | None
-
-    @classmethod
-    def parse(cls, headers: list[str], row: list[str]) -> Row:
-        """Parse a row of data into a :class:`Row` instance.
-
-        Args:
-            headers: Column names from the query result.
-            row: Raw string values for one result row.
-
-        Returns:
-            Parsed :class:`Row` object.
-
-        Raises:
-            pydantic.ValidationError: If any field fails validation.
-        """
-        if len(headers) != len(row):
-            raise ValueError(
-                f"Header/row length mismatch: {len(headers)} headers, {len(row)} values"
-            )
-
-        # Normalize null/blank tokens while preserving non-string values.
-        def _normalize_cell(value: object) -> object:
-            if not isinstance(value, str):
-                return value
-            trimmed = value.strip()
-            if trimmed == "":
-                return None
-            if trimmed.lower() == "null":
-                return None
-            return trimmed
-
-        row = list(map(_normalize_cell, row))
-
-        # Create a dictionary of the row data
-        row_dict = dict(zip(headers, row))
-
-        # Parse ISO8601 dates
-        for key in ("index_recorded_timestamp", "video_start_timestamp"):
-            timestamp_raw = row_dict.get(key)
-            if timestamp_raw is None:
-                continue
-            try:
-                row_dict[key] = parse_date(str(timestamp_raw))
-            except Exception as exc:
-                raise ValueError(f"Invalid {key}: {timestamp_raw}") from exc
-
-        return cls(**row_dict)
 
 
 class Cancelled(Exception):

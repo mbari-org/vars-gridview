@@ -1,7 +1,7 @@
 import pytest
 from pydantic import ValidationError
 
-from vars_gridview.ui.mosaic.image_mosaic import Row
+from vars_gridview.services.query_rows import Row
 
 
 def test_row_parse_representative_tsv_data():
