@@ -207,3 +207,26 @@ def test_create_widget_specs_for_image_ignores_missing_proxy_video_dimensions() 
     assert spec.is_image is True
     assert spec.scale_x == 1.0
     assert spec.scale_y == 1.0
+
+
+def test_create_widget_specs_keeps_image_moment_without_video_data() -> None:
+    """A still image whose moment has no video URI has no video data entry;
+    that must not crash the whole page."""
+    loader = RoiLoader()
+    moment_uuid = UUID("77777777-7777-7777-7777-777777777777")
+    image_reference_uuid = UUID("88888888-8888-8888-8888-888888888888")
+    assoc = SimpleNamespace(uuid=UUID("99999999-9999-9999-9999-999999999999"))
+
+    result = loader.create_widget_specs(
+        annosaurus_client=_FakeAnnosaurusClient(),
+        association_groups={(moment_uuid, image_reference_uuid): [assoc]},
+        moment_video_data={},
+        moment_proxy_data={},
+        moment_timestamps={moment_uuid: datetime.now(timezone.utc)},
+        image_reference_urls={image_reference_uuid: "https://example/still.jpg"},
+        moment_ancillary_data={},
+    )
+
+    assert [spec.source_url for spec in result.widget_specs] == [
+        "https://example/still.jpg"
+    ]

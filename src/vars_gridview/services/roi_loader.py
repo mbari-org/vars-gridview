@@ -312,8 +312,8 @@ class RoiLoader:
         video_url = None
         elapsed_time_millis = None
 
-        video_data = moment_video_data[imaged_moment_uuid]
-        moment_timestamp = moment_timestamps[imaged_moment_uuid]
+        video_data = moment_video_data.get(imaged_moment_uuid) or {}
+        moment_timestamp = moment_timestamps.get(imaged_moment_uuid)
         if not isinstance(moment_timestamp, datetime):
             LOGGER.error(
                 f"Imaged moment {imaged_moment_uuid} has no valid timestamp, skipping"
