@@ -18,7 +18,7 @@ watch(
     if (status !== "signed-out") return;
     useResults().clear();
     useSelection().reset();
-    useEdits().dialog = null;
+    useEdits().reset();
   },
 );
 onMounted(() => session.check().catch(() => (session.status = "signed-out")));

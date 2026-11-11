@@ -58,9 +58,17 @@ export interface Failure {
   error: string;
 }
 
+export interface Restored {
+  previous_uuid: string;
+  localization: Localization;
+}
+
 export interface MutationResult {
   updated: Localization[];
   deleted: string[];
+  restored: Restored[];
   failures: Failure[];
   concept_remapped: { requested: string; canonical: string } | null;
+  /** Id to undo or redo this change with; null when nothing changed. */
+  change: string | null;
 }

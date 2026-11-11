@@ -11,6 +11,7 @@ const props = defineProps<{
   size: number;
   selected: boolean;
   focused: boolean;
+  pending?: boolean;
 }>();
 
 const state = ref<"loading" | "ready" | "error">("loading");
@@ -34,7 +35,7 @@ const tooltip = computed(() =>
 <template>
   <div
     class="tile"
-    :class="[state, { selected, focused }]"
+    :class="[state, { selected, focused, pending }]"
     :title="tooltip"
     :style="{ '--concept': color }"
   >
@@ -50,10 +51,10 @@ const tooltip = computed(() =>
       <Icon name="image" :size="22" />
       <span>No image</span>
     </div>
-    <div class="badges">
-      <span v-if="loc.training" class="badge training" title="Marked for training"><Icon name="train" :size="12" /></span>
-      <span v-if="loc.verifier" class="badge verified" :title="`Verified by ${loc.verifier}`"><Icon name="check" :size="12" /></span>
-    </div>
+    <TransitionGroup tag="div" name="badge-pop" class="badges">
+      <span v-if="loc.training" key="t" class="badge training" title="Marked for training"><Icon name="train" :size="12" /></span>
+      <span v-if="loc.verifier" key="v" class="badge verified" :title="`Verified by ${loc.verifier}`"><Icon name="check" :size="12" /></span>
+    </TransitionGroup>
     <div class="check"><Icon name="check" :size="13" /></div>
     <div class="label">
       <span class="dot" />
@@ -197,5 +198,36 @@ img {
 .focused {
   outline: 2px solid var(--text);
   outline-offset: 2px;
+}
+/* Saving: a thin sweep along the bottom edge, delayed so fast saves stay quiet. */
+.pending .label::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  background: linear-gradient(90deg, transparent, var(--accent), transparent) 0 0 / 50% 100% no-repeat;
+  animation: sweep 1s linear infinite 0.25s both;
+}
+@keyframes sweep {
+  from {
+    background-position: -100% 0;
+  }
+  to {
+    background-position: 200% 0;
+  }
+}
+.badge {
+  transition: transform 0.18s cubic-bezier(0.3, 1.6, 0.5, 1);
+}
+.badge-pop-enter-from,
+.badge-pop-leave-to {
+  transform: scale(0.3);
+  opacity: 0;
+}
+.badge-pop-enter-active,
+.badge-pop-leave-active {
+  transition: transform 0.18s cubic-bezier(0.3, 1.6, 0.5, 1), opacity 0.15s;
 }
 </style>

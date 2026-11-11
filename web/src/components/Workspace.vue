@@ -43,6 +43,8 @@ function onKey(event: KeyboardEvent) {
   const shift = event.shiftKey;
   const handled = (() => {
     if (mod && letter === "a") return selection.selectAll(), true;
+    if (mod && letter === "z") return (shift ? edits.redo() : edits.undo()), true;
+    if (mod && letter === "y") return edits.redo(), true;
     if (mod || event.metaKey || event.ctrlKey) return false;
     switch (letter) {
       case "Escape":
@@ -81,8 +83,19 @@ function onKey(event: KeyboardEvent) {
   if (handled) event.preventDefault();
 }
 
-onMounted(() => window.addEventListener("keydown", onKey));
-onBeforeUnmount(() => window.removeEventListener("keydown", onKey));
+// Closing the tab while edits are still on their way would lose them.
+function onBeforeUnload(event: BeforeUnloadEvent) {
+  if (edits.saving) event.preventDefault();
+}
+
+onMounted(() => {
+  window.addEventListener("keydown", onKey);
+  window.addEventListener("beforeunload", onBeforeUnload);
+});
+onBeforeUnmount(() => {
+  window.removeEventListener("keydown", onKey);
+  window.removeEventListener("beforeunload", onBeforeUnload);
+});
 </script>
 
 <template>

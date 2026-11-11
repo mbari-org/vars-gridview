@@ -122,6 +122,10 @@ export const api = {
       uuids,
       delete_dangling_observations: deleteDanglingObservations,
     }),
+  undo: (change: string) =>
+    request<MutationResult>("POST", `/history/${encodeURIComponent(change)}/undo`),
+  redo: (change: string) =>
+    request<MutationResult>("POST", `/history/${encodeURIComponent(change)}/redo`),
 };
 
 /** Crop URL; *size* is bucketed so the browser cache gets reused. */

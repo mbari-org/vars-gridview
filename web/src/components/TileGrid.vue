@@ -135,6 +135,7 @@ function onKey(event: KeyboardEvent) {
           :size="layout.tile"
           :selected="selection.selected.has(item.loc.uuid)"
           :focused="selection.focus === item.loc.uuid"
+          :pending="edits.pending.has(item.loc.uuid)"
         />
       </div>
     </div>

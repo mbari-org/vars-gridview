@@ -8,7 +8,9 @@ username and password sign in. Edits persist until the server stops.
 from __future__ import annotations
 
 import json
+import os
 import random
+import time
 import zlib
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid5
@@ -49,7 +51,8 @@ def _id(*parts: object) -> str:
 class DemoAnnosaurus(InMemoryAnnosaurus):
     """A generated set of boxes held in memory."""
 
-    def __init__(self, frames: int = 260, seed: int = 7) -> None:
+    def __init__(self, frames: int = 260, seed: int = 7, latency_ms: int = 0) -> None:
+        self._latency = latency_ms / 1000
         rng = random.Random(seed)
         super().__init__()
         start = datetime(2024, 5, 14, 17, 0, tzinfo=UTC)
@@ -106,6 +109,16 @@ class DemoAnnosaurus(InMemoryAnnosaurus):
                         "oxygen_ml_per_l": round(0.3 + rng.random(), 2),
                     }
                 )
+
+    # Optional delay per request, to see the app over a real network.
+
+    def _before_write(self, kind: str, uuid: str, data=None) -> MemoryResponse | None:
+        time.sleep(self._latency)
+        return None
+
+    def get_observation(self, uuid: str) -> MemoryResponse:
+        time.sleep(self._latency)
+        return super().get_observation(uuid)
 
 
 class DemoKnowledgeBase:
@@ -179,7 +192,10 @@ class DemoFrames:
 
 def demo_login():
     """Return a login function whose users all share one demo dataset."""
-    annosaurus = DemoAnnosaurus()
+    # GRIDVIEW_DEMO_LATENCY_MS simulates a slow VARS per request.
+    annosaurus = DemoAnnosaurus(
+        latency_ms=int(os.environ.get("GRIDVIEW_DEMO_LATENCY_MS", "0"))
+    )
     kb = DemoKnowledgeBase()
     frames = DemoFrames(annosaurus)
 

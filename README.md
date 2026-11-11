@@ -46,6 +46,8 @@ You will first be prompted to log in. Enter your VARS username and password.
 
 A browser-based GridView is in development: a FastAPI server (`src/vars_gridview/server`) and a Vue 3 app (`web/`). It covers the core review loop: query, grid, label, verify, mark for training, delete, and box editing. One shared server serves everyone; each person signs in with their own VARS account, and edits are recorded under their username.
 
+Edits show immediately and are saved in the background, in order. Every edit, including deletes, can be undone and redone (Ctrl+Z, Ctrl+Shift+Z); undo only touches boxes nobody has changed since. A deleted box comes back on its observation with a new UUID; an observation deleted whole comes back with its original UUIDs.
+
 ### Try it without VARS
 
 ```bash
@@ -53,7 +55,7 @@ cd web && npm ci && npm run build && cd ..
 uv run vars-gridview-server --demo
 ```
 
-Open http://127.0.0.1:8000 and sign in with any username and password. Demo mode uses synthetic data held in memory.
+Open http://127.0.0.1:8000 and sign in with any username and password. Demo mode uses synthetic data held in memory. Set `GRIDVIEW_DEMO_LATENCY_MS` (e.g. `150`) to delay each simulated VARS request, which shows how the app behaves over a real network.
 
 ### Develop
 

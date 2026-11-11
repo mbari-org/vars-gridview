@@ -25,44 +25,44 @@ const allTraining = computed(() =>
         <strong>{{ selection.count.toLocaleString() }}</strong> selected
       </span>
       <span class="sep" />
-      <button class="btn ghost" :disabled="!!edits.busy" @click="edits.dialog = { kind: 'label' }">
+      <button class="btn ghost" @click="edits.dialog = { kind: 'label' }">
         <Icon name="tag" /> Label <kbd>L</kbd>
       </button>
       <button
         v-if="!allVerified"
         class="btn ghost"
-        :disabled="!!edits.busy"
         @click="edits.verify(true)"
       >
         <Icon name="check" /> Verify <kbd>V</kbd>
       </button>
-      <button v-else class="btn ghost" :disabled="!!edits.busy" @click="edits.verify(false)">
+      <button v-else class="btn ghost" @click="edits.verify(false)">
         <Icon name="undo" /> Unverify <kbd>&#x21E7;V</kbd>
       </button>
       <button
         v-if="!allTraining"
         class="btn ghost"
-        :disabled="!!edits.busy"
         @click="edits.training(true)"
       >
         <Icon name="train" /> Train <kbd>T</kbd>
       </button>
-      <button v-else class="btn ghost" :disabled="!!edits.busy" @click="edits.training(false)">
+      <button v-else class="btn ghost" @click="edits.training(false)">
         <Icon name="undo" /> Untrain <kbd>&#x21E7;T</kbd>
       </button>
       <button
         class="btn ghost accept"
-        :disabled="!!edits.busy"
+       
         title="Verify and mark for training"
         @click="edits.verifyAndTrain()"
       >
         <Icon name="check" /> Accept <kbd>A</kbd>
       </button>
       <span class="sep" />
-      <button class="btn ghost danger" :disabled="!!edits.busy" @click="edits.askDelete()">
+      <button class="btn ghost danger" @click="edits.askDelete()">
         <Icon name="trash" /> Delete <kbd>Del</kbd>
       </button>
-      <span v-if="edits.busy" class="busy"><Icon name="spinner" /> {{ edits.busy }}...</span>
+      <span class="busy" :class="{ on: edits.saving }" aria-live="polite">
+        <Icon name="spinner" :size="14" /> Saving
+      </span>
       <button class="btn ghost icon close" title="Clear selection (Esc)" @click="selection.clear()">
         <Icon name="x" />
       </button>
@@ -111,8 +111,18 @@ const allTraining = computed(() =>
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 0 8px;
+  width: 0;
+  overflow: hidden;
   color: var(--accent);
+  font-size: 12px;
+  opacity: 0;
+  transition: opacity 0.2s, width 0.2s;
+}
+.busy.on {
+  width: 72px;
+  padding-left: 8px;
+  opacity: 1;
+  transition-delay: 0.3s;
 }
 .close {
   margin-left: 4px;

@@ -31,7 +31,8 @@ const frame = ref({ w: 0, h: 0 }); // in box (source) pixels
 const view = ref<Rect>({ x: 0, y: 0, w: 1, h: 1 });
 const viewport = ref({ w: 1, h: 1 });
 const draft = ref<Box | null>(null);
-const saving = ref(false);
+// Shown dashed until the server has it; edits queue, so dragging stays live.
+const saving = computed(() => edits.pending.has(props.loc.uuid));
 const autoZoom = ref<boolean>(load("autoZoom", false));
 watch(autoZoom, (v) => save("autoZoom", v));
 
@@ -78,11 +79,11 @@ watch(
     if (status.value === "ready" && autoZoom.value) zoomToBox();
   },
 );
-// The server's answer (saved or rolled back) replaces the draft.
+// A new box from elsewhere (undo, the server rolling back) ends the draft.
 watch(
   () => props.loc.box,
   () => {
-    if (!saving.value) draft.value = null;
+    if (!drag) draft.value = null;
   },
 );
 
@@ -103,7 +104,7 @@ function onKey(event: KeyboardEvent) {
   if (edits.dialog || isTyping(event) || event.ctrlKey || event.metaKey || event.altKey) return;
   if (event.key === "f") fit();
   else if (event.key === "z") zoomToBox();
-  else if (event.key === "Escape" && draft.value && !saving.value) draft.value = null;
+  else if (event.key === "Escape" && draft.value) draft.value = null;
   else return;
   event.preventDefault();
 }
@@ -137,7 +138,7 @@ function startPan(event: PointerEvent) {
 }
 
 function startEdit(event: PointerEvent, handle?: Handle) {
-  if (event.button !== 0 || saving.value) return;
+  if (event.button !== 0) return;
   event.stopPropagation();
   drag = { mode: handle ? "resize" : "move", handle, start: toFrame(event), box: { ...box.value }, moved: false };
   svg.value!.setPointerCapture(event.pointerId);
@@ -163,21 +164,19 @@ function onMove(event: PointerEvent) {
       : resizeBox(drag.box, drag.handle!, dx, dy, w, h);
 }
 
-async function onUp(event: PointerEvent) {
+function onUp(event: PointerEvent) {
   const finished = drag;
   drag = null;
   if (svg.value?.hasPointerCapture(event.pointerId)) svg.value.releasePointerCapture(event.pointerId);
   if (!finished || finished.mode === "pan" || !dirty.value) return;
-  await commit();
+  commit();
 }
 
-async function commit() {
+function commit() {
   if (!draft.value) return;
-  saving.value = true;
-  const result = await edits.moveBox(props.loc.uuid, draft.value);
-  saving.value = false;
-  // Success updates loc.box; failure or a network error leaves the old box.
-  if (!result || result.failures.length || sameBox(props.loc.box, draft.value)) draft.value = null;
+  // The edit shows the new box at once; a failure puts the old one back.
+  edits.moveBox(props.loc.uuid, draft.value);
+  draft.value = null;
 }
 
 function selectOther(event: PointerEvent, uuid: string) {

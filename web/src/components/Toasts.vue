@@ -15,6 +15,13 @@ const ICONS = { info: "info", success: "check", error: "alert" } as const;
           <strong>{{ t.title }}</strong>
           <pre v-if="t.detail">{{ t.detail }}</pre>
         </div>
+        <button
+          v-if="t.action"
+          class="btn ghost sm action"
+          @click="t.action.run(); toasts.dismiss(t.id)"
+        >
+          {{ t.action.label }}
+        </button>
         <button class="btn ghost icon sm" title="Dismiss" @click="toasts.dismiss(t.id)">
           <Icon name="x" :size="14" />
         </button>
@@ -39,7 +46,7 @@ const ICONS = { info: "info", success: "check", error: "alert" } as const;
   display: flex;
   align-items: flex-start;
   gap: 10px;
-  width: 360px;
+  width: min(360px, calc(100vw - 32px));
   padding: 10px 8px 10px 12px;
   border: 1px solid var(--line-strong);
   border-radius: 10px;
@@ -49,6 +56,11 @@ const ICONS = { info: "info", success: "check", error: "alert" } as const;
 }
 .icon {
   margin-top: 2px;
+}
+.action {
+  margin: -3px 0;
+  color: var(--accent);
+  font-weight: 600;
 }
 .success .icon {
   color: var(--verified);

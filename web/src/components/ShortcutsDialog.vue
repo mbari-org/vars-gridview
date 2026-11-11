@@ -23,6 +23,8 @@ const groups: [string, [string, string][]][] = [
     ["T / Shift+T", "Mark / unmark for training"],
     ["A", "Accept: verify and mark for training"],
     ["Del", "Delete"],
+    [`${MOD}+Z`, "Undo"],
+    [`${MOD}+Shift+Z / ${MOD}+Y`, "Redo"],
   ]],
   ["Navigating", [
     [`${MOD}+Enter`, "Run query"],

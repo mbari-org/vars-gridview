@@ -1,7 +1,9 @@
 <script setup lang="ts">
+import { onBeforeUnmount, onMounted, ref } from "vue";
 import Icon from "@/components/Icon.vue";
 import Logo from "@/components/Logo.vue";
-import { useEdits } from "@/stores/edits";
+import { MOD } from "@/lib/keys";
+import { type DanglingPolicy, useEdits } from "@/stores/edits";
 import { useQuery } from "@/stores/query";
 import { useResults } from "@/stores/results";
 import { useSession } from "@/stores/session";
@@ -12,6 +14,20 @@ const results = useResults();
 const query = useQuery();
 const view = useView();
 const edits = useEdits();
+
+const menuOpen = ref(false);
+const menu = ref<HTMLElement>();
+const POLICIES: { id: DanglingPolicy; label: string }[] = [
+  { id: "ask", label: "Ask" },
+  { id: "keep", label: "Keep" },
+  { id: "delete", label: "Delete" },
+];
+
+function closeOutside(event: MouseEvent) {
+  if (menuOpen.value && !menu.value?.contains(event.target as Node)) menuOpen.value = false;
+}
+onMounted(() => document.addEventListener("mousedown", closeOutside));
+onBeforeUnmount(() => document.removeEventListener("mousedown", closeOutside));
 </script>
 
 <template>
@@ -66,6 +82,28 @@ const edits = useEdits();
       </template>
     </div>
 
+    <div class="history">
+      <button
+        class="btn ghost icon"
+        :disabled="!edits.canUndo"
+        :title="edits.nextUndo ? `Undo: ${edits.nextUndo} (${MOD}+Z)` : 'Nothing to undo'"
+        @click="edits.undo()"
+      >
+        <Icon name="undo" />
+      </button>
+      <button
+        class="btn ghost icon"
+        :disabled="!edits.canRedo"
+        :title="edits.nextRedo ? `Redo: ${edits.nextRedo} (${MOD}+Shift+Z)` : 'Nothing to redo'"
+        @click="edits.redo()"
+      >
+        <Icon name="redo" />
+      </button>
+      <span class="saving" :class="{ on: edits.saving }" title="Saving to VARS">
+        <span class="pulse" />
+      </span>
+    </div>
+
     <div class="end">
       <label class="size" title="Tile size">
         <Icon name="image" :size="14" class="faint" />
@@ -81,10 +119,30 @@ const edits = useEdits();
       <button class="btn ghost icon" title="Keyboard shortcuts ( ? )" @click="edits.dialog = { kind: 'shortcuts' }">
         <Icon name="keyboard" />
       </button>
-      <span class="user">{{ session.username }}</span>
-      <button class="btn ghost icon" title="Sign out" @click="session.signOut()">
-        <Icon name="logout" />
-      </button>
+      <div ref="menu" class="account">
+        <button class="btn ghost user" :class="{ on: menuOpen }" @click="menuOpen = !menuOpen">
+          <Icon name="user" :size="15" /> {{ session.username }}
+        </button>
+        <Transition name="pop">
+          <div v-if="menuOpen" class="menu" role="menu">
+            <span class="eyebrow">Observations left with no boxes</span>
+            <div class="segmented">
+              <button
+                v-for="p in POLICIES"
+                :key="p.id"
+                :class="{ on: edits.danglingPolicy === p.id }"
+                @click="edits.danglingPolicy = p.id"
+              >
+                {{ p.label }}
+              </button>
+            </div>
+            <hr />
+            <button class="btn ghost item" @click="session.signOut()">
+              <Icon name="logout" /> Sign out
+            </button>
+          </div>
+        </Transition>
+      </div>
       <button
         class="btn ghost icon"
         :class="{ on: view.inspectorOpen }"
@@ -172,9 +230,82 @@ const edits = useEdits();
   width: 96px;
   accent-color: var(--accent);
 }
-.user {
+.history {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
   padding: 0 6px;
+  border-left: 1px solid var(--line);
+  border-right: 1px solid var(--line);
+}
+.saving {
+  display: grid;
+  place-items: center;
+  width: 14px;
+}
+.pulse {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  opacity: 0;
+  transition: opacity 0.3s;
+}
+.saving.on .pulse {
+  opacity: 1;
+  animation: pulse 1s ease-in-out infinite 0.3s both;
+}
+@keyframes pulse {
+  50% {
+    transform: scale(0.5);
+    opacity: 0.4;
+  }
+}
+.account {
+  position: relative;
+}
+.user {
   color: var(--text-dim);
+}
+.menu {
+  position: absolute;
+  z-index: 50;
+  top: calc(100% + 6px);
+  right: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 300px;
+  padding: 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  background: var(--bg-raised);
+  box-shadow: var(--shadow);
+}
+.menu .segmented {
+  display: flex;
+}
+.menu .segmented button {
+  flex: 1;
+}
+.menu hr {
+  width: 100%;
+  margin: 2px 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+}
+.item {
+  justify-content: flex-start;
+}
+.pop-enter-active,
+.pop-leave-active {
+  transition: opacity 0.12s, transform 0.12s;
+}
+.pop-enter-from,
+.pop-leave-to {
+  opacity: 0;
+  transform: translateY(-4px);
 }
 .btn.on {
   color: var(--accent);
