@@ -1,0 +1,329 @@
+from __future__ import annotations
+
+import cv2
+import numpy as np
+import pytest
+import requests
+from fakes import FakeAnnosaurus, FakeKnowledgeBase, FakeResponse, image_row
+from fastapi.testclient import TestClient
+
+from vars_gridview.server.app import CSRF_HEADER, create_app
+from vars_gridview.server.config import ServerConfig
+from vars_gridview.server.session import Services
+from vars_gridview.services.annotation_operations import AnnotationOperations
+from vars_gridview.services.annotation_service import AnnotationService
+
+A = "00000000-0000-0000-0000-00000000000a"
+B = "00000000-0000-0000-0000-00000000000b"
+C = "00000000-0000-0000-0000-00000000000c"
+HEADERS = {CSRF_HEADER: "1"}
+
+
+class _FakeVampireSquid:
+    def get_video_sequence_by_name(self, name: str) -> FakeResponse:
+        return FakeResponse(None, status=404)
+
+
+class _FakeUsers:
+    def get_all_users(self) -> FakeResponse:
+        return FakeResponse([{"username": "brian"}, {"username": "alice"}])
+
+
+class _FakeRoi:
+    def __init__(self) -> None:
+        self.fetches: list[tuple] = []
+
+    def fetch_full_image(self, url, elapsed_time_millis=None, should_cancel=None):
+        self.fetches.append((url, elapsed_time_millis))
+        return np.full((200, 300, 3), 127, dtype=np.uint8)
+
+
+class _World:
+    """Fake M3 backing for every user who signs in."""
+
+    def __init__(self) -> None:
+        self.annosaurus = FakeAnnosaurus(
+            [
+                image_row(A),
+                image_row(B, box={"x": 5, "y": 5, "width": 50, "height": 60}),
+                image_row(
+                    C,
+                    moment="00000000-0000-0000-0000-0000000000c2",
+                    image_reference="00000000-0000-0000-0000-0000000000d2",
+                ),
+            ]
+        )
+        self.kb = FakeKnowledgeBase(aliases={"jelly": "Aegina"})
+        self.roi = _FakeRoi()
+
+    def login(self, raziel_url: str, username: str, password: str) -> Services:
+        if password != "secret":
+            response = requests.Response()
+            response.status_code = 401
+            raise requests.HTTPError("401", response=response)
+        return Services(
+            annosaurus=self.annosaurus,
+            vampire_squid=_FakeVampireSquid(),
+            users=_FakeUsers(),
+            knowledge_base=self.kb,
+            roi=self.roi,
+            operations=AnnotationOperations(
+                AnnotationService(self.annosaurus, default_observer=username), self.kb
+            ),
+        )
+
+
+@pytest.fixture
+def world() -> _World:
+    return _World()
+
+
+def _client(world: _World, **config) -> TestClient:
+    return TestClient(create_app(ServerConfig(**config), login=world.login))
+
+
+def _signed_in(world: _World, username: str = "kevin") -> TestClient:
+    client = _client(world)
+    response = client.post(
+        "/api/session",
+        json={"username": username, "password": "secret"},
+        headers=HEADERS,
+    )
+    assert response.status_code == 200
+    return client
+
+
+def _query(client: TestClient, **body) -> dict:
+    response = client.post("/api/query", json=body, headers=HEADERS)
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def test_sign_in_sets_session_and_rejects_bad_password(world) -> None:
+    client = _client(world)
+    assert client.get("/api/session").status_code == 401
+
+    bad = client.post(
+        "/api/session", json={"username": "kevin", "password": "x"}, headers=HEADERS
+    )
+    assert bad.status_code == 401
+    assert bad.json()["detail"] == "Incorrect username or password"
+
+    client = _signed_in(world)
+    assert client.get("/api/session").json() == {"username": "kevin"}
+
+    assert client.delete("/api/session", headers=HEADERS).status_code == 204
+    assert client.get("/api/session").status_code == 401
+
+
+def test_writes_without_csrf_header_are_refused(world) -> None:
+    client = _signed_in(world)
+
+    response = client.post("/api/query", json={})
+
+    assert response.status_code == 403
+
+
+def test_query_returns_localizations_grouped_by_source(world) -> None:
+    client = _signed_in(world)
+
+    page = _query(client, limit=10)
+
+    assert page["total"] == 3
+    assert [loc["uuid"] for loc in page["localizations"]] == [A, B, C]
+    a, b, c = page["localizations"]
+    assert a["source_id"] == b["source_id"] != c["source_id"]
+    assert a["source_kind"] == "image"
+    assert a["box"] == {"x": 10, "y": 20, "width": 30, "height": 40}
+    assert a["ancillary"]["depth_meters"] == 812.5
+    assert page["skipped"] == 0
+
+
+def test_query_page_size_is_capped(world) -> None:
+    client = _client(world, max_page_size=2)
+    client.post(
+        "/api/session",
+        json={"username": "kevin", "password": "secret"},
+        headers=HEADERS,
+    )
+
+    response = client.post("/api/query", json={"limit": 3}, headers=HEADERS)
+
+    assert response.status_code == 422
+
+
+def test_crop_serves_jpeg_and_shares_one_fetch_per_frame(world) -> None:
+    client = _signed_in(world)
+    a, b, _ = _query(client, limit=10)["localizations"]
+
+    for loc in (a, b):
+        box = loc["box"]
+        response = client.get(
+            f"/api/sources/{loc['source_id']}/crop",
+            params={
+                "x": box["x"],
+                "y": box["y"],
+                "w": box["width"],
+                "h": box["height"],
+            },
+        )
+        assert response.status_code == 200
+        assert response.headers["content-type"] == "image/jpeg"
+        image = cv2.imdecode(np.frombuffer(response.content, np.uint8), 1)
+        assert image.shape[:2] == (box["height"], box["width"])
+
+    assert len(world.roi.fetches) == 1
+
+
+def test_sources_are_private_to_the_session_that_loaded_them(world) -> None:
+    owner = _signed_in(world)
+    source_id = _query(owner, limit=10)["localizations"][0]["source_id"]
+    other = _signed_in(world, "alice")
+
+    response = other.get(f"/api/sources/{source_id}/frame")
+
+    assert response.status_code == 404
+
+
+def test_label_resolves_alias_and_reports_it(world) -> None:
+    client = _signed_in(world)
+    _query(client, limit=10)
+
+    response = client.post(
+        "/api/localizations/label",
+        json={"uuids": [A, B], "concept": "jelly"},
+        headers=HEADERS,
+    )
+
+    body = response.json()
+    assert response.status_code == 200
+    assert body["concept_remapped"] == {"requested": "jelly", "canonical": "Aegina"}
+    assert {loc["verifier"] for loc in body["updated"]} == {"kevin"}
+
+
+def test_label_rejects_unknown_concept_without_writing(world) -> None:
+    client = _signed_in(world)
+    _query(client, limit=10)
+
+    response = client.post(
+        "/api/localizations/label",
+        json={"uuids": [A], "concept": "Not a concept"},
+        headers=HEADERS,
+    )
+
+    assert response.status_code == 422
+    assert world.annosaurus.writes == []
+
+
+def test_failed_edit_is_reported_and_rolled_back(world) -> None:
+    client = _signed_in(world)
+    _query(client, limit=10)
+    world.annosaurus.fail.add(B)
+
+    body = client.post(
+        "/api/localizations/verify",
+        json={"uuids": [A, B], "verified": True},
+        headers=HEADERS,
+    ).json()
+
+    assert [f["uuid"] for f in body["failures"]] == [B]
+    verifiers = {loc["uuid"]: loc["verifier"] for loc in body["updated"]}
+    assert verifiers == {A: "kevin", B: None}
+
+
+def test_move_box_validates_and_saves(world) -> None:
+    client = _signed_in(world)
+    _query(client, limit=10)
+
+    bad = client.put(
+        f"/api/localizations/{A}/box",
+        json={"x": 0, "y": 0, "width": 0, "height": 4},
+        headers=HEADERS,
+    )
+    good = client.put(
+        f"/api/localizations/{A}/box",
+        json={"x": 1, "y": 2, "width": 3, "height": 4},
+        headers=HEADERS,
+    )
+
+    assert bad.status_code == 422
+    assert good.json()["updated"][0]["box"] == {"x": 1, "y": 2, "width": 3, "height": 4}
+
+
+def test_delete_forgets_localization(world) -> None:
+    client = _signed_in(world)
+    _query(client, limit=10)
+    world.annosaurus.observation_boxes = {}
+
+    plan = client.post(
+        "/api/localizations/delete-plan", json={"uuids": [A]}, headers=HEADERS
+    ).json()
+    deleted = client.post(
+        "/api/localizations/delete", json={"uuids": [A]}, headers=HEADERS
+    ).json()
+    again = client.post(
+        "/api/localizations/verify",
+        json={"uuids": [A], "verified": True},
+        headers=HEADERS,
+    ).json()
+
+    assert plan == {"dangling_observations": 1}
+    assert deleted["deleted"] == [A]
+    assert again["failures"][0]["error"].startswith("Not loaded")
+
+
+def test_reference_lists(world) -> None:
+    client = _signed_in(world)
+
+    assert client.get("/api/kb/concepts").json() == sorted(world.kb.concepts)
+    assert client.get("/api/kb/parts").json() == ["self", "tentacle"]
+    assert client.get("/api/users").json() == ["alice", "brian"]
+    assert client.get("/api/kb/concepts/Aegina/descendants").json() == [
+        "Aegina",
+        "Aegina sp. A",
+    ]
+
+
+def test_box_on_proxy_video_crops_the_right_region(world) -> None:
+    """A box on a 1920x1080 master is served from a 960x540 proxy frame."""
+    row = image_row(A, box={"x": 400, "y": 200, "width": 120, "height": 100})
+    row.update(image_reference_uuid="", image_url="", video_uri="urn:master:1")
+    row["link_value"] = '{"x": 400, "y": 200, "width": 120, "height": 100}'
+    world.annosaurus.rows = [row]
+    sequence = {
+        "name": "Doc Ricketts 1234",
+        "videos": [
+            {
+                "start_timestamp": "2024-01-01T00:00:00Z",
+                "duration_millis": 60_000,
+                "video_references": [
+                    {
+                        "container": "video/mp4",
+                        "uri": "https://videos.example/proxy.mp4",
+                        "width": 960,
+                        "height": 540,
+                    }
+                ],
+            }
+        ],
+    }
+    frame = np.zeros((540, 960, 3), dtype=np.uint8)
+    frame[100:150, 200:260] = 255
+    world.roi.fetch_full_image = lambda url, ms=None, should_cancel=None: frame
+    client = _signed_in(world)
+    world_vs = _FakeVampireSquid()
+    world_vs.get_video_sequence_by_name = lambda name: FakeResponse(sequence)
+    session = next(iter(client.app.state.sessions._sessions.values()))
+    session.services.vampire_squid = world_vs
+
+    (loc,) = _query(client, limit=10)["localizations"]
+    crop = client.get(
+        f"/api/sources/{loc['source_id']}/crop",
+        params={"x": 400, "y": 200, "w": 120, "h": 100},
+    )
+
+    assert loc["source_kind"] == "video"
+    assert loc["scale"] == [2.0, 2.0]
+    image = cv2.imdecode(np.frombuffer(crop.content, np.uint8), 1)
+    assert image.shape[:2] == (50, 60)
+    assert image.min() > 240

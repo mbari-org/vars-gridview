@@ -1,0 +1,97 @@
+from __future__ import annotations
+
+import threading
+import time
+
+import numpy as np
+
+from vars_gridview.server.frames import FrameCache, FrameSource, crop_frame
+from vars_gridview.server.session import SessionStore
+
+
+def test_crop_maps_source_pixels_onto_a_smaller_proxy_frame() -> None:
+    # Box drawn on 1920x1080 source; frame grabbed from a 960x540 proxy.
+    frame = np.zeros((540, 960, 3), dtype=np.uint8)
+    frame[100:150, 200:260] = 255
+    source = FrameSource("https://v/proxy.mp4", 1000, scale_x=2.0, scale_y=2.0)
+
+    roi = crop_frame(frame, source, 400, 200, 120, 100, max_side=1024)
+
+    assert roi.shape[:2] == (50, 60)
+    assert roi.min() == 255
+
+
+def test_crop_clamps_to_frame_and_rejects_outside_boxes() -> None:
+    frame = np.zeros((100, 100, 3), dtype=np.uint8)
+    source = FrameSource("https://i/a.png", None)
+
+    assert crop_frame(frame, source, 90, 90, 50, 50, 1024).shape[:2] == (10, 10)
+    assert crop_frame(frame, source, 200, 200, 5, 5, 1024) is None
+
+
+def test_crop_downscales_to_max_side() -> None:
+    frame = np.zeros((1000, 1000, 3), dtype=np.uint8)
+    roi = crop_frame(frame, FrameSource("u", None), 0, 0, 800, 400, max_side=200)
+
+    assert roi.shape[:2] == (100, 200)
+
+
+def test_frame_cache_loads_each_frame_once_under_concurrency() -> None:
+    cache = FrameCache(max_bytes=10_000_000)
+    calls = []
+
+    def load():
+        calls.append(1)
+        time.sleep(0.05)
+        return np.zeros((10, 10, 3), dtype=np.uint8)
+
+    threads = [threading.Thread(target=cache.get, args=("k", load)) for _ in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+
+    assert len(calls) == 1
+
+
+def test_frame_cache_evicts_least_recent_over_budget() -> None:
+    frame = np.zeros((10, 10, 3), dtype=np.uint8)  # 300 bytes
+    cache = FrameCache(max_bytes=700)
+    loads = []
+
+    def load(name):
+        def _load():
+            loads.append(name)
+            return frame.copy()
+
+        return _load
+
+    for name in ("a", "b", "a", "c", "a", "b"):
+        cache.get(name, load(name))
+
+    assert loads == ["a", "b", "c", "b"]
+
+
+def test_failed_load_is_not_cached() -> None:
+    cache = FrameCache(max_bytes=1000)
+    assert cache.get("k", lambda: None) is None
+    assert cache.get("k", lambda: np.zeros((2, 2, 3), np.uint8)) is not None
+
+
+def test_sessions_expire_after_idle_ttl() -> None:
+    now = [0.0]
+    store = SessionStore(ttl_seconds=10, clock=lambda: now[0])
+    session = store.create("kevin", services=None)
+
+    now[0] = 9
+    assert store.get(session.id) is session
+    now[0] = 18
+    assert store.get(session.id) is session  # touched at 9
+    now[0] = 30
+    assert store.get(session.id) is None
+
+
+def test_source_id_depends_on_url_and_time_only() -> None:
+    a = FrameSource("u", 5, 2.0, 2.0)
+    assert a.id == FrameSource("u", 5).id
+    assert a.id != FrameSource("u", 6).id

@@ -151,7 +151,12 @@ def image_row(
         "observation_group": "ROV",
         "link_name": "bounding box",
         "to_concept": "self",
-        "link_value": json.dumps(box or {"x": 10, "y": 20, "width": 30, "height": 40}),
+        "link_value": json.dumps(
+            {
+                **(box or {"x": 10, "y": 20, "width": 30, "height": 40}),
+                "image_reference_uuid": image_reference,
+            }
+        ),
         "depth_meters": 812.5,
     }
 

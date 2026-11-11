@@ -1,0 +1,347 @@
+"""FastAPI application: JSON API under ``/api`` plus the built web app.
+
+Route handlers are plain ``def`` functions, so FastAPI runs them in its
+thread pool; the M3 clients they call are blocking.
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Callable
+from typing import Annotated
+from uuid import UUID
+
+import requests
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request
+from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.staticfiles import StaticFiles
+
+from vars_gridview import __version__
+from vars_gridview.server.config import ServerConfig
+from vars_gridview.server.frames import FrameCache, crop_frame, encode_jpeg
+from vars_gridview.server.results import run_query
+from vars_gridview.server.schemas import (
+    Box,
+    ConceptRemap,
+    DeletePlan,
+    DeleteRequest,
+    Failure,
+    LabelRequest,
+    LoginRequest,
+    MutationResult,
+    QueryPage,
+    QueryRequest,
+    SelectionRequest,
+    SessionInfo,
+    TrainingRequest,
+    VerifyRequest,
+)
+from vars_gridview.server.session import (
+    Login,
+    SessionStore,
+    UserSession,
+    login_with_raziel,
+)
+from vars_gridview.services.annotation_operations import (
+    BulkResult,
+    UnknownConceptError,
+)
+
+_log = logging.getLogger(__name__)
+
+SESSION_COOKIE = "gridview_session"
+# Mutating requests must carry this header. Browsers only let same-origin
+# scripts set it, which blocks cross-site form posts (CSRF).
+CSRF_HEADER = "x-gridview"
+IMAGE_CACHE = "private, max-age=604800, immutable"
+
+
+def current_session(request: Request) -> UserSession:
+    sessions: SessionStore = request.app.state.sessions
+    session = sessions.get(request.cookies.get(SESSION_COOKIE))
+    if session is None:
+        raise HTTPException(401, "Not signed in")
+    return session
+
+
+Session = Annotated[UserSession, Depends(current_session)]
+
+
+def create_app(
+    config: ServerConfig | None = None,
+    *,
+    login: Login = login_with_raziel,
+    sessions: SessionStore | None = None,
+) -> FastAPI:
+    config = config or ServerConfig()
+    sessions = sessions or SessionStore(config.session_ttl_seconds)
+    frames = FrameCache(config.frame_cache_bytes)
+
+    app = FastAPI(title="VARS GridView", version=__version__, docs_url="/api/docs")
+    app.state.sessions = sessions
+    app.state.frames = frames
+
+    @app.middleware("http")
+    async def require_csrf_header(request: Request, call_next):
+        if (
+            request.url.path.startswith("/api/")
+            and request.method not in {"GET", "HEAD", "OPTIONS"}
+            and request.headers.get(CSRF_HEADER) != "1"
+        ):
+            return JSONResponse({"detail": "Missing X-GridView header"}, 403)
+        return await call_next(request)
+
+    api = APIRouter(prefix="/api")
+
+    # Session
+
+    @api.post("/session")
+    def sign_in(body: LoginRequest, response: Response) -> SessionInfo:
+        try:
+            services = login(config.raziel_url, body.username, body.password)
+        except requests.HTTPError as exc:
+            status = exc.response.status_code if exc.response is not None else None
+            if status in (401, 403):
+                raise HTTPException(401, "Incorrect username or password") from exc
+            raise HTTPException(502, f"VARS sign-in failed: {exc}") from exc
+        except requests.RequestException as exc:
+            raise HTTPException(502, f"Could not reach VARS: {exc}") from exc
+        session = sessions.create(body.username, services)
+        response.set_cookie(
+            SESSION_COOKIE,
+            session.id,
+            httponly=True,
+            samesite="lax",
+            secure=config.secure_cookies,
+            max_age=config.session_ttl_seconds,
+        )
+        _log.info("%s signed in (%d active sessions)", body.username, len(sessions))
+        return SessionInfo(username=session.username)
+
+    @api.get("/session")
+    def who_am_i(session: Session) -> SessionInfo:
+        return SessionInfo(username=session.username)
+
+    @api.delete("/session", status_code=204)
+    def sign_out(request: Request, response: Response) -> None:
+        sessions.drop(request.cookies.get(SESSION_COOKIE))
+        response.delete_cookie(SESSION_COOKIE)
+
+    # Reference data
+
+    @api.get("/kb/concepts")
+    def concepts(session: Session) -> list[str]:
+        return sorted(_upstream(session.services.knowledge_base.get_concepts))
+
+    @api.get("/kb/parts")
+    def parts(session: Session) -> list[str]:
+        return sorted(_upstream(session.services.knowledge_base.get_parts))
+
+    @api.get("/kb/concepts/{concept}/descendants")
+    def descendants(concept: str, session: Session) -> list[str]:
+        return _upstream(session.services.knowledge_base.get_descendants, concept)
+
+    @api.get("/video-sequences")
+    def video_sequences(session: Session) -> list[str]:
+        kb = session.services.knowledge_base
+        return sorted(_upstream(kb.get_video_sequence_names))
+
+    @api.get("/users")
+    def users(session: Session) -> list[str]:
+        response = _upstream(session.services.users.get_all_users)
+        response.raise_for_status()
+        return sorted({u.get("username", "") for u in response.json()} - {""})
+
+    # Query
+
+    @api.post("/query")
+    def query(body: QueryRequest, session: Session) -> QueryPage:
+        if body.limit > config.max_page_size:
+            raise HTTPException(
+                422, f"Page size is limited to {config.max_page_size:,}"
+            )
+        return _upstream(run_query, session, body.constraints, body.limit, body.offset)
+
+    # Edits
+
+    def edit(
+        session: UserSession,
+        uuids: list[UUID],
+        apply: Callable[[list], BulkResult],
+        *,
+        deleting: bool = False,
+    ) -> MutationResult:
+        records, missing = session.registry.records(uuids)
+        by_uuid = {r.association.uuid: r for r in records}
+        with session.edit_lock:
+            result = apply([r.association for r in records])
+        failures = [Failure(uuid=u, error=e) for u, e in result.failures.items()]
+        failures += [
+            Failure(uuid=u, error="Not loaded; run the query again") for u in missing
+        ]
+        if deleting:
+            for assoc in result.succeeded:
+                session.registry.discard(assoc.uuid)
+            return MutationResult(
+                deleted=[a.uuid for a in result.succeeded], failures=failures
+            )
+        # Failed ones were rolled back; send them too so the client resyncs.
+        return MutationResult(
+            updated=[r.to_schema() for r in by_uuid.values()], failures=failures
+        )
+
+    @api.post("/localizations/label")
+    def label(body: LabelRequest, session: Session) -> MutationResult:
+        if body.concept is None and body.part is None:
+            raise HTTPException(422, "Choose a concept or a part")
+        ops = session.services.operations
+        concept = body.concept
+        remap = None
+        if concept is not None:
+            try:
+                concept = _upstream(ops.canonical_concept, concept)
+            except UnknownConceptError as exc:
+                raise HTTPException(422, str(exc)) from exc
+            if concept != body.concept:
+                remap = ConceptRemap(requested=body.concept, canonical=concept)
+        if body.part is not None and body.part not in _upstream(
+            session.services.knowledge_base.get_parts
+        ):
+            raise HTTPException(422, f"'{body.part}' is not a known part")
+        result = edit(session, body.uuids, lambda a: ops.label(a, concept, body.part))
+        result.concept_remapped = remap
+        return result
+
+    @api.post("/localizations/verify")
+    def verify(body: VerifyRequest, session: Session) -> MutationResult:
+        ops = session.services.operations
+        return edit(session, body.uuids, lambda a: ops.set_verified(a, body.verified))
+
+    @api.post("/localizations/training")
+    def training(body: TrainingRequest, session: Session) -> MutationResult:
+        ops = session.services.operations
+        return edit(session, body.uuids, lambda a: ops.set_training(a, body.training))
+
+    @api.post("/localizations/verify-train")
+    def verify_train(body: SelectionRequest, session: Session) -> MutationResult:
+        ops = session.services.operations
+        return edit(session, body.uuids, ops.verify_and_train)
+
+    @api.put("/localizations/{uuid}/box")
+    def move_box(uuid: UUID, body: Box, session: Session) -> MutationResult:
+        ops = session.services.operations
+        box = body.model_dump()
+        try:
+            return edit(
+                session,
+                [uuid],
+                lambda a: ops.update_box(a[0], box) if a else BulkResult(),
+            )
+        except (KeyError, ValueError) as exc:
+            raise HTTPException(422, str(exc)) from exc
+
+    @api.post("/localizations/delete-plan")
+    def delete_plan(body: SelectionRequest, session: Session) -> DeletePlan:
+        records, _ = session.registry.records(body.uuids)
+        dangling = _upstream(
+            session.services.operations.plan_delete, [r.association for r in records]
+        )
+        return DeletePlan(dangling_observations=len(dangling))
+
+    @api.post("/localizations/delete")
+    def delete(body: DeleteRequest, session: Session) -> MutationResult:
+        ops = session.services.operations
+
+        def apply(associations: list) -> BulkResult:
+            dangling = (
+                ops.plan_delete(associations)
+                if body.delete_dangling_observations
+                else set()
+            )
+            return ops.delete(associations, dangling)
+
+        return _upstream(edit, session, body.uuids, apply, deleting=True)
+
+    # Images
+
+    def frame_for(session: UserSession, source_id: str):
+        source = session.registry.source(source_id)
+        if source is None:
+            raise HTTPException(404, "Unknown frame; run the query again")
+        roi = session.services.roi
+        frame = frames.get(
+            source.id,
+            lambda: roi.fetch_full_image(source.url, source.elapsed_time_millis),
+        )
+        if frame is None:
+            raise HTTPException(502, "Could not load this frame")
+        return source, frame
+
+    @api.get("/sources/{source_id}/frame")
+    def frame(source_id: str, session: Session) -> Response:
+        _, image = frame_for(session, source_id)
+        return Response(
+            encode_jpeg(image, 92),
+            media_type="image/jpeg",
+            headers={"Cache-Control": IMAGE_CACHE},
+        )
+
+    @api.get("/sources/{source_id}/crop")
+    def crop(
+        source_id: str,
+        session: Session,
+        x: Annotated[int, Query(ge=0)],
+        y: Annotated[int, Query(ge=0)],
+        w: Annotated[int, Query(gt=0)],
+        h: Annotated[int, Query(gt=0)],
+        max: Annotated[int, Query(ge=16, le=1024)] = 320,
+    ) -> Response:
+        source, image = frame_for(session, source_id)
+        roi = crop_frame(image, source, x, y, w, h, max)
+        if roi is None:
+            raise HTTPException(422, "Box is outside the frame")
+        return Response(
+            encode_jpeg(roi),
+            media_type="image/jpeg",
+            headers={"Cache-Control": IMAGE_CACHE},
+        )
+
+    @api.get("/health")
+    def health() -> dict:
+        return {"status": "ok", "version": __version__}
+
+    app.include_router(api)
+    _mount_web_app(app, config)
+    return app
+
+
+def _upstream(fn, *args, **kwargs):
+    """Call an M3-backed function, turning upstream failures into 502s."""
+    try:
+        return fn(*args, **kwargs)
+    except requests.HTTPError as exc:
+        raise HTTPException(502, f"VARS request failed: {exc}") from exc
+    except requests.RequestException as exc:
+        raise HTTPException(502, f"Could not reach VARS: {exc}") from exc
+    except RuntimeError as exc:
+        raise HTTPException(502, str(exc)) from exc
+
+
+def _mount_web_app(app: FastAPI, config: ServerConfig) -> None:
+    static_dir = config.static_dir
+    if static_dir is None:
+        return
+    index = static_dir / "index.html"
+    app.mount("/assets", StaticFiles(directory=static_dir / "assets"), name="assets")
+
+    @app.get("/{path:path}", include_in_schema=False)
+    def web_app(path: str) -> Response:
+        if path.startswith("api/"):
+            raise HTTPException(404)
+        candidate = (static_dir / path).resolve()
+        if path and candidate.is_file() and static_dir.resolve() in candidate.parents:
+            return FileResponse(candidate)
+        return FileResponse(index, headers={"Cache-Control": "no-cache"})
+
+
+__all__ = ["CSRF_HEADER", "SESSION_COOKIE", "create_app"]

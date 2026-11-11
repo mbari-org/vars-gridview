@@ -25,6 +25,8 @@ dependencies = [
     "pydantic>=2.10.6",
     "cachetools>=5.5.1",
     "scipy>=1.13.1",
+    "fastapi>=0.162.4",
+    "uvicorn[standard]>=0.54.0",
 ]
 readme = "README.md"
 requires-python = ">=3.10"
@@ -60,6 +62,7 @@ Issues = "https://github.com/mbari-org/vars-gridview/issues"
 
 [project.scripts]
 vars-gridview = "vars_gridview.__main__:main"
+vars-gridview-server = "vars_gridview.server.__main__:main"
 
 [dependency-groups]
 dev = [
