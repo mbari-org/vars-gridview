@@ -14,6 +14,7 @@ export type Dialog =
   | { kind: "label" }
   | { kind: "delete"; uuids: string[]; dangling: number | null; token: number }
   | { kind: "shortcuts" }
+  | { kind: "skipped" }
   | null;
 
 /** What to do with observations a delete leaves without boxes. */

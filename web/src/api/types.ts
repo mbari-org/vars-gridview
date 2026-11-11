@@ -45,12 +45,36 @@ export interface Localization {
   ancillary: Record<string, string | number>;
 }
 
+export interface SkippedBox {
+  reason: string;
+  stage: "row" | "box" | "frame";
+  detail: string;
+  association_uuid: string | null;
+  observation_uuid: string | null;
+  imaged_moment_uuid: string | null;
+  concept: string | null;
+  observer: string | null;
+  video_sequence_name: string | null;
+  recorded_timestamp: string | null;
+  image_url: string | null;
+  video_uri: string | null;
+  link_value: string | null;
+  /** A corrected box GridView can save, when the fault is safe to fix. */
+  repair: Box | null;
+}
+
 export interface QueryPage {
   total: number;
   offset: number;
   limit: number;
   localizations: Localization[];
   skipped: number;
+  skipped_boxes: SkippedBox[];
+}
+
+export interface RepairResult {
+  repaired: string[];
+  failures: Failure[];
 }
 
 export interface Failure {

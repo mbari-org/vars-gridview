@@ -109,6 +109,24 @@ class DemoAnnosaurus(InMemoryAnnosaurus):
                         "oxygen_ml_per_l": round(0.3 + rng.random(), 2),
                     }
                 )
+        self._break_some()
+
+    def _break_some(self) -> None:
+        """Damage a few boxes the way real data goes wrong, to show skips."""
+        boxes = list(self.associations.values())
+        faults = [
+            lambda b: {**b, "x": -abs(b["width"]) // 4},  # hangs off the left edge
+            lambda b: {**b, "y": b["y"] + 0.5, "width": b["width"] + 0.25},  # floats
+            lambda b: {**b, "x": -abs(b["width"]) // 3, "height": b["height"] + 0.5},
+        ]
+        for i, fault in enumerate(faults):
+            box = boxes[11 + 23 * i]
+            box["link_value"] = json.dumps(fault(json.loads(box["link_value"])))
+        boxes[90]["link_value"] = '{"x": 120, "y": 40, "width": 88'  # truncated JSON
+        boxes[140]["link_value"] = json.dumps({"x": 10, "y": 10})  # no size
+        # A frame whose image was never uploaded.
+        moment = next(iter(list(self.moments)[37:38]))
+        self.moments[moment]["image_url"] = ""
 
     # Optional delay per request, to see the app over a real network.
 

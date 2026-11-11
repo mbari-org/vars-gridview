@@ -3,6 +3,7 @@ import type {
   Constraint,
   MutationResult,
   QueryPage,
+  RepairResult,
 } from "@/api/types";
 
 export class ApiError extends Error {
@@ -122,6 +123,8 @@ export const api = {
       uuids,
       delete_dangling_observations: deleteDanglingObservations,
     }),
+  repairSkipped: (uuids: string[]) =>
+    request<RepairResult>("POST", "/skipped/repair", { uuids }),
   undo: (change: string) =>
     request<MutationResult>("POST", `/history/${encodeURIComponent(change)}/undo`),
   redo: (change: string) =>

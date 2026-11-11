@@ -5,6 +5,7 @@ import TileGrid from "@/components/TileGrid.vue";
 import { MOD } from "@/lib/keys";
 import { plural } from "@/lib/labels";
 import { SORT_OPTIONS, type StatusFilter } from "@/lib/view";
+import { useEdits } from "@/stores/edits";
 import { useQuery } from "@/stores/query";
 import { useResults } from "@/stores/results";
 import { useView } from "@/stores/view";
@@ -12,6 +13,7 @@ import { useView } from "@/stores/view";
 const view = useView();
 const results = useResults();
 const query = useQuery();
+const edits = useEdits();
 
 const counts = computed(() => {
   let verified = 0;
@@ -77,7 +79,8 @@ const STATUS: { id: StatusFilter; label: string; count?: keyof typeof counts.val
     </div>
     <div v-if="results.skipped" class="filterbar warn">
       <Icon name="alert" :size="14" />
-      {{ plural(results.skipped, "box", "boxes") }} on this page could not be shown (missing frame or bad box data).
+      {{ plural(results.skipped, "box", "boxes") }} on this page could not be shown.
+      <button class="btn ghost sm" @click="edits.dialog = { kind: 'skipped' }">See why</button>
     </div>
 
     <div class="body">

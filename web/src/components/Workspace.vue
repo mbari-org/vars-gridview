@@ -7,6 +7,7 @@ import LabelPalette from "@/components/LabelPalette.vue";
 import QueryPanel from "@/components/QueryPanel.vue";
 import SelectionBar from "@/components/SelectionBar.vue";
 import ShortcutsDialog from "@/components/ShortcutsDialog.vue";
+import SkippedDialog from "@/components/SkippedDialog.vue";
 import Toasts from "@/components/Toasts.vue";
 import TopBar from "@/components/TopBar.vue";
 import { isTyping, primaryModifier } from "@/lib/keys";
@@ -111,6 +112,7 @@ onBeforeUnmount(() => {
     <LabelPalette v-if="edits.dialog?.kind === 'label'" />
     <DeleteDialog v-if="edits.dialog?.kind === 'delete'" />
     <ShortcutsDialog v-if="edits.dialog?.kind === 'shortcuts'" />
+    <SkippedDialog v-if="edits.dialog?.kind === 'skipped'" />
     <Toasts />
   </div>
 </template>

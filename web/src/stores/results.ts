@@ -1,7 +1,7 @@
 import { defineStore } from "pinia";
 import { computed, ref, shallowRef } from "vue";
 import { api } from "@/api/client";
-import type { Constraint, Localization, MutationResult } from "@/api/types";
+import type { Constraint, Localization, MutationResult, SkippedBox } from "@/api/types";
 
 /** A box taken out of the page, and where it was. */
 export interface Removed {
@@ -17,6 +17,7 @@ export const useResults = defineStore("results", () => {
   const offset = ref(0);
   const limit = ref(0);
   const skipped = ref(0);
+  const skippedBoxes = shallowRef<SkippedBox[]>([]);
   const loading = ref(false);
   const error = ref<string | null>(null);
   const hasQueried = ref(false);
@@ -54,6 +55,7 @@ export const useResults = defineStore("results", () => {
       offset.value = result.offset;
       limit.value = result.limit;
       skipped.value = result.skipped;
+      skippedBoxes.value = result.skipped_boxes;
       constraints = next;
       hasQueried.value = true;
       removedHere = 0;
@@ -77,12 +79,18 @@ export const useResults = defineStore("results", () => {
     return load(constraints, limit.value, start, previous);
   }
 
+  /** Load the current page again (after fixing boxes, say). */
+  function reload() {
+    return load(constraints, limit.value, offset.value);
+  }
+
   /** Forget everything loaded (sign-out, expired session). */
   function clear() {
     generation++;
     items.value = {};
     order.value = [];
     total.value = offset.value = limit.value = skipped.value = 0;
+    skippedBoxes.value = [];
     loading.value = false;
     error.value = null;
     hasQueried.value = false;
@@ -160,7 +168,7 @@ export const useResults = defineStore("results", () => {
   }
 
   return {
-    items, order, list, total, offset, limit, skipped, loading, error, hasQueried, resultSet,
-    page, pages, load, step, apply, patch, remove, reinsert, replace, onSameFrame, clear,
+    items, order, list, total, offset, limit, skipped, skippedBoxes, loading, error, hasQueried, resultSet,
+    page, pages, load, reload, step, apply, patch, remove, reinsert, replace, onSameFrame, clear,
   };
 });
