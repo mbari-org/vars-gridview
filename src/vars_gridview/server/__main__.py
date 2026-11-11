@@ -24,6 +24,8 @@ def main(argv: list[str] | None = None) -> None:
     args = parser.parse_args(argv)
 
     logging.basicConfig(level=args.log_level.upper())
+    # The app logger has its own handlers; don't print every line twice.
+    logging.getLogger("vars-gridview").propagate = False
     # Sessions live in memory, so this must stay a single process.
     config = ServerConfig.from_env()
     if args.demo:

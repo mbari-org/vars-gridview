@@ -98,6 +98,8 @@ allow-direct-references = true
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/vars_gridview"]
+# The built web app is gitignored but must ship in the wheel.
+artifacts = ["src/vars_gridview/server/static/**"]
 
 [tool.semantic_release]
 assets = []

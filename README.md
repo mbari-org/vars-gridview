@@ -42,6 +42,50 @@ You will first be prompted to log in. Enter your VARS username and password.
 
 *Note: If you are not using MBARI production VARS, change the "Config server" field to point to your instance of Raziel. This setting is persisted.*
 
+## :globe_with_meridians: Web version (preview)
+
+A browser-based GridView is in development: a FastAPI server (`src/vars_gridview/server`) and a Vue 3 app (`web/`). It covers the core review loop: query, grid, label, verify, mark for training, delete, and box editing. One shared server serves everyone; each person signs in with their own VARS account, and edits are recorded under their username.
+
+### Try it without VARS
+
+```bash
+cd web && npm ci && npm run build && cd ..
+uv run vars-gridview-server --demo
+```
+
+Open http://127.0.0.1:8000 and sign in with any username and password. Demo mode uses synthetic data held in memory.
+
+### Develop
+
+Run the API and the Vite dev server (hot reload, proxies `/api` to port 8000) side by side:
+
+```bash
+uv run vars-gridview-server --demo        # or without --demo to use VARS
+cd web && npm run dev                     # http://localhost:5173
+```
+
+Checks: `uv run pytest`, `uv run ruff check`, and in `web/`: `npm test` and `npm run typecheck`. API types in `web/src/api/types.ts` mirror `server/schemas.py` by hand; keep them in sync.
+
+### Deploy
+
+```bash
+docker build -t vars-gridview .
+docker run -p 8000:8000 vars-gridview
+```
+
+Put it behind HTTPS. Sessions live in memory, so run a single process; restarting signs everyone out. Settings come from the environment:
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `GRIDVIEW_RAZIEL_URL` | `https://m3.shore.mbari.org/config` | Raziel config server used for sign-in |
+| `GRIDVIEW_SECURE_COOKIES` | off (on in the image) | Send the session cookie only over HTTPS |
+| `GRIDVIEW_SESSION_TTL_SECONDS` | `43200` | Idle time before a session expires |
+| `GRIDVIEW_FRAME_CACHE_MB` | `768` | Memory for decoded frames shared by all users |
+| `GRIDVIEW_MAX_PAGE_SIZE` | `20000` | Largest page a client may request |
+| `GRIDVIEW_STATIC_DIR` | packaged build | Serve a different web build |
+
+Not in the web version yet: similarity sort with embeddings, image-based sorts (sharpness, hue), and opening a box in a video player.
+
 ## Credits
 
 Icons courtesy of [Font Awesome](https://fontawesome.com/).

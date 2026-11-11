@@ -1,0 +1,8 @@
+.git
+.venv
+**/__pycache__
+web/node_modules
+src/vars_gridview/server/static
+build
+dist
+logs
