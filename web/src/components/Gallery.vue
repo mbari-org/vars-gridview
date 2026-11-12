@@ -28,6 +28,21 @@ const analysis = useAnalysis();
 const { prefs } = usePrefs();
 const menu = useMenu();
 
+/** Shown boxes whose neighbours suggest a different label, with it. */
+const suggestedRelabels = computed(() => {
+  const assignments: Record<string, string> = {};
+  for (const loc of view.visible) {
+    const name = analysis.suggestions[loc.uuid]?.suggestion?.name;
+    if (name && analysis.doubtful.has(loc.uuid)) assignments[loc.uuid] = name;
+  }
+  return { assignments, count: Object.keys(assignments).length };
+});
+
+function selectExtras() {
+  selection.clear();
+  for (const uuid of view.extraCopies) selection.click(uuid, "toggle");
+}
+
 const showScores = computed(() => view.sortId === "similarity");
 const frameKeys = computed(() => view.frames.map((f) => f.sourceId));
 const framesById = computed(() => new Map(view.frames.map((f) => [f.sourceId, f])));
@@ -131,6 +146,15 @@ function onSortChange() {
         >
           <Icon name="alert" :size="13" /> Doubtful <span class="n">{{ analysis.doubtful.size }}</span>
         </button>
+        <button
+          v-if="view.duplicates.length"
+          class="btn sm doubt"
+          :class="{ on: view.duplicatesOnly }"
+          title="Boxes drawn twice: near-identical boxes on the same frame"
+          @click="view.duplicatesOnly = !view.duplicatesOnly"
+        >
+          <Icon name="copy" :size="13" /> Duplicates <span class="n">{{ view.duplicates.length }}</span>
+        </button>
       </div>
       <div class="segmented group" role="group" aria-label="Show as">
         <button :class="{ on: view.groupBy === 'box' }" title="One tile per box (G)" @click="view.groupBy = 'box'">
@@ -205,6 +229,24 @@ function onSortChange() {
     </div>
     <div v-if="analysis.measuring" class="filterbar">
       <Icon name="spinner" :size="14" /> Measuring images {{ analysis.measuring.done }}/{{ analysis.measuring.total }}
+    </div>
+    <div v-if="view.doubtfulOnly && suggestedRelabels.count" class="filterbar warn">
+      <Icon name="sparkle" :size="14" />
+      Neighbours suggest other labels for {{ plural(suggestedRelabels.count, "box", "boxes") }}.
+      <button class="btn ghost sm" title="Each box gets its own suggestion; undo works per label" @click="edits.labelEach(suggestedRelabels.assignments)">
+        Relabel all as suggested
+      </button>
+    </div>
+    <div v-if="view.duplicatesOnly" class="filterbar warn">
+      <Icon name="copy" :size="14" />
+      {{ plural(view.duplicates.length, "box", "boxes") }} drawn more than once.
+      <button
+        class="btn ghost sm"
+        title="Selects every copy but the best (verified, by a person, most confident); then press Delete"
+        @click="selectExtras"
+      >
+        Select the extra copies ({{ view.extraCopies.length }})
+      </button>
     </div>
     <div v-if="results.hasQueried && view.filtering" class="filterbar">
       Showing {{ plural(view.visible.length, "box", "boxes") }} of {{ results.list.length.toLocaleString() }} on this page

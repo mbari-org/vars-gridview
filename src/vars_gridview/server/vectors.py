@@ -260,6 +260,7 @@ class VectorService:
         crop: CropLoader,
         k: int = 25,
         threshold: float = 0.6,
+        is_concept: Callable[[str], bool] | None = None,
     ) -> dict[UUID, Classification]:
         """Label suggestions for each box from its nearest neighbours in VARS.
 
@@ -297,7 +298,7 @@ class VectorService:
         )
         return {
             record.association.uuid: classify(
-                hits, record.association.concept, threshold
+                hits, record.association.concept, threshold, is_concept=is_concept
             )
             for record, hits in zip(voting, results, strict=True)
         }

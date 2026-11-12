@@ -10,6 +10,7 @@ import {
   type SortKey,
   type Tri,
 } from "@/lib/view";
+import { findDuplicates } from "@/lib/duplicates";
 import { useAnalysis } from "@/stores/analysis";
 import { useResults } from "@/stores/results";
 
@@ -31,6 +32,8 @@ export const useView = defineStore("view", () => {
   const training = ref<Tri>("any");
   /** Only boxes whose neighbours doubt the label. */
   const doubtfulOnly = ref(false);
+  /** Only boxes drawn twice (near-identical boxes on one frame). */
+  const duplicatesOnly = ref(false);
   const text = ref("");
   const sortId = ref<string>(load("sort", "query"));
   const descending = ref<boolean>(load("descending", false));
@@ -74,6 +77,7 @@ export const useView = defineStore("view", () => {
         sortId.value = "query";
       }
       doubtfulOnly.value = false;
+      duplicatesOnly.value = false;
     },
   );
 
@@ -84,13 +88,18 @@ export const useView = defineStore("view", () => {
     metric: (l, name) => analysis.metricOf(l, name),
   };
 
+  /** Groups of near-identical boxes on the page, best copy first. */
+  const duplicates = computed(() => findDuplicates(results.list));
+  const duplicateIds = computed(() => new Set(duplicates.value.flat().map((l) => l.uuid)));
+  /** Every copy but the best in each group: what to delete. */
+  const extraCopies = computed(() => duplicates.value.flatMap((g) => g.slice(1).map((l) => l.uuid)));
+
   const filtered = computed(() => {
-    const f = {
-      verified: verified.value,
-      training: training.value,
-      text: text.value,
-      only: doubtfulOnly.value ? analysis.doubtful : null,
-    };
+    let only: ReadonlySet<string> | null = doubtfulOnly.value ? analysis.doubtful : null;
+    if (duplicatesOnly.value) {
+      only = only ? new Set([...only].filter((u) => duplicateIds.value.has(u))) : duplicateIds.value;
+    }
+    const f = { verified: verified.value, training: training.value, text: text.value, only };
     return results.list.filter((l) => matchesFilters(l, f));
   });
   const sortKeys = computed<SortKey[]>(() => [
@@ -125,6 +134,7 @@ export const useView = defineStore("view", () => {
       verified.value !== "any" ||
       training.value !== "any" ||
       doubtfulOnly.value ||
+      duplicatesOnly.value ||
       text.value.trim() !== "",
   );
 
@@ -132,11 +142,12 @@ export const useView = defineStore("view", () => {
     verified.value = "any";
     training.value = "any";
     doubtfulOnly.value = false;
+    duplicatesOnly.value = false;
     text.value = "";
   }
 
   return {
-    verified, training, doubtfulOnly, text, sortId, descending, thenId, thenDescending,
+    verified, training, doubtfulOnly, duplicatesOnly, duplicates, extraCopies, text, sortId, descending, thenId, thenDescending,
     tileSize, inspectorOpen, queryOpen, groupBy, inspectorWidth, stageShare,
     visible, visibleIds, frames, filtering, clearFilters,
   };

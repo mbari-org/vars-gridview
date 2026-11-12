@@ -613,6 +613,15 @@ def create_app(
     def classify(body: ClassifyRequest, session: Session) -> dict[str, Suggestion]:
         """What each box's nearest neighbours across VARS say it is."""
         records = loaded(session, body.uuids)
+        kb = session.services.knowledge_base
+        known: dict[str, bool] = {}
+
+        def is_concept(name: str) -> bool:
+            # Only suggest what can be applied as a label.
+            if name not in known:
+                known[name] = bool(kb.get_concept_name(name))
+            return known[name]
+
         results = _vectors(
             vectors.classify,
             records,
@@ -620,10 +629,10 @@ def create_app(
             cropper(session),
             body.k,
             body.threshold,
+            is_concept,
         )
         # Place each suggestion against the label in the concept tree, so a
         # genus next to its species isn't flagged as a mistake.
-        kb = session.services.knowledge_base
         tree: dict[str, list[str]] = {}
 
         def descendants(name: str) -> list[str]:

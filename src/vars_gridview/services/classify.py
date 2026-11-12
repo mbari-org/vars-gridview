@@ -99,10 +99,13 @@ def classify(
     current: str | None = None,
     threshold: float = 0.6,
     temperature: float = 0.02,
+    is_concept: Callable[[str], bool] | None = None,
 ) -> Classification:
     """Vote over *hits* (payloads with ``observation.concept``, ``taxonomy``).
 
     *current* is the box's present concept, for the agreement score.
+    *is_concept* rules out taxa that are not labels one can apply (a rank
+    name the knowledge base doesn't have); a coarser rank is used instead.
     """
     result = Classification(neighbors=len(hits))
     if not hits:
@@ -137,6 +140,8 @@ def classify(
         # Coarser than order says little ("Animalia"); don't offer it.
         for vote in reversed(result.ranks):
             if vote.rank not in SUGGESTED_RANKS:
+                continue
+            if is_concept is not None and not is_concept(vote.name):
                 continue
             if vote.p >= threshold:
                 result.suggestion = Vote(vote.name, vote.p)

@@ -80,3 +80,13 @@ def test_relations_follow_the_concept_tree() -> None:
     assert relate("Beroe", "Beroe", down) == "same"
     assert relate("Beroe", "Poeobius", down) == "differs"
     assert relate(None, "Beroe", down) == "none"
+
+
+def test_taxa_that_are_not_concepts_are_skipped_for_a_coarser_one() -> None:
+    hits = [hit(0.9, "Poeobius meseres", POEOBIUS)] * 3 + [
+        hit(0.9, "Flota flabelligera", OTHER_FLAB)
+    ] * 3
+
+    result = classify(hits, threshold=0.7, is_concept=lambda n: n != "Flabelligeridae")
+
+    assert result.suggestion is None or result.suggestion.name != "Flabelligeridae"

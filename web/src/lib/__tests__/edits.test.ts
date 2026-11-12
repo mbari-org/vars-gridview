@@ -199,3 +199,18 @@ describe("search scores", () => {
     expect(results.items.a2.score).toBe(0.9);
   });
 });
+
+describe("duplicates", () => {
+  it("groups near-identical boxes on a frame and puts the verified one first", async () => {
+    const { findDuplicates, iou } = await import("@/lib/duplicates");
+    const box = (x: number) => ({ x, y: 0, width: 100, height: 100 });
+    const a = loc("a", { box: box(0), generator: "yolo", confidence: 0.9 });
+    const b = loc("b", { box: box(5), verifier: "kevin" });
+    const c = loc("c", { box: box(300) });
+    const elsewhere = loc("d", { box: box(0), source_id: "other" });
+
+    expect(iou(box(0), box(0))).toBe(1);
+    const groups = findDuplicates([a, b, c, elsewhere]);
+    expect(groups.map((g) => g.map((l) => l.uuid))).toEqual([["b", "a"]]);
+  });
+});

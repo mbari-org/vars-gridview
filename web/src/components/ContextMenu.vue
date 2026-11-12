@@ -26,6 +26,15 @@ const pos = ref({ x: 0, y: 0 });
 
 const boxes = computed(() => selection.ordered.map((u) => results.items[u]).filter(Boolean));
 const one = computed(() => (boxes.value.length === 1 ? boxes.value[0] : null));
+/** Selected boxes the neighbours would label differently, and as what. */
+const suggested = computed(() => {
+  const assignments: Record<string, string> = {};
+  for (const b of boxes.value) {
+    const name = analysis.suggestions[b.uuid]?.suggestion?.name;
+    if (name && name !== b.concept && analysis.doubtful.has(b.uuid)) assignments[b.uuid] = name;
+  }
+  return { assignments, count: Object.keys(assignments).length };
+});
 const allVerified = computed(() => boxes.value.every((b) => b.verifier));
 const allTraining = computed(() => boxes.value.every((b) => b.training));
 const media = computed(() => {
@@ -130,6 +139,10 @@ onBeforeUnmount(() => {
     </button>
     <button role="menuitem" @click="run(() => query.findSimilar(boxes, true))">
       <Icon name="search" :size="14" /> Find similar, same label
+    </button>
+    <button v-if="suggested.count" role="menuitem" @click="run(() => edits.labelEach(suggested.assignments))">
+      <Icon name="sparkle" :size="14" />
+      {{ one ? `Use suggestion: ${suggested.assignments[one.uuid]}` : `Use suggestions (${suggested.count})` }}
     </button>
     <hr />
     <button role="menuitem" @click="run(copyUuids)">

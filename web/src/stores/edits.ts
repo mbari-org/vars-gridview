@@ -3,6 +3,7 @@ import { computed, ref, shallowRef, watch } from "vue";
 import { api, ApiError } from "@/api/client";
 import type { Box, Localization, MutationResult } from "@/api/types";
 import { newId } from "@/lib/browser";
+import { MOD } from "@/lib/keys";
 import { labelOf, plural } from "@/lib/labels";
 import * as P from "@/lib/predict";
 import { load, save } from "@/lib/storage";
@@ -214,8 +215,8 @@ export const useEdits = defineStore("edits", () => {
   const n = (count: number) => plural(count, "box", "boxes");
   const me = () => session.username;
 
-  function label(concept: string | null, part: string | null) {
-    const uuids = targets();
+  /** Label the selection, or *uuids* when given. */
+  function label(concept: string | null, part: string | null, uuids = targets(), announce = true) {
     if (!uuids.length) return;
     const what = [concept, part && part !== "self" ? part : null].filter(Boolean).join(" ");
     return edit({
@@ -224,8 +225,27 @@ export const useEdits = defineStore("edits", () => {
       predict: P.labeled(concept, part, me()),
       siblings: concept ? P.relabeled(concept) : undefined,
       call: () => api.label(uuids, concept, part),
-      announce: true,
+      announce,
     });
+  }
+
+  /** Give boxes different labels at once (e.g. each its suggestion). */
+  async function labelEach(assignments: Record<string, string>) {
+    const groups = new Map<string, string[]>();
+    for (const [uuid, concept] of Object.entries(assignments)) {
+      groups.set(concept, [...(groups.get(concept) ?? []), uuid]);
+    }
+    const outcomes = await Promise.all(
+      [...groups].map(([concept, uuids]) => label(concept, null, uuids, false)),
+    );
+    // Count what reached VARS; failures already raised their own toasts.
+    const done = outcomes.reduce(
+      (sum, r, i) => sum + (r ? [...groups][i][1].length - r.failures.length : 0),
+      0,
+    );
+    if (done) {
+      toasts.push("success", `Relabeled ${n(done)} as suggested`, `${plural(groups.size, "label")}; ${MOD}+Z undoes each`);
+    }
   }
 
   function verify(value: boolean) {
@@ -493,7 +513,7 @@ export const useEdits = defineStore("edits", () => {
 
   return {
     dialog, saving, pending, danglingPolicy, canUndo, canRedo, nextUndo, nextRedo,
-    drafts, label, verify, training, verifyAndTrain, moveBox, askDelete, confirmDelete, create,
+    drafts, label, labelEach, verify, training, verifyAndTrain, moveBox, askDelete, confirmDelete, create,
     undo, redo, reset,
   };
 });
