@@ -809,3 +809,13 @@ def test_vector_status_reports_models_and_services(world) -> None:
 
     assert {m["key"] for m in status["models"]} == {"dinov3", "bioclip2", "siglip2"}
     assert status["qdrant"]["ok"] and status["embeddings"]["ok"]
+
+
+def test_metrics_measure_each_loaded_box(world) -> None:
+    client = _signed_in(world)
+    _query(client, limit=10)
+
+    out = _post(client, "/api/metrics", {"uuids": [A, B]})
+
+    assert set(out) == {A, B}
+    assert out[A]["intensity_mean"] == pytest.approx(127)

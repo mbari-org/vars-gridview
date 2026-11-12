@@ -63,6 +63,7 @@ from vars_gridview.services.annotation_operations import (
     EditStep,
     UnknownConceptError,
 )
+from vars_gridview.services.image_metrics import measure
 from vars_gridview.services.skips import repair_box
 from vars_gridview.services.vectors import (
     EmbeddingClient,
@@ -683,6 +684,28 @@ def create_app(
             return encode_jpeg(roi)
 
         return jpeg(await run_images(render))
+
+    @api.post("/metrics")
+    async def metrics(
+        body: SelectionRequest, session: Session
+    ) -> dict[str, dict[str, float]]:
+        """Sharpness, brightness and hue of each box's crop (the Qt sorts)."""
+        records, _ = session.registry.records(body.uuids)
+
+        def compute() -> dict[str, dict[str, float]]:
+            out = {}
+            for record in records:
+                try:
+                    image = frame_of(session, record.source)
+                except HTTPException:
+                    continue
+                a = record.association
+                roi = crop_frame(image, record.source, a.x, a.y, a.width, a.height, 512)
+                if roi is not None and roi.size:
+                    out[str(a.uuid)] = measure(roi)
+            return out
+
+        return await run_images(compute)
 
     @api.get("/health")
     def health() -> dict:
