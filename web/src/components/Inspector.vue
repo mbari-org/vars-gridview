@@ -107,10 +107,11 @@ const MIN_WIDTH = 320;
 const MIN_GALLERY = 240;
 const MIN_STAGE = 180;
 const MIN_DETAILS = 96;
+const HEADER_HEIGHT = 53; // 52px header plus its border
 const layout = ref<HTMLElement>();
 const layoutHeight = ref(0);
 const stageHeight = computed(() => {
-  const h = layoutHeight.value - 56; // header
+  const h = layoutHeight.value - HEADER_HEIGHT;
   if (h <= 0) return 0;
   return Math.round(Math.min(Math.max(view.stageShare * h, MIN_STAGE), h - MIN_DETAILS));
 });
@@ -156,7 +157,7 @@ function onResize(event: PointerEvent) {
     const width = resizing.width + resizing.x - event.clientX;
     view.inspectorWidth = Math.round(Math.min(Math.max(width, MIN_WIDTH), maxWidth()));
   }
-  const room = layoutHeight.value - 56;
+  const room = layoutHeight.value - HEADER_HEIGHT;
   if (resizing.axis !== "x" && room > 0) {
     const height = resizing.height + event.clientY - resizing.y;
     view.stageShare = Math.min(Math.max(height / room, 0.15), 0.95);
@@ -196,10 +197,9 @@ function reset(axis: Axis) {
     <div v-if="anchor" :ref="watchLayout" class="layout">
       <header v-if="!loc">
         <span class="swatch frame-swatch" />
-        <div class="title">
-          <h2>Frame</h2>
-          <span class="dim">{{ plural(siblings.length, "box", "boxes") }}</span>
-        </div>
+        <h2 class="title">
+          <span class="name">Frame</span> <span class="sub">{{ plural(siblings.length, "box", "boxes") }}</span>
+        </h2>
         <div class="status">
           <span v-if="verifiedHere" class="pill verified">
             <Icon name="check" :size="12" /> {{ verifiedHere }} verified
@@ -208,10 +208,10 @@ function reset(axis: Axis) {
       </header>
       <header v-else>
         <span class="swatch" :style="{ background: conceptColor(loc.concept) }" />
-        <div class="title">
-          <h2>{{ loc.concept }}</h2>
-          <span v-if="loc.part !== 'self'" class="dim">{{ loc.part }}</span>
-        </div>
+        <h2 class="title" :title="labelOf(loc)">
+          <span class="name">{{ loc.concept }}</span>
+          <span v-if="loc.part !== 'self'" class="sub">{{ loc.part }}</span>
+        </h2>
         <div class="status">
           <span v-if="loc.verifier" class="pill verified"><Icon name="check" :size="12" /> {{ loc.verifier }}</span>
           <span v-else class="pill">Unverified</span>
@@ -334,11 +334,15 @@ function reset(axis: Axis) {
 .inspector:has(.corner:hover) .splitter::after {
   background: var(--accent);
 }
+/* One fixed-height line, whatever the box: switching boxes never shifts
+   the frame below. */
 header {
   display: flex;
+  flex: none;
   align-items: center;
   gap: 10px;
-  padding: 12px 14px;
+  height: 52px;
+  padding: 0 14px;
   border-bottom: 1px solid var(--line);
 }
 .swatch {
@@ -347,9 +351,24 @@ header {
   height: 28px;
   border-radius: 3px;
 }
+/* The concept gives way before the part does. */
 .title {
+  display: flex;
+  align-items: baseline;
   flex: 1;
   min-width: 0;
+}
+.name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sub {
+  flex: none;
+  margin-left: 8px;
+  color: var(--text-dim);
+  font-size: 13px;
+  font-weight: 500;
 }
 h2 {
   margin: 0;
@@ -364,6 +383,7 @@ h2 {
   flex: none;
 }
 .pill {
+  white-space: nowrap;
   display: inline-flex;
   align-items: center;
   gap: 4px;
