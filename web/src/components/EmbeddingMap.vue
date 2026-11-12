@@ -171,6 +171,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKey));
   <div class="map">
     <svg
       ref="svg"
+      class="plot"
       :viewBox="`${zoom.x} ${zoom.y} ${zoom.w} ${zoom.h}`"
       preserveAspectRatio="xMidYMid meet"
       @wheel.prevent="onWheel"
@@ -258,14 +259,16 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKey));
   overflow: hidden;
   background: radial-gradient(circle at 50% 40%, #0c151b, var(--bg) 70%);
 }
-svg {
+/* A class, not "svg": scoped styles also reach child components' root
+   elements, and Icon's root is an svg. */
+.plot {
   display: block;
   width: 100%;
   height: 100%;
   cursor: grab;
   touch-action: none;
 }
-svg:active {
+.plot:active {
   cursor: grabbing;
 }
 circle {

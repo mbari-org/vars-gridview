@@ -70,7 +70,6 @@ const tooltip = computed(() =>
       <span v-if="loc.verifier" key="v" class="badge verified" :title="`Verified by ${loc.verifier}`"><Icon name="check" :size="12" /></span>
     </TransitionGroup>
     <div class="check"><Icon name="check" :size="13" /></div>
-    <span v-if="score != null" class="score" :title="`Score ${score.toFixed(3)}`">{{ score.toFixed(2) }}</span>
     <span v-if="note" class="note" :title="note">{{ note }}</span>
     <span v-else-if="doubt" class="doubt" :title="`Neighbours suggest ${doubt}`">
       <Icon name="alert" :size="11" /> {{ doubt }}
@@ -78,6 +77,7 @@ const tooltip = computed(() =>
     <div class="label">
       <span class="dot" />
       <span class="text">{{ label }}</span>
+      <span v-if="score != null" class="score" :title="`Score ${score.toFixed(3)}`">{{ score.toFixed(2) }}</span>
     </div>
   </div>
 </template>
@@ -90,9 +90,18 @@ const tooltip = computed(() =>
   overflow: hidden;
   border-radius: var(--radius);
   background: #070b0e;
-  box-shadow: inset 0 0 0 1px var(--line);
   cursor: pointer;
   user-select: none;
+}
+/* The ring and selection tint sit above the crop, not under it. */
+.tile::after {
+  content: "";
+  position: absolute;
+  z-index: 3;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1px var(--line);
+  pointer-events: none;
 }
 .tile.loading {
   background: linear-gradient(110deg, #0b1216 30%, #121c22 50%, #0b1216 70%) 0 0 / 300% 100%;
@@ -192,21 +201,15 @@ img {
 .tile:hover .check {
   opacity: 1;
 }
-.tile:hover {
+.tile:hover::after {
   box-shadow: inset 0 0 0 1px #3a5160;
 }
-.selected {
+.selected::after {
+  background: rgba(63, 208, 201, 0.12);
   box-shadow: inset 0 0 0 2px var(--accent);
 }
-.selected:hover {
+.selected:hover::after {
   box-shadow: inset 0 0 0 2px var(--accent-strong);
-}
-.selected::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background: rgba(63, 208, 201, 0.12);
-  pointer-events: none;
 }
 .selected .check {
   opacity: 1;
@@ -214,11 +217,11 @@ img {
   background: var(--accent);
   color: var(--accent-ink);
 }
+/* In the label bar, right-aligned: clear of the selection circle. */
 .score {
-  position: absolute;
-  top: 30px;
-  left: 6px;
-  padding: 1px 6px;
+  flex: none;
+  margin-left: auto;
+  padding: 0 5px;
   border-radius: 999px;
   background: rgba(4, 8, 10, 0.8);
   color: var(--accent);
