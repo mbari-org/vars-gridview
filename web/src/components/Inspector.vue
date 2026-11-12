@@ -131,12 +131,15 @@ function watchLayout(el: unknown) {
 
 type Axis = "x" | "y" | "xy";
 let resizing: { axis: Axis; x: number; y: number; width: number; height: number } | null = null;
+/** The axis being dragged, to light up the dividers it moves. */
+const dragging = ref<Axis | null>(null);
 
 function maxWidth() {
   return Math.max(MIN_WIDTH, window.innerWidth - (view.queryOpen ? 300 : 0) - MIN_GALLERY);
 }
 
 function startResize(event: PointerEvent, axis: Axis) {
+  dragging.value = axis;
   resizing = {
     axis,
     x: event.clientX,
@@ -162,6 +165,7 @@ function onResize(event: PointerEvent) {
 
 function endResize() {
   resizing = null;
+  dragging.value = null;
 }
 
 function reset(axis: Axis) {
@@ -171,7 +175,13 @@ function reset(axis: Axis) {
 </script>
 
 <template>
-  <aside class="inspector">
+  <aside
+    class="inspector"
+    :class="{
+      'moving-x': dragging === 'x' || dragging === 'xy',
+      'moving-y': dragging === 'y' || dragging === 'xy',
+    }"
+  >
     <div
       class="splitter"
       role="separator"
@@ -318,8 +328,10 @@ function reset(axis: Axis) {
   background: transparent;
   transition: background 0.15s;
 }
+/* The corner moves both dividers, so it lights up both. */
 .splitter:hover::after,
-.splitter:active::after {
+.moving-x .splitter::after,
+.inspector:has(.corner:hover) .splitter::after {
   background: var(--accent);
 }
 header {
@@ -398,7 +410,7 @@ h2 {
   transition: background 0.15s;
 }
 .hsplit:hover::after,
-.hsplit:active::after {
+.moving-y .hsplit::after {
   background: var(--accent);
 }
 /* Where gallery, frame and details meet. */
@@ -426,7 +438,7 @@ h2 {
   opacity: 1;
 }
 .corner:hover::after,
-.corner:active::after {
+.moving-x.moving-y .corner::after {
   opacity: 1;
   background: var(--accent);
 }
