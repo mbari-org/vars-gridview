@@ -153,11 +153,20 @@ export const useResults = defineStore("results", () => {
   }
 
   /** Replace loaded boxes with these versions; unknown ones are ignored. */
+  /**
+   * A fresh copy of a box from the server (after an edit, or loading its
+   * frame) knows nothing of the search that found it: keep that score, or
+   * the box drops to the end of a best-match-first page.
+   */
+  function fresh(loc: Localization, previous: Localization | undefined): Localization {
+    return loc.score == null && previous?.score != null ? { ...loc, score: previous.score } : loc;
+  }
+
   function patch(locs: Localization[]) {
     const present = locs.filter((l) => items.value[l.uuid]);
     if (!present.length) return;
     const next = { ...items.value };
-    for (const loc of present) next[loc.uuid] = loc;
+    for (const loc of present) next[loc.uuid] = fresh(loc, next[loc.uuid]);
     items.value = next;
   }
 
@@ -165,7 +174,7 @@ export const useResults = defineStore("results", () => {
   function addContext(locs: Localization[]) {
     if (!locs.length) return;
     const next = { ...items.value };
-    for (const loc of locs) next[loc.uuid] = loc;
+    for (const loc of locs) next[loc.uuid] = fresh(loc, next[loc.uuid]);
     items.value = next;
   }
 
@@ -212,8 +221,8 @@ export const useResults = defineStore("results", () => {
   function replace(previous: string, loc: Localization) {
     if (!items.value[previous]) return addContext([loc]);
     const next = { ...items.value };
-    delete next[previous];
-    next[loc.uuid] = loc;
+    next[loc.uuid] = fresh(loc, next[previous]);
+    if (loc.uuid !== previous) delete next[previous];
     items.value = next;
     order.value = order.value.map((u) => (u === previous ? loc.uuid : u));
   }

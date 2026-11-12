@@ -181,3 +181,21 @@ describe("clicking overlapping boxes", () => {
     expect(nextUnder([], "big")).toBeNull();
   });
 });
+
+describe("search scores", () => {
+  beforeEach(() => setActivePinia(createPinia()));
+
+  it("survive fresh copies of a box (its frame loading, an edit, an undo)", () => {
+    const results = useResults();
+    results.items = { a: loc("a", { score: 0.9 }) };
+    results.order = ["a"];
+
+    results.addContext([loc("a", { verifier: "kevin" })]);
+    expect(results.items.a.score).toBe(0.9);
+    expect(results.items.a.verifier).toBe("kevin");
+    results.patch([loc("a")]);
+    expect(results.items.a.score).toBe(0.9);
+    results.replace("a", loc("a2"));
+    expect(results.items.a2.score).toBe(0.9);
+  });
+});
