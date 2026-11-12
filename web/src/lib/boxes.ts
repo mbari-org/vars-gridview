@@ -103,3 +103,32 @@ export function boxFromCorners(
   const y1 = Math.round(clampY(Math.max(a[1], b[1])));
   return { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
 }
+
+/** What a view actually shows: widened to the viewport's aspect around its centre. */
+export function onScreen(view: Rect, aspect: number): Rect {
+  const w = Math.max(view.w, view.h * aspect);
+  const h = w / aspect;
+  return { x: view.x + view.w / 2 - w / 2, y: view.y + view.h / 2 - h / 2, w, h };
+}
+
+/** Widest a view may be: the whole frame, fitted (100%). */
+export function fitWidth(aspect: number, frameW: number, frameH: number): number {
+  return Math.max(frameW, frameH * aspect);
+}
+
+/**
+ * Keep a view on the frame: never zoomed out past the whole frame, and
+ * never panned off it (an axis the frame doesn't fill stays centred).
+ */
+export function constrainView(view: Rect, aspect: number, frameW: number, frameH: number): Rect {
+  let v = onScreen(view, aspect);
+  const widest = fitWidth(aspect, frameW, frameH);
+  if (v.w > widest) {
+    const cx = v.x + v.w / 2;
+    const cy = v.y + v.h / 2;
+    v = { x: cx - widest / 2, y: cy - widest / aspect / 2, w: widest, h: widest / aspect };
+  }
+  const place = (start: number, size: number, frame: number) =>
+    size >= frame ? (frame - size) / 2 : Math.min(Math.max(start, 0), frame - size);
+  return { ...v, x: place(v.x, v.w, frameW), y: place(v.y, v.h, frameH) };
+}

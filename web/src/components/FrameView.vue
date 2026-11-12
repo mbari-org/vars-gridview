@@ -5,6 +5,8 @@ import type { Box, Localization } from "@/api/types";
 import Icon from "@/components/Icon.vue";
 import {
   boxFromCorners,
+  constrainView,
+  fitWidth,
   HANDLE_CURSOR,
   HANDLES,
   handlePoint,
@@ -88,8 +90,57 @@ watch(
   { immediate: true },
 );
 
+const aspect = computed(() => viewport.value.w / viewport.value.h || 1);
+
+/** Every view change goes through here, so the frame stays in view. */
+function setView(next: Rect) {
+  if (!frame.value.w || !frame.value.h) {
+    view.value = next;
+    return;
+  }
+  view.value = constrainView(next, aspect.value, frame.value.w, frame.value.h);
+}
+
+// A resized panel keeps the view valid (and fitted if it was).
+watch(aspect, () => setView(view.value));
+
+/** Zoomed in enough that part of the frame is off screen. */
+const zoomedIn = computed(
+  () =>
+    status.value === "ready" &&
+    view.value.w < fitWidth(aspect.value, frame.value.w, frame.value.h) * 0.98 &&
+    (view.value.w < frame.value.w * 0.98 || view.value.h < frame.value.h * 0.98),
+);
+
+// The minimap: the whole frame small, with the visible part outlined.
+// Clicking or dragging on it moves the view there.
+const MINIMAP_WIDTH = 168;
+const minimapHeight = computed(() =>
+  frame.value.w ? Math.round((MINIMAP_WIDTH * frame.value.h) / frame.value.w) : 0,
+);
+let mapDrag = false;
+
+function fromMinimap(event: PointerEvent) {
+  const el = event.currentTarget as HTMLElement;
+  const r = el.getBoundingClientRect();
+  const x = ((event.clientX - r.left) / r.width) * frame.value.w;
+  const y = ((event.clientY - r.top) / r.height) * frame.value.h;
+  setView({ ...view.value, x: x - view.value.w / 2, y: y - view.value.h / 2 });
+}
+
+function onMinimapDown(event: PointerEvent) {
+  if (event.button !== 0) return;
+  mapDrag = true;
+  (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
+  fromMinimap(event);
+}
+
+function onMinimapMove(event: PointerEvent) {
+  if (mapDrag) fromMinimap(event);
+}
+
 function fit() {
-  view.value = { x: 0, y: 0, w: frame.value.w || 1, h: frame.value.h || 1 };
+  setView({ x: 0, y: 0, w: frame.value.w || 1, h: frame.value.h || 1 });
 }
 
 /** Zoom to the focused box; with a whole frame, to its selected boxes. */
@@ -97,8 +148,7 @@ function zoomToBox() {
   const chosen = props.boxes.filter((b) => selection.selected.has(b.uuid)).map((b) => b.box);
   const target = box.value ?? (chosen.length ? spanning(chosen) : null);
   if (!target) return fit();
-  const aspect = viewport.value.w / viewport.value.h || 1;
-  view.value = viewAround(target, aspect, frame.value.w, frame.value.h);
+  setView(viewAround(target, aspect.value, frame.value.w, frame.value.h));
 }
 
 function spanning(boxes: Box[]): Box {
@@ -185,9 +235,8 @@ function onWheel(event: WheelEvent) {
   const [px, py] = toFrame(event);
   const factor = Math.exp(Math.max(-1, Math.min(1, event.deltaY * 0.0015)));
   const next = zoomAt(view.value, factor, px, py);
-  const minW = 24;
-  const maxW = Math.max(frame.value.w, frame.value.h) * 4;
-  if (next.w >= minW && next.w <= maxW) view.value = next;
+  // In to 24 source pixels across; out only as far as the whole frame.
+  if (next.w >= 24) setView(next);
 }
 
 type Drag =
@@ -241,7 +290,7 @@ function onMove(event: PointerEvent) {
   if (drag.mode === "pan") {
     const dx = (event.clientX - drag.screen[0]) * unit.value;
     const dy = (event.clientY - drag.screen[1]) * unit.value;
-    view.value = { ...drag.view, x: drag.view.x - dx, y: drag.view.y - dy };
+    setView({ ...drag.view, x: drag.view.x - dx, y: drag.view.y - dy });
     return;
   }
   const point = toFrame(event);
@@ -393,6 +442,39 @@ const labelSize = computed(() => 12 * unit.value);
       <Icon name="image" :size="22" />
       <span>Could not load this frame</span>
     </div>
+    <Transition name="fade">
+      <div
+        v-if="zoomedIn"
+        class="minimap"
+        :style="{ width: `${MINIMAP_WIDTH}px`, height: `${minimapHeight}px` }"
+        title="Click or drag to move around"
+        @pointerdown.stop="onMinimapDown"
+        @pointermove="onMinimapMove"
+        @pointerup="mapDrag = false"
+        @pointercancel="mapDrag = false"
+        @wheel.prevent
+      >
+        <svg :viewBox="`0 0 ${frame.w} ${frame.h}`" preserveAspectRatio="none">
+          <image :href="src" x="0" y="0" :width="frame.w" :height="frame.h" preserveAspectRatio="none" />
+          <rect
+            v-for="b in boxes"
+            :key="b.uuid"
+            class="mini-box"
+            :x="b.box.x"
+            :y="b.box.y"
+            :width="b.box.width"
+            :height="b.box.height"
+            :stroke="conceptColor(b.concept)"
+          />
+          <path
+            class="mini-shade"
+            fill-rule="evenodd"
+            :d="`M0 0H${frame.w}V${frame.h}H0Z M${view.x} ${view.y}h${view.w}v${view.h}h${-view.w}Z`"
+          />
+          <rect class="mini-view" :x="view.x" :y="view.y" :width="view.w" :height="view.h" />
+        </svg>
+      </div>
+    </Transition>
     <div v-if="stage.drawing && status === 'ready'" class="hint">
       Drag to draw a box <kbd>Esc</kbd> to stop
     </div>
@@ -577,6 +659,46 @@ text {
   gap: 6px;
   color: var(--text-faint);
   pointer-events: none;
+}
+.minimap {
+  position: absolute;
+  z-index: 3;
+  top: 10px;
+  right: 10px;
+  overflow: hidden;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  background: #050809;
+  box-shadow: var(--shadow);
+  cursor: pointer;
+  touch-action: none;
+}
+.minimap svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.mini-box {
+  fill: none;
+  stroke-width: 1.2;
+  vector-effect: non-scaling-stroke;
+}
+.mini-shade {
+  fill: rgba(3, 7, 10, 0.55);
+}
+.mini-view {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 1.5;
+  vector-effect: non-scaling-stroke;
+}
+.fade-enter-active,
+.fade-leave-active {
+  transition: opacity 0.15s;
+}
+.fade-enter-from,
+.fade-leave-to {
+  opacity: 0;
 }
 .hint {
   position: absolute;

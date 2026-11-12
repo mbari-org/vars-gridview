@@ -152,3 +152,16 @@ describe("drawing", () => {
     expect(boxFromCorners([-5, -5], [120, 30], 100, 100)).toEqual({ x: 0, y: 0, width: 100, height: 30 });
   });
 });
+
+describe("frame view limits", () => {
+  it("never zooms out past the whole frame, and stays on it", async () => {
+    const { constrainView } = await import("@/lib/boxes");
+    // 200x100 frame in a 2:1 viewport: fit is exactly the frame.
+    expect(constrainView({ x: -500, y: -250, w: 1000, h: 500 }, 2, 200, 100)).toEqual({ x: 0, y: 0, w: 200, h: 100 });
+    // Zoomed in and panned past the right edge: pulled back.
+    expect(constrainView({ x: 180, y: 10, w: 50, h: 25 }, 2, 200, 100)).toEqual({ x: 150, y: 10, w: 50, h: 25 });
+    // Square viewport: the frame's height has slack, so it is centred.
+    const v = constrainView({ x: 0, y: 0, w: 200, h: 100 }, 1, 200, 100);
+    expect(v).toEqual({ x: 0, y: -50, w: 200, h: 200 });
+  });
+});
