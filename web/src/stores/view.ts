@@ -17,6 +17,7 @@ export interface FrameGroup {
 
 export type GroupBy = "box" | "frame";
 export const DEFAULT_INSPECTOR_WIDTH = 420;
+export const DEFAULT_STAGE_SHARE = 0.55;
 
 /** How the loaded page is shown: filters, sort and tile size. */
 export const useView = defineStore("view", () => {
@@ -30,6 +31,8 @@ export const useView = defineStore("view", () => {
   const queryOpen = ref(load("queryOpen", true));
   const groupBy = ref<GroupBy>(load("groupBy", "box"));
   const inspectorWidth = ref<number>(load("inspectorWidth", DEFAULT_INSPECTOR_WIDTH));
+  /** Share of the side panel's height given to the frame (the rest: details). */
+  const stageShare = ref<number>(load("stageShare", DEFAULT_STAGE_SHARE));
 
   watch(sortId, (v) => save("sort", v));
   watch(descending, (v) => save("descending", v));
@@ -38,6 +41,7 @@ export const useView = defineStore("view", () => {
   watch(queryOpen, (v) => save("queryOpen", v));
   watch(groupBy, (v) => save("groupBy", v));
   watch(inspectorWidth, (v) => save("inspectorWidth", v));
+  watch(stageShare, (v) => save("stageShare", v));
 
   const visible = computed(() => {
     const f = { status: status.value, text: text.value };
@@ -65,7 +69,7 @@ export const useView = defineStore("view", () => {
   }
 
   return {
-    status, text, sortId, descending, tileSize, inspectorOpen, queryOpen, groupBy, inspectorWidth,
+    status, text, sortId, descending, tileSize, inspectorOpen, queryOpen, groupBy, inspectorWidth, stageShare,
     visible, visibleIds, frames, filtering, clearFilters,
   };
 });

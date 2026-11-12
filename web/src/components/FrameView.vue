@@ -33,7 +33,13 @@ import { useView } from "@/stores/view";
  * draw tool adds new boxes. Boxes that are not on the current page are
  * dashed, so the page's own stay easy to pick out.
  */
-const props = defineProps<{ loc: Localization; boxes: Localization[] }>();
+const props = defineProps<{
+  /** Any box on the frame: says which frame, and how it is scaled. */
+  anchor: Localization;
+  /** The focused box, editable on the stage; none when a whole frame is. */
+  active: Localization | null;
+  boxes: Localization[];
+}>();
 
 const edits = useEdits();
 const results = useResults();
@@ -51,29 +57,33 @@ const autoZoom = ref<boolean>(load("autoZoom", false));
 watch(autoZoom, (v) => save("autoZoom", v));
 
 // Shown dashed until the server has it; edits queue, so dragging stays live.
-const saving = computed(() => edits.pending.has(props.loc.uuid));
-const src = computed(() => frameUrl(props.loc.source_id));
-const box = computed(() => draft.value ?? props.loc.box);
+const saving = computed(() => !!props.active && edits.pending.has(props.active.uuid));
+const src = computed(() => frameUrl(props.anchor.source_id));
+const box = computed(() => draft.value ?? props.active?.box ?? null);
 /** Source pixels per screen pixel (meet scaling uses the larger ratio). */
 const unit = computed(() => Math.max(view.value.w / viewport.value.w, view.value.h / viewport.value.h));
-const others = computed(() => props.boxes.filter((b) => b.uuid !== props.loc.uuid));
+const others = computed(() => props.boxes.filter((b) => b.uuid !== props.active?.uuid));
+/** Something on this frame is selected, so the rest step back a little. */
+const anySelected = computed(() => props.boxes.some((b) => selection.selected.has(b.uuid)));
 const offPage = computed(() => props.boxes.filter((b) => !results.inPage.has(b.uuid)).length);
-const dirty = computed(() => draft.value !== null && !sameBox(draft.value, props.loc.box));
-const drafts = computed(() => edits.drafts.filter((d) => d.sourceId === props.loc.source_id));
+const dirty = computed(
+  () => draft.value !== null && !!props.active && !sameBox(draft.value, props.active.box),
+);
+const drafts = computed(() => edits.drafts.filter((d) => d.sourceId === props.anchor.source_id));
 /** The drawn box waiting for its label. */
 const naming = computed(() =>
-  edits.dialog?.kind === "create" && edits.dialog.sourceId === props.loc.source_id
+  edits.dialog?.kind === "create" && edits.dialog.sourceId === props.anchor.source_id
     ? edits.dialog.box
     : null,
 );
 const outline = computed(() => sketch.value ?? naming.value);
-const frameIndex = computed(() => gallery.frames.findIndex((f) => f.sourceId === props.loc.source_id));
-const loadingAll = computed(() => stage.loading.has(props.loc.source_id));
-const missingAll = computed(() => stage.failed.has(props.loc.source_id));
+const frameIndex = computed(() => gallery.frames.findIndex((f) => f.sourceId === props.anchor.source_id));
+const loadingAll = computed(() => stage.loading.has(props.anchor.source_id));
+const missingAll = computed(() => stage.failed.has(props.anchor.source_id));
 
 // Every frame opened shows all of its boxes, not only the page's.
 watch(
-  () => props.loc.source_id,
+  () => props.anchor.source_id,
   (sourceId) => stage.ensure(sourceId),
   { immediate: true },
 );
@@ -82,9 +92,21 @@ function fit() {
   view.value = { x: 0, y: 0, w: frame.value.w || 1, h: frame.value.h || 1 };
 }
 
+/** Zoom to the focused box; with a whole frame, to its selected boxes. */
 function zoomToBox() {
+  const chosen = props.boxes.filter((b) => selection.selected.has(b.uuid)).map((b) => b.box);
+  const target = box.value ?? (chosen.length ? spanning(chosen) : null);
+  if (!target) return fit();
   const aspect = viewport.value.w / viewport.value.h || 1;
-  view.value = viewAround(box.value, aspect, frame.value.w, frame.value.h);
+  view.value = viewAround(target, aspect, frame.value.w, frame.value.h);
+}
+
+function spanning(boxes: Box[]): Box {
+  const x = Math.min(...boxes.map((b) => b.x));
+  const y = Math.min(...boxes.map((b) => b.y));
+  const right = Math.max(...boxes.map((b) => b.x + b.width));
+  const bottom = Math.max(...boxes.map((b) => b.y + b.height));
+  return { x, y, width: right - x, height: bottom - y };
 }
 
 function onImageLoad(event: Event) {
@@ -93,8 +115,8 @@ function onImageLoad(event: Event) {
   const probe = new Image();
   probe.onload = () => {
     frame.value = {
-      w: probe.naturalWidth * props.loc.scale[0],
-      h: probe.naturalHeight * props.loc.scale[1],
+      w: probe.naturalWidth * props.anchor.scale[0],
+      h: probe.naturalHeight * props.anchor.scale[1],
     };
     status.value = "ready";
     if (autoZoom.value) zoomToBox();
@@ -109,7 +131,7 @@ watch(src, () => {
   sketch.value = null;
 });
 watch(
-  () => props.loc.uuid,
+  () => props.active?.uuid,
   () => {
     draft.value = null;
     if (status.value === "ready" && autoZoom.value) zoomToBox();
@@ -117,7 +139,7 @@ watch(
 );
 // A new box from elsewhere (undo, the server rolling back) ends the draft.
 watch(
-  () => props.loc.box,
+  () => props.active?.box,
   () => {
     if (!drag) draft.value = null;
   },
@@ -204,10 +226,10 @@ function onOther(event: PointerEvent, uuid: string) {
 }
 
 function startEdit(event: PointerEvent, handle?: Handle) {
-  if (event.button !== 0 || stage.drawing) return;
+  if (event.button !== 0 || stage.drawing || !props.active || !box.value) return;
   event.stopPropagation();
   if (!handle && modifierOf(event) !== "none") {
-    selection.pick(props.loc.uuid, modifierOf(event));
+    selection.pick(props.active!.uuid, modifierOf(event));
     return;
   }
   drag = { mode: handle ? "resize" : "move", handle, start: toFrame(event), box: { ...box.value } };
@@ -246,7 +268,7 @@ function onUp(event: PointerEvent) {
     sketch.value = null;
     // A click, or a sliver, is not a box.
     if (drawn && drawn.width >= 3 * unit.value && drawn.height >= 3 * unit.value) {
-      edits.dialog = { kind: "create", sourceId: props.loc.source_id, box: drawn };
+      edits.dialog = { kind: "create", sourceId: props.anchor.source_id, box: drawn };
     }
     return;
   }
@@ -256,13 +278,13 @@ function onUp(event: PointerEvent) {
 function commit() {
   if (!draft.value) return;
   // The edit shows the new box at once; a failure puts the old one back.
-  edits.moveBox(props.loc.uuid, draft.value);
+  if (props.active) edits.moveBox(props.active.uuid, draft.value);
   draft.value = null;
 }
 
 const handles = computed(() =>
   HANDLES.map((h) => {
-    const [x, y] = handlePoint(box.value, h);
+    const [x, y] = handlePoint(box.value!, h);
     return { h, x, y };
   }),
 );
@@ -301,6 +323,7 @@ const labelSize = computed(() => 12 * unit.value);
           class="other"
           :class="{
             selected: selection.selected.has(o.uuid),
+            quiet: anySelected && !selection.selected.has(o.uuid),
             context: !results.inPage.has(o.uuid),
             pending: edits.pending.has(o.uuid),
           }"
@@ -312,23 +335,24 @@ const labelSize = computed(() => 12 * unit.value);
             :width="o.box.width"
             :height="o.box.height"
             :stroke="conceptColor(o.concept)"
+            :fill="conceptColor(o.concept)"
           />
           <text :x="o.box.x" :y="o.box.y - 4 * unit" :font-size="labelSize" :fill="conceptColor(o.concept)">
             {{ labelOf(o) }}
           </text>
         </g>
-        <g class="focused" :class="{ saving, context: !results.inPage.has(loc.uuid) }">
+        <g v-if="active && box" class="focused" :class="{ saving, context: !results.inPage.has(active.uuid) }">
           <rect
             class="body"
             :x="box.x"
             :y="box.y"
             :width="box.width"
             :height="box.height"
-            :stroke="conceptColor(loc.concept)"
+            :stroke="conceptColor(active.concept)"
             @pointerdown="startEdit($event)"
           />
-          <text :x="box.x" :y="box.y - 5 * unit" :font-size="labelSize * 1.1" :fill="conceptColor(loc.concept)">
-            {{ labelOf(loc) }}
+          <text :x="box.x" :y="box.y - 5 * unit" :font-size="labelSize * 1.1" :fill="conceptColor(active.concept)">
+            {{ labelOf(active) }}
           </text>
           <template v-if="!stage.drawing">
             <rect
@@ -419,7 +443,7 @@ const labelSize = computed(() => 12 * unit.value);
       </span>
       <span v-if="saving" class="saving-note"><Icon name="spinner" :size="13" /> Saving</span>
       <span v-else-if="dirty" class="faint end">Release to save, Esc to cancel</span>
-      <span v-else class="mono faint end">
+      <span v-else-if="box" class="mono faint end">
         {{ box.width }} x {{ box.height }} at {{ box.x }}, {{ box.y }}
       </span>
     </div>
@@ -456,7 +480,7 @@ image {
   image-rendering: auto;
 }
 .other rect {
-  fill: transparent;
+  fill-opacity: 0;
   stroke-width: 1.5;
   vector-effect: non-scaling-stroke;
   stroke-opacity: 0.8;
@@ -483,11 +507,17 @@ image {
 .other.context:hover text {
   opacity: 1;
 }
+/* Selected boxes keep their concept colour, drawn heavier and tinted. */
 .other.selected rect {
-  fill: rgba(63, 208, 201, 0.1);
-  stroke: var(--accent);
-  stroke-width: 2.5;
+  fill-opacity: 0.16;
+  stroke-width: 3;
   stroke-opacity: 1;
+}
+.other.quiet rect {
+  stroke-opacity: 0.45;
+}
+.other.quiet text {
+  opacity: 0.55;
 }
 .other.pending rect,
 .saving .body {

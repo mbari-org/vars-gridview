@@ -1,12 +1,12 @@
 <script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { copyText } from "@/lib/browser";
-import { computed } from "vue";
 import FrameView from "@/components/FrameView.vue";
 import Icon from "@/components/Icon.vue";
 import { conceptColor } from "@/lib/color";
-import { formatTimestamp, labelOf } from "@/lib/labels";
+import { formatTimestamp, labelOf, plural } from "@/lib/labels";
 import { useResults } from "@/stores/results";
-import { DEFAULT_INSPECTOR_WIDTH, useView } from "@/stores/view";
+import { DEFAULT_INSPECTOR_WIDTH, DEFAULT_STAGE_SHARE, useView } from "@/stores/view";
 import { useSelection } from "@/stores/selection";
 import { useToasts } from "@/stores/toasts";
 
@@ -15,8 +15,14 @@ const results = useResults();
 const toasts = useToasts();
 const view = useView();
 
-const loc = computed(() => selection.focused);
-const siblings = computed(() => (loc.value ? results.onSameFrame(loc.value.source_id) : []));
+/** Any box on the shown frame. */
+const anchor = computed(() => selection.focused);
+/** The focused box; none when a whole frame is focused. */
+const loc = computed(() => (selection.frameFocus ? null : selection.focused));
+const siblings = computed(() =>
+  anchor.value ? results.onSameFrame(anchor.value.source_id) : [],
+);
+const verifiedHere = computed(() => siblings.value.filter((b) => b.verifier).length);
 
 const ANCILLARY: [string, string, string?][] = [
   ["depth_meters", "Depth", "m"],
@@ -30,22 +36,30 @@ const ANCILLARY: [string, string, string?][] = [
   ["camera_platform", "Platform"],
 ];
 
+/** About the frame, and about the focused box when there is one. */
 const details = computed(() => {
-  const l = loc.value;
+  const l = anchor.value;
   if (!l) return [];
+  const box = loc.value;
   const anc = ANCILLARY.filter(([k]) => l.ancillary[k] !== undefined).map(([k, label, unit]) => {
     const v = l.ancillary[k];
     const text = typeof v === "number" ? Number(v.toFixed(4)).toString() : String(v);
     return [label, unit ? `${text} ${unit}` : text] as [string, string];
   });
-  const extra = Object.entries(l.extra).map(
-    ([k, v]) => [k, typeof v === "object" ? JSON.stringify(v) : String(v)] as [string, string],
-  );
+  const extra = box
+    ? Object.entries(box.extra).map(
+        ([k, v]) => [k, typeof v === "object" ? JSON.stringify(v) : String(v)] as [string, string],
+      )
+    : [];
   return [
-    ["Observer", l.observer],
-    ["Group", l.group],
-    ["Generator", l.generator ?? ""],
-    ["Confidence", l.confidence !== null ? l.confidence.toFixed(3) : ""],
+    ...(box
+      ? [
+          ["Observer", box.observer],
+          ["Group", box.group],
+          ["Generator", box.generator ?? ""],
+          ["Confidence", box.confidence !== null ? box.confidence.toFixed(3) : ""],
+        ]
+      : []),
     ["Recorded", formatTimestamp(l.recorded_timestamp)],
     ["Sequence", l.video_sequence_name ?? ""],
     ...anc,
@@ -54,11 +68,12 @@ const details = computed(() => {
 });
 
 const ids = computed(() => {
-  const l = loc.value;
+  const l = anchor.value;
   if (!l) return [];
+  const box = loc.value;
   return [
-    ["Association", l.uuid],
-    ["Observation", l.observation_uuid],
+    ["Association", box?.uuid],
+    ["Observation", box?.observation_uuid],
     ["Imaged moment", l.imaged_moment_uuid],
     ["Image reference", l.image_reference_uuid],
     ["Video reference", l.video_reference_uuid],
@@ -85,28 +100,73 @@ async function copy(text: string) {
   }
 }
 
-// Drag the left edge to give the stage any width; double-click resets it.
+// Three panels meet at the frame's bottom-left corner: drag the left edge
+// for width, the bar under the frame for height, or the corner for both.
+// Double-click a handle to reset it.
 const MIN_WIDTH = 320;
 const MIN_GALLERY = 240;
-let resizing: { startX: number; startWidth: number } | null = null;
+const MIN_STAGE = 180;
+const MIN_DETAILS = 96;
+const layout = ref<HTMLElement>();
+const layoutHeight = ref(0);
+const stageHeight = computed(() => {
+  const h = layoutHeight.value - 56; // header
+  if (h <= 0) return 0;
+  return Math.round(Math.min(Math.max(view.stageShare * h, MIN_STAGE), h - MIN_DETAILS));
+});
+
+let observer: ResizeObserver | undefined;
+onMounted(() => {
+  observer = new ResizeObserver(([entry]) => (layoutHeight.value = entry.contentRect.height));
+  if (layout.value) observer.observe(layout.value);
+});
+onBeforeUnmount(() => observer?.disconnect());
+function watchLayout(el: unknown) {
+  if (el instanceof HTMLElement && el !== layout.value) {
+    layout.value = el;
+    observer?.disconnect();
+    observer?.observe(el);
+  }
+}
+
+type Axis = "x" | "y" | "xy";
+let resizing: { axis: Axis; x: number; y: number; width: number; height: number } | null = null;
 
 function maxWidth() {
   return Math.max(MIN_WIDTH, window.innerWidth - (view.queryOpen ? 300 : 0) - MIN_GALLERY);
 }
 
-function startResize(event: PointerEvent) {
-  resizing = { startX: event.clientX, startWidth: view.inspectorWidth };
+function startResize(event: PointerEvent, axis: Axis) {
+  resizing = {
+    axis,
+    x: event.clientX,
+    y: event.clientY,
+    width: view.inspectorWidth,
+    height: stageHeight.value,
+  };
   (event.target as HTMLElement).setPointerCapture(event.pointerId);
 }
 
 function onResize(event: PointerEvent) {
   if (!resizing) return;
-  const width = resizing.startWidth + resizing.startX - event.clientX;
-  view.inspectorWidth = Math.round(Math.min(Math.max(width, MIN_WIDTH), maxWidth()));
+  if (resizing.axis !== "y") {
+    const width = resizing.width + resizing.x - event.clientX;
+    view.inspectorWidth = Math.round(Math.min(Math.max(width, MIN_WIDTH), maxWidth()));
+  }
+  const room = layoutHeight.value - 56;
+  if (resizing.axis !== "x" && room > 0) {
+    const height = resizing.height + event.clientY - resizing.y;
+    view.stageShare = Math.min(Math.max(height / room, 0.15), 0.95);
+  }
 }
 
 function endResize() {
   resizing = null;
+}
+
+function reset(axis: Axis) {
+  if (axis !== "y") view.inspectorWidth = DEFAULT_INSPECTOR_WIDTH;
+  if (axis !== "x") view.stageShare = DEFAULT_STAGE_SHARE;
 }
 </script>
 
@@ -117,14 +177,26 @@ function endResize() {
       role="separator"
       aria-orientation="vertical"
       title="Drag to resize; double-click to reset"
-      @pointerdown.prevent="startResize"
+      @pointerdown.prevent="startResize($event, 'x')"
       @pointermove="onResize"
       @pointerup="endResize"
       @pointercancel="endResize"
-      @dblclick="view.inspectorWidth = DEFAULT_INSPECTOR_WIDTH"
+      @dblclick="reset('x')"
     />
-    <div v-if="loc" class="layout">
-      <header>
+    <div v-if="anchor" :ref="watchLayout" class="layout">
+      <header v-if="!loc">
+        <span class="swatch frame-swatch" />
+        <div class="title">
+          <h2>Frame</h2>
+          <span class="dim">{{ plural(siblings.length, "box", "boxes") }}</span>
+        </div>
+        <div class="status">
+          <span v-if="verifiedHere" class="pill verified">
+            <Icon name="check" :size="12" /> {{ verifiedHere }} verified
+          </span>
+        </div>
+      </header>
+      <header v-else>
         <span class="swatch" :style="{ background: conceptColor(loc.concept) }" />
         <div class="title">
           <h2>{{ loc.concept }}</h2>
@@ -144,7 +216,30 @@ function endResize() {
         </div>
       </header>
 
-      <FrameView :loc="loc" :boxes="siblings" />
+      <div class="stage" :style="{ height: `${stageHeight}px` }">
+        <FrameView :anchor="anchor" :active="loc" :boxes="siblings" />
+      </div>
+      <div
+        class="hsplit"
+        role="separator"
+        aria-orientation="horizontal"
+        title="Drag to resize; double-click to reset"
+        @pointerdown.prevent="startResize($event, 'y')"
+        @pointermove="onResize"
+        @pointerup="endResize"
+        @pointercancel="endResize"
+        @dblclick="reset('y')"
+      >
+        <div
+          class="corner"
+          title="Drag to resize both ways"
+          @pointerdown.prevent.stop="startResize($event, 'xy')"
+          @pointermove="onResize"
+          @pointerup="endResize"
+          @pointercancel="endResize"
+          @dblclick.stop="reset('xy')"
+        />
+      </div>
 
       <div class="scroll">
         <section v-if="mix.length" class="mix">
@@ -159,8 +254,8 @@ function endResize() {
 
         <section>
           <span class="eyebrow">
-            <Icon :name="loc.source_kind === 'video' ? 'video' : 'image'" :size="12" />
-            {{ loc.source_kind === "video" ? "Video frame" : "Still image" }}
+            <Icon :name="anchor.source_kind === 'video' ? 'video' : 'image'" :size="12" />
+            {{ anchor.source_kind === "video" ? "Video frame" : "Still image" }}
             <template v-if="siblings.length > 1"> &middot; {{ siblings.length }} boxes</template>
           </span>
           <dl>
@@ -197,7 +292,6 @@ function endResize() {
 <style scoped>
 .inspector {
   position: relative;
-  container-type: inline-size;
   display: flex;
   flex-direction: column;
   min-height: 0;
@@ -275,29 +369,75 @@ h2 {
   border-color: rgba(182, 156, 255, 0.35);
   color: var(--training);
 }
-.inspector :deep(.frame) {
-  flex: 0 0 52%;
+.stage {
+  display: flex;
+  flex: none;
+  min-height: 0;
+}
+.stage :deep(.frame) {
+  border-bottom: 0;
+}
+.hsplit {
+  position: relative;
+  /* Above the left-edge splitter, so the corner wins where they overlap. */
+  z-index: 6;
+  flex: none;
+  height: 6px;
+  margin: -3px 0;
+  cursor: row-resize;
+  touch-action: none;
+}
+.hsplit::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 2px;
+  height: 2px;
+  background: var(--line);
+  transition: background 0.15s;
+}
+.hsplit:hover::after,
+.hsplit:active::after {
+  background: var(--accent);
+}
+/* Where gallery, frame and details meet. */
+.corner {
+  position: absolute;
+  z-index: 6;
+  top: -6px;
+  left: -8px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  cursor: move;
+}
+.corner::after {
+  content: "";
+  position: absolute;
+  inset: 4px;
+  border-radius: 50%;
+  background: var(--line-strong);
+  opacity: 0;
+  transition: opacity 0.15s, background 0.15s;
+}
+.hsplit:hover .corner::after,
+.inspector:has(.splitter:hover) .corner::after {
+  opacity: 1;
+}
+.corner:hover::after,
+.corner:active::after {
+  opacity: 1;
+  background: var(--accent);
+}
+.frame-swatch {
+  background: var(--line-strong);
 }
 .layout {
   display: flex;
   flex-direction: column;
   flex: 1;
   min-height: 0;
-}
-/* A wide stage is for looking at frames: details move beside it, and the
-   frame gets the full height. */
-@container (min-width: 760px) {
-  .layout {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) 300px;
-    grid-template-rows: auto minmax(0, 1fr);
-  }
-  .layout > header {
-    grid-column: 1 / -1;
-  }
-  .layout > .scroll {
-    border-left: 1px solid var(--line);
-  }
 }
 .scroll {
   flex: 1;

@@ -5,7 +5,6 @@ import Gallery from "@/components/Gallery.vue";
 import Inspector from "@/components/Inspector.vue";
 import LabelPalette from "@/components/LabelPalette.vue";
 import QueryPanel from "@/components/QueryPanel.vue";
-import SelectionBar from "@/components/SelectionBar.vue";
 import ShortcutsDialog from "@/components/ShortcutsDialog.vue";
 import SkippedDialog from "@/components/SkippedDialog.vue";
 import Toasts from "@/components/Toasts.vue";
@@ -115,7 +114,6 @@ onBeforeUnmount(() => {
     <QueryPanel v-if="view.queryOpen" class="query" />
     <Gallery class="gallery" />
     <Inspector v-if="view.inspectorOpen" class="inspector" />
-    <SelectionBar />
     <LabelPalette v-if="edits.dialog?.kind === 'label' || edits.dialog?.kind === 'create'" />
     <DeleteDialog v-if="edits.dialog?.kind === 'delete'" />
     <ShortcutsDialog v-if="edits.dialog?.kind === 'shortcuts'" />

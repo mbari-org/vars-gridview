@@ -1,5 +1,5 @@
 import { defineStore } from "pinia";
-import { computed, shallowRef, watch } from "vue";
+import { computed, ref, shallowRef, watch } from "vue";
 import {
   emptySelection,
   retain,
@@ -22,6 +22,12 @@ export const useSelection = defineStore("selection", () => {
   const view = useView();
   const results = useResults();
   const state = shallowRef(emptySelection());
+  /**
+   * True when a whole frame was picked (a frame tile, J/K in frame view):
+   * the stage shows the frame without singling out one box. Picking a box
+   * (a tile, or a click on the stage) makes it the focused box again.
+   */
+  const frameFocus = ref(false);
 
   const selected = computed(() => state.value.selected);
   const focus = computed(() => state.value.focus);
@@ -59,18 +65,22 @@ export const useSelection = defineStore("selection", () => {
   /** A click (or arrow key) on a grid tile. */
   function click(uuid: string, modifier: Modifier = "none") {
     state.value = select(state.value, view.visibleIds, uuid, modifier);
+    frameFocus.value = false;
   }
 
   /** A click on a box drawn on the stage. */
   function pick(uuid: string, modifier: Modifier = "none") {
     state.value = select(state.value, frameIds.value, uuid, modifier);
+    frameFocus.value = false;
   }
 
   /** A click on a frame tile: all of its shown boxes at once. */
   function clickFrame(sourceId: string, modifier: Modifier = "none") {
     const groups = view.frames.map((f) => f.boxes.map((b) => b.uuid));
     const index = view.frames.findIndex((f) => f.sourceId === sourceId);
-    if (index >= 0) state.value = selectGroup(state.value, groups, index, modifier);
+    if (index < 0) return;
+    state.value = selectGroup(state.value, groups, index, modifier);
+    frameFocus.value = true;
   }
 
   /** Move to the next or previous frame, in either grouping. */
@@ -85,8 +95,10 @@ export const useSelection = defineStore("selection", () => {
     return true;
   }
 
-  function focusOnly(uuid: string) {
+  /** Move focus without changing the selection; *frame* focuses its frame. */
+  function focusOnly(uuid: string, frame = false) {
     state.value = { ...state.value, focus: uuid };
+    frameFocus.value = frame;
   }
 
   function selectAll() {
@@ -104,10 +116,11 @@ export const useSelection = defineStore("selection", () => {
 
   function reset() {
     state.value = emptySelection();
+    frameFocus.value = false;
   }
 
   return {
-    selected, focus, focused, count, ordered, frameIds,
+    selected, focus, focused, frameFocus, count, ordered, frameIds,
     click, pick, clickFrame, stepFrame, focusOnly, selectAll, clear, reset,
   };
 });

@@ -2,6 +2,7 @@
 import { computed } from "vue";
 import Icon from "@/components/Icon.vue";
 import FrameTile from "@/components/FrameTile.vue";
+import SelectionBar from "@/components/SelectionBar.vue";
 import Tile from "@/components/Tile.vue";
 import TileGrid from "@/components/TileGrid.vue";
 import type { Modifier } from "@/lib/selection";
@@ -31,7 +32,7 @@ function onBox(uuid: string, modifier: Modifier | "focus") {
 function onFrame(sourceId: string, modifier: Modifier | "focus") {
   const first = framesById.value.get(sourceId)?.boxes[0];
   if (modifier === "focus") {
-    if (first) selection.focusOnly(first.uuid);
+    if (first) selection.focusOnly(first.uuid, true);
   } else {
     selection.clickFrame(sourceId, modifier);
   }
@@ -179,11 +180,13 @@ const STATUS: { id: StatusFilter; label: string; count?: keyof typeof counts.val
         <p>The query matched no boxes.</p>
       </div>
     </div>
+    <SelectionBar />
   </main>
 </template>
 
 <style scoped>
 .gallery {
+  position: relative;
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -205,6 +208,9 @@ const STATUS: { id: StatusFilter; label: string; count?: keyof typeof counts.val
   gap: 8px;
   padding: 8px 16px;
   border-bottom: 1px solid var(--line);
+}
+.toolbar .segmented button {
+  white-space: nowrap;
 }
 .group button {
   display: inline-flex;

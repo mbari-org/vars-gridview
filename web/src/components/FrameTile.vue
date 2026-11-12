@@ -102,6 +102,7 @@ function loadThumb(sourceId: string, max: number): Promise<Thumb> {
         :width="b.box.width"
         :height="b.box.height"
         :stroke="conceptColor(b.concept)"
+        :fill="conceptColor(b.concept)"
         :class="{ on: selected.has(b.uuid) }"
         vector-effect="non-scaling-stroke"
       >
@@ -148,13 +149,14 @@ function loadThumb(sourceId: string, max: number): Promise<Thumb> {
   height: 100%;
 }
 rect {
-  fill: none;
+  fill-opacity: 0;
   stroke-width: 1.5;
   opacity: 0.85;
 }
+/* Selected boxes keep their concept colour, as on the stage. */
 rect.on {
-  stroke: var(--accent) !important;
-  stroke-width: 2.5;
+  fill-opacity: 0.18;
+  stroke-width: 3;
   opacity: 1;
 }
 .placeholder {
