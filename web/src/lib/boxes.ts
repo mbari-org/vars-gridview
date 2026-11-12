@@ -132,3 +132,23 @@ export function constrainView(view: Rect, aspect: number, frameW: number, frameH
     size >= frame ? (frame - size) / 2 : Math.min(Math.max(start, 0), frame - size);
   return { ...v, x: place(v.x, v.w, frameW), y: place(v.y, v.h, frameH) };
 }
+
+/**
+ * Boxes containing a point, smallest first: a small box inside a big one
+ * is the likelier target, and the big one is still reachable by cycling.
+ */
+export function boxesAt<T extends { box: Box }>(point: [number, number], items: T[]): T[] {
+  const [x, y] = point;
+  return items
+    .map((item, order) => ({ item, order }))
+    .filter(({ item: { box: b } }) => x >= b.x && x <= b.x + b.width && y >= b.y && y <= b.y + b.height)
+    .sort((a, b) => a.item.box.width * a.item.box.height - b.item.box.width * b.item.box.height || a.order - b.order)
+    .map(({ item }) => item);
+}
+
+/** The box a click picks among *hits*: after the current one, else the first. */
+export function nextUnder(hits: string[], current: string | null): string | null {
+  if (!hits.length) return null;
+  const at = current ? hits.indexOf(current) : -1;
+  return hits[(at + 1) % hits.length];
+}

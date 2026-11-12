@@ -4,6 +4,7 @@ import { frameUrl } from "@/api/client";
 import type { Box, Localization } from "@/api/types";
 import Icon from "@/components/Icon.vue";
 import {
+  boxesAt,
   boxFromCorners,
   constrainView,
   fitWidth,
@@ -11,6 +12,7 @@ import {
   HANDLES,
   handlePoint,
   moveBox,
+  nextUnder,
   resizeBox,
   sameBox,
   viewAround,
@@ -239,26 +241,58 @@ function onWheel(event: WheelEvent) {
   if (next.w >= 24) setView(next);
 }
 
-type Drag =
-  | { mode: "pan"; view: Rect; screen: [number, number] }
+type Drag = { screen: [number, number]; at: [number, number]; modifier: Modifier } & (
+  | { mode: "pan"; view: Rect }
   | { mode: "draw"; start: [number, number] }
-  | { mode: "move" | "resize"; handle?: Handle; start: [number, number]; box: Box };
+  | { mode: "move" | "resize"; handle?: Handle; start: [number, number]; box: Box }
+);
 let drag: Drag | null = null;
+/** "2 of 3 here" after a click lands on overlapping boxes. */
+const cycleHint = ref<{ x: number; y: number; text: string } | null>(null);
+let hintTimer: ReturnType<typeof setTimeout> | undefined;
 
 function capture(event: PointerEvent) {
   svg.value!.setPointerCapture(event.pointerId);
 }
 
-/** Empty space: draw with the draw tool, otherwise pan. */
-function onBackground(event: PointerEvent) {
+/**
+ * A press on the frame. The draw tool draws; a drag on the focused box
+ * moves it; any other drag pans. A click without dragging selects what is
+ * under the pointer, cycling through overlapping boxes (see clickAt).
+ */
+function onPress(event: PointerEvent) {
   if (event.button !== 0 || status.value !== "ready") return;
+  const at = toFrame(event);
+  const press = { screen: [event.clientX, event.clientY] as [number, number], at, modifier: modifierOf(event) };
   if (stage.drawing) {
-    drag = { mode: "draw", start: toFrame(event) };
+    drag = { ...press, mode: "draw", start: at };
     sketch.value = null;
+  } else if (box.value && props.active && press.modifier === "none" && boxesAt(at, [{ box: box.value }]).length) {
+    drag = { ...press, mode: "move", start: at, box: { ...box.value } };
   } else {
-    drag = { mode: "pan", view: { ...view.value }, screen: [event.clientX, event.clientY] };
+    drag = { ...press, mode: "pan", view: { ...view.value } };
   }
   capture(event);
+}
+
+/** Select the box under a click; clicking the focused box again picks the next one under it. */
+function clickAt(event: PointerEvent, at: [number, number], modifier: Modifier) {
+  const hits = boxesAt(at, props.boxes).map((b) => b.uuid);
+  const target = nextUnder(hits, props.active?.uuid ?? null);
+  if (!target) return;
+  selection.pick(target, modifier);
+  clearTimeout(hintTimer);
+  if (hits.length > 1) {
+    const r = (event.currentTarget as Element | null)?.getBoundingClientRect() ?? svg.value!.getBoundingClientRect();
+    cycleHint.value = {
+      x: event.clientX - r.left,
+      y: event.clientY - r.top,
+      text: `${hits.indexOf(target) + 1} of ${hits.length} here · click again for the next`,
+    };
+    hintTimer = setTimeout(() => (cycleHint.value = null), 1400);
+  } else {
+    cycleHint.value = null;
+  }
 }
 
 function modifierOf(event: PointerEvent): Modifier {
@@ -267,21 +301,20 @@ function modifierOf(event: PointerEvent): Modifier {
   return "none";
 }
 
-/** A box other than the focused one: select it (the draw tool draws over it). */
-function onOther(event: PointerEvent, uuid: string) {
-  if (event.button !== 0 || stage.drawing) return;
-  event.stopPropagation();
-  selection.pick(uuid, modifierOf(event));
-}
-
-function startEdit(event: PointerEvent, handle?: Handle) {
+/** A resize handle of the focused box. */
+function startResize(event: PointerEvent, handle: Handle) {
   if (event.button !== 0 || stage.drawing || !props.active || !box.value) return;
   event.stopPropagation();
-  if (!handle && modifierOf(event) !== "none") {
-    selection.pick(props.active!.uuid, modifierOf(event));
-    return;
-  }
-  drag = { mode: handle ? "resize" : "move", handle, start: toFrame(event), box: { ...box.value } };
+  const at = toFrame(event);
+  drag = {
+    screen: [event.clientX, event.clientY],
+    at,
+    modifier: "none",
+    mode: "resize",
+    handle,
+    start: at,
+    box: { ...box.value },
+  };
   capture(event);
 }
 
@@ -321,6 +354,14 @@ function onUp(event: PointerEvent) {
     }
     return;
   }
+  // Barely moved: a click, not a drag.
+  const travel = Math.hypot(event.clientX - finished.screen[0], event.clientY - finished.screen[1]);
+  if (travel < 4 && finished.mode !== "resize") {
+    draft.value = null;
+    if (finished.mode === "pan") setView(finished.view);
+    clickAt(event, finished.at, finished.modifier);
+    return;
+  }
   if (finished.mode !== "pan" && dirty.value) commit();
 }
 
@@ -349,7 +390,7 @@ const labelSize = computed(() => 12 * unit.value);
       preserveAspectRatio="xMidYMid meet"
       :class="{ ready: status === 'ready', drawing: stage.drawing }"
       @wheel.prevent="onWheel"
-      @pointerdown="onBackground"
+      @pointerdown="onPress"
       @pointermove="onMove"
       @pointerup="onUp"
       @pointercancel="onUp"
@@ -376,7 +417,6 @@ const labelSize = computed(() => 12 * unit.value);
             context: !results.inPage.has(o.uuid),
             pending: edits.pending.has(o.uuid),
           }"
-          @pointerdown="onOther($event, o.uuid)"
         >
           <rect
             :x="o.box.x"
@@ -398,7 +438,6 @@ const labelSize = computed(() => 12 * unit.value);
             :width="box.width"
             :height="box.height"
             :stroke="conceptColor(active.concept)"
-            @pointerdown="startEdit($event)"
           />
           <text :x="box.x" :y="box.y - 5 * unit" :font-size="labelSize * 1.1" :fill="conceptColor(active.concept)">
             {{ labelOf(active) }}
@@ -413,7 +452,7 @@ const labelSize = computed(() => 12 * unit.value);
               :width="8 * unit"
               :height="8 * unit"
               :style="{ cursor: HANDLE_CURSOR[hp.h] }"
-              @pointerdown="startEdit($event, hp.h)"
+              @pointerdown="startResize($event, hp.h)"
             />
           </template>
         </g>
@@ -473,6 +512,11 @@ const labelSize = computed(() => 12 * unit.value);
           />
           <rect class="mini-view" :x="view.x" :y="view.y" :width="view.w" :height="view.h" />
         </svg>
+      </div>
+    </Transition>
+    <Transition name="fade">
+      <div v-if="cycleHint" class="cycle" :style="{ left: `${cycleHint.x}px`, top: `${cycleHint.y}px` }">
+        {{ cycleHint.text }}
       </div>
     </Transition>
     <div v-if="stage.drawing && status === 'ready'" class="hint">
@@ -699,6 +743,18 @@ text {
 .fade-enter-from,
 .fade-leave-to {
   opacity: 0;
+}
+.cycle {
+  position: absolute;
+  z-index: 4;
+  transform: translate(12px, 12px);
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: rgba(4, 8, 10, 0.88);
+  color: var(--text);
+  font-size: 11.5px;
+  white-space: nowrap;
+  pointer-events: none;
 }
 .hint {
   position: absolute;

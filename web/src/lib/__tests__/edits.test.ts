@@ -165,3 +165,19 @@ describe("frame view limits", () => {
     expect(v).toEqual({ x: 0, y: -50, w: 200, h: 200 });
   });
 });
+
+describe("clicking overlapping boxes", () => {
+  it("finds every box under the point, smallest first, and cycles", async () => {
+    const { boxesAt, nextUnder } = await import("@/lib/boxes");
+    const big = { uuid: "big", box: { x: 0, y: 0, width: 100, height: 100 } };
+    const small = { uuid: "small", box: { x: 40, y: 40, width: 20, height: 20 } };
+    const away = { uuid: "away", box: { x: 200, y: 200, width: 5, height: 5 } };
+    const hits = boxesAt([50, 50], [big, small, away]).map((h) => h.uuid);
+    expect(hits).toEqual(["small", "big"]);
+    expect(nextUnder(hits, null)).toBe("small");
+    expect(nextUnder(hits, "small")).toBe("big");
+    expect(nextUnder(hits, "big")).toBe("small");
+    expect(nextUnder(hits, "away")).toBe("small");
+    expect(nextUnder([], "big")).toBeNull();
+  });
+});
