@@ -291,6 +291,80 @@ class MutationResult(BaseModel):
     change: str | None = None
 
 
+# Saved queries. The body is the web app's query document; the server checks
+# its shape so a bad import can't store something the app can't open.
+
+
+class QueryFilterDoc(BaseModel):
+    kind: str = Field(min_length=1, max_length=64)
+    values: list[str] = Field(default_factory=list, max_length=20_000)
+    min: float | None = None
+    max: float | None = None
+    expanded: list[str] | None = Field(default=None, max_length=20_000)
+
+
+class ExampleDoc(BaseModel):
+    uuid: UUID
+    concept: str = ""
+    source_id: str | None = None
+    box: Box | None = None
+
+
+class VectorDoc(BaseModel):
+    model: str = Field(min_length=1, max_length=64)
+    text: str | None = Field(default=None, max_length=1000)
+    examples: list[ExampleDoc] = Field(default_factory=list, max_length=50)
+
+
+class QueryBody(BaseModel):
+    filters: list[QueryFilterDoc] = Field(default_factory=list, max_length=100)
+    vector: VectorDoc | None = None
+    page_size: int = Field(default=2000, ge=1, le=20_000)
+
+
+class NewQuery(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+    description: str = Field(default="", max_length=4000)
+    body: QueryBody
+
+
+class QueryImport(BaseModel):
+    queries: list[NewQuery] = Field(min_length=1, max_length=500)
+
+
+class QueryPatch(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=200)
+    description: str | None = Field(default=None, max_length=4000)
+    body: QueryBody | None = None
+
+
+class QueryOrder(BaseModel):
+    ids: list[str] = Field(max_length=2000)
+
+
+class StoredQueryInfo(BaseModel):
+    id: str
+    kind: Literal["saved", "recent"]
+    name: str
+    description: str
+    body: QueryBody
+    created_at: str
+    updated_at: str
+    last_run_at: str | None
+    run_count: int
+
+
+class QueryLibrary(BaseModel):
+    saved: list[StoredQueryInfo]
+    recent: list[StoredQueryInfo]
+
+
+class PrefsPatch(BaseModel):
+    """Preferences to merge; null removes a key."""
+
+    values: dict[str, Any] = Field(max_length=200)
+
+
 __all__ = [
     "Arrangement",
     "AssociationInfo",
@@ -302,6 +376,7 @@ __all__ = [
     "DeletePlan",
     "DeleteRequest",
     "DiveIdentitiesInfo",
+    "ExampleDoc",
     "Failure",
     "IdentityNumber",
     "IdentityRequest",
@@ -311,8 +386,16 @@ __all__ = [
     "MapRequest",
     "ModelChoice",
     "MutationResult",
+    "NewQuery",
     "ObservationInfo",
+    "PrefsPatch",
+    "QueryBody",
+    "QueryFilterDoc",
+    "QueryImport",
+    "QueryLibrary",
+    "QueryOrder",
     "QueryPage",
+    "QueryPatch",
     "QueryRequest",
     "RankVote",
     "RepairResult",
@@ -321,8 +404,10 @@ __all__ = [
     "SessionInfo",
     "SimilarityRequest",
     "SkippedBox",
+    "StoredQueryInfo",
     "Suggestion",
     "TrainingRequest",
+    "VectorDoc",
     "VectorQuery",
     "VerifyRequest",
     "Vote",

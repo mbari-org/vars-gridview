@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import argparse
 import logging
+import os
+from dataclasses import replace
 
 import uvicorn
 
@@ -30,6 +32,9 @@ def main(argv: list[str] | None = None) -> None:
     # Sessions live in memory, so this must stay a single process.
     config = ServerConfig.from_env()
     if args.demo:
+        # Demo users are made up; keep their queries apart from real ones.
+        if "GRIDVIEW_DB_PATH" not in os.environ and config.db_path is not None:
+            config = replace(config, db_path=config.db_path.with_name("demo.db"))
         from vars_gridview.server.demo import demo_login, demo_vectors
 
         login = demo_login()

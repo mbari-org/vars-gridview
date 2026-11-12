@@ -21,12 +21,13 @@ from uuid import UUID
 import cv2
 import numpy as np
 import requests
-from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request
+from fastapi import APIRouter, FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from vars_gridview import __version__
 from vars_gridview.server.config import ServerConfig
+from vars_gridview.server.deps import SESSION_COOKIE, Session
 from vars_gridview.server.frames import FrameCache, FrameSource, crop_frame, encode_jpeg
 from vars_gridview.server.history import Change
 from vars_gridview.server.registry import LocalizationRecord
@@ -67,6 +68,8 @@ from vars_gridview.server.session import (
     UserSession,
     login_with_raziel,
 )
+from vars_gridview.server.userdata import UserData
+from vars_gridview.server.userdata_routes import userdata_router
 from vars_gridview.server.vectors import CropLoader, VectorService
 from vars_gridview.services.annotation_operations import (
     BulkResult,
@@ -92,7 +95,6 @@ from vars_gridview.services.vectors import (
 
 _log = logging.getLogger(__name__)
 
-SESSION_COOKIE = "gridview_session"
 # Mutating requests must carry this header. Browsers only let same-origin
 # scripts set it, which blocks cross-site form posts (CSRF).
 CSRF_HEADER = "x-gridview"
@@ -102,25 +104,16 @@ IMAGE_CACHE = "private, max-age=604800, immutable"
 FRAME_DEADLINE_SECONDS = 20.0
 
 
-def current_session(request: Request) -> UserSession:
-    sessions: SessionStore = request.app.state.sessions
-    session = sessions.get(request.cookies.get(SESSION_COOKIE))
-    if session is None:
-        raise HTTPException(401, "Not signed in")
-    return session
-
-
-Session = Annotated[UserSession, Depends(current_session)]
-
-
 def create_app(
     config: ServerConfig | None = None,
     *,
     login: Login = login_with_raziel,
     sessions: SessionStore | None = None,
     vectors: VectorService | None = None,
+    userdata: UserData | None = None,
 ) -> FastAPI:
     config = config or ServerConfig()
+    userdata = userdata or UserData(config.db_path)
     vectors = vectors or _vector_service(config)
     sessions = sessions or SessionStore(
         config.session_ttl_seconds, per_user=config.sessions_per_user
@@ -133,6 +126,7 @@ def create_app(
     app = FastAPI(title="VARS GridView", version=__version__, docs_url="/api/docs")
     app.state.sessions = sessions
     app.state.frames = frames
+    app.state.userdata = userdata
 
     @app.middleware("http")
     async def require_csrf_header(request: Request, call_next):
@@ -932,6 +926,7 @@ def create_app(
         return {"status": "ok", "version": __version__}
 
     app.include_router(api)
+    app.include_router(userdata_router(userdata))
     _mount_web_app(app, config)
     return app
 

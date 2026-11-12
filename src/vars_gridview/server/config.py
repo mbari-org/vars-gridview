@@ -7,6 +7,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
+from platformdirs import user_data_path
+
 DEFAULT_RAZIEL_URL = "https://m3.shore.mbari.org/config"
 # Not part of the VARS stack, so Raziel doesn't know them.
 DEFAULT_EMBEDDINGS_URL = "http://scirocco.shore.mbari.org:5000"
@@ -17,6 +19,16 @@ PACKAGED_STATIC_DIR = Path(__file__).parent / "static"
 
 def _bool(value: str) -> bool:
     return value.strip().lower() in {"1", "true", "yes", "on"}
+
+
+def default_db_path() -> Path:
+    return user_data_path("vars-gridview") / "gridview.db"
+
+
+def _db_path(value: str | None) -> Path | None:
+    if value is None:
+        return default_db_path()
+    return None if value.strip() in {"", ":memory:"} else Path(value).expanduser()
 
 
 @dataclass(frozen=True)
@@ -39,6 +51,8 @@ class ServerConfig:
             box's association UUID.
         qdrant_api_key: Qdrant API key, if it needs one.
         vector_cache_entries: Box embeddings kept in memory, per model.
+        db_path: SQLite file of users' saved queries and preferences, or
+            ``None`` to keep them in memory only.
     """
 
     raziel_url: str = DEFAULT_RAZIEL_URL
@@ -54,6 +68,7 @@ class ServerConfig:
     qdrant_collection: str = DEFAULT_QDRANT_COLLECTION
     qdrant_api_key: str | None = None
     vector_cache_entries: int = 50_000
+    db_path: Path | None = None
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> ServerConfig:
@@ -79,7 +94,8 @@ class ServerConfig:
             vector_cache_entries=int(
                 env.get("GRIDVIEW_VECTOR_CACHE_ENTRIES", cls.vector_cache_entries)
             ),
+            db_path=_db_path(env.get("GRIDVIEW_DB_PATH")),
         )
 
 
-__all__ = ["DEFAULT_RAZIEL_URL", "ServerConfig"]
+__all__ = ["DEFAULT_RAZIEL_URL", "ServerConfig", "default_db_path"]
