@@ -135,9 +135,9 @@ def test_source_id_depends_on_url_and_time_only() -> None:
 
 def test_display_effects_change_pixels_but_not_shape() -> None:
     from vars_gridview.services.display import (
-        correct_colour,
+        correct_color,
         fix_fringes,
-        measure_colour,
+        measure_color,
         parse_effects,
         sharpen,
     )
@@ -151,10 +151,11 @@ def test_display_effects_change_pixels_but_not_shape() -> None:
             rng.integers(5, 30, (120, 160)),
         ]
     ).astype(np.uint8)
-    corrected = correct_colour(frame, measure_colour(frame))
+    corrected = correct_color(frame, measure_color(frame))
 
     assert corrected.shape == frame.shape
     assert corrected[..., 2].mean() > frame[..., 2].mean() + 10  # red restored
     assert fix_fringes(frame).shape == frame.shape
     assert sharpen(frame, 2.0).shape == frame.shape
-    assert parse_effects("sharpen, colour,bogus") == ("colour", "sharpen")
+    assert parse_effects("sharpen, color,bogus") == ("color", "sharpen")
+    assert parse_effects("colour") == ("color",)  # the old spelling

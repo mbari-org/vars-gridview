@@ -26,7 +26,7 @@ class AppLogger:
         return AppLogger._instance
 
     def __init__(self) -> None:
-        """Initialise handlers and attach them to the ``vars-gridview`` logger.
+        """Initialize handlers and attach them to the ``vars-gridview`` logger.
 
         Raises:
             RuntimeError: If called more than once (use ``get_instance()``).

@@ -266,7 +266,7 @@ class VectorService:
         threshold: float = 0.6,
         is_concept: Callable[[str], bool] | None = None,
     ) -> dict[UUID, Classification]:
-        """Label suggestions for each box from its nearest neighbours in VARS.
+        """Label suggestions for each box from its nearest neighbors in VARS.
 
         A box Qdrant holds as-is is searched by its stored point (cheap);
         others by their freshly computed vector. The box itself and the
@@ -315,7 +315,7 @@ class VectorService:
 
         ``outlier`` is the cosine distance from the mean of the boxes with
         the same label (None when it is the only one); ``order`` follows the
-        leaves of an average-linkage tree, so neighbours in the order look
+        leaves of an average-linkage tree, so neighbors in the order look
         alike; ``cluster`` numbers the groups that tree splits into.
         """
         vectors, _ = self.vectors(records, model, crop)
@@ -332,9 +332,9 @@ class VectorService:
             if len(members) < 2:
                 outlier[members[0]] = None
                 continue
-            centre = normalize(matrix[members].mean(axis=0))
+            center = normalize(matrix[members].mean(axis=0))
             for i in members:
-                outlier[i] = float(1.0 - matrix[i] @ centre)
+                outlier[i] = float(1.0 - matrix[i] @ center)
 
         order, cluster = _similarity_order(matrix)
         return {
@@ -368,9 +368,9 @@ def _layout(matrix: np.ndarray) -> np.ndarray:
     try:
         import umap  # Heavy; only loaded for the map.
 
-        neighbours = max(2, min(15, len(matrix) - 1))
+        neighbors = max(2, min(15, len(matrix) - 1))
         reducer = umap.UMAP(
-            n_neighbors=neighbours, metric="cosine", compatibility_layout=True
+            n_neighbors=neighbors, metric="cosine", compatibility_layout=True
         )
         return reducer.fit_transform(matrix)
     except ImportError:

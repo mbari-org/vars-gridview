@@ -32,7 +32,7 @@ const { prefs } = usePrefs();
 const menu = useMenu();
 const identity = useIdentity();
 
-/** Shown boxes whose neighbours suggest a different label, with it. */
+/** Shown boxes whose neighbors suggest a different label, with it. */
 const suggestedRelabels = computed(() => {
   const assignments: Record<string, string> = {};
   for (const loc of view.visible) {
@@ -210,7 +210,7 @@ function onSortChange() {
           v-if="analysis.checked"
           class="btn sm doubt"
           :class="{ on: view.doubtfulOnly }"
-          title="Only boxes whose nearest neighbours across VARS suggest another label"
+          title="Only boxes whose nearest neighbors across VARS suggest another label"
           @click="view.doubtfulOnly = !view.doubtfulOnly"
         >
           <Icon name="alert" :size="13" /> Doubtful <span class="n">{{ analysis.doubtful.size }}</span>
@@ -240,7 +240,7 @@ function onSortChange() {
       <button
         class="btn sm check"
         :disabled="!!analysis.classifying || !view.visible.length"
-        title="Ask each shown box's nearest neighbours across VARS what it is (C for the selection)"
+        title="Ask each shown box's nearest neighbors across VARS what it is (C for the selection)"
         @click="analysis.classify(view.visibleIds)"
       >
         <Icon :name="analysis.classifying ? 'spinner' : 'sparkle'" :size="14" />
@@ -319,7 +319,7 @@ function onSortChange() {
     </div>
     <div v-if="view.doubtfulOnly && suggestedRelabels.count" class="filterbar warn">
       <Icon name="sparkle" :size="14" />
-      Neighbours suggest other labels for {{ plural(suggestedRelabels.count, "box", "boxes") }}.
+      Neighbors suggest other labels for {{ plural(suggestedRelabels.count, "box", "boxes") }}.
       <button class="btn ghost sm" title="Each box gets its own suggestion; undo works per label" @click="edits.labelEach(suggestedRelabels.assignments)">
         Relabel all as suggested
       </button>

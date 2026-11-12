@@ -97,7 +97,7 @@ class AppSettings:
         raziel_url: URL of the Raziel configuration server.
         username: Last-used VARS username.
         label_font_size: Font size (pt) for bounding-box labels.
-        selection_highlight_color: Hex colour string for the selection highlight.
+        selection_highlight_color: Hex color string for the selection highlight.
         sharktopoda_host: Hostname / IP of the Sharktopoda video player.
         sharktopoda_outgoing_port: UDP port for outgoing Sharktopoda messages.
         sharktopoda_incoming_port: UDP port for incoming Sharktopoda responses.
@@ -110,13 +110,13 @@ class AppSettings:
         gui_window_state: Saved ``QMainWindow`` toolbar/dock state bytes.
         gui_splitter1_state: Saved state of the main horizontal splitter.
         gui_splitter2_state: Saved state of the secondary vertical splitter.
-        gui_style: Name of the active colour theme
+        gui_style: Name of the active color theme
             (``"default"``, ``"darkstyle"``, or ``"darkbreeze"``).
         gui_zoom: Current grid zoom factor in the range [0.1, 2.0].
     """
 
     def __init__(self, qsettings: QtCore.QSettings) -> None:
-        """Initialise all proxies against the given *qsettings* store.
+        """Initialize all proxies against the given *qsettings* store.
 
         Args:
             qsettings: Platform-scoped ``QSettings`` instance.
@@ -215,11 +215,11 @@ class AppSettings:
 def build_settings() -> AppSettings:
     """Create and return an :class:`AppSettings` backed by the platform store.
 
-    The ``QSettings`` instance is scoped to the *MBARI* organisation and the
+    The ``QSettings`` instance is scoped to the *MBARI* organization and the
     *VARS GridView* application, and uses the INI format for readability.
 
     Returns:
-        A fully-initialised :class:`AppSettings` instance.
+        A fully-initialized :class:`AppSettings` instance.
     """
     qsettings = QtCore.QSettings(
         QtCore.QSettings.Format.IniFormat,

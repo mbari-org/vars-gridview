@@ -1,6 +1,6 @@
 """In-memory stand-ins for the embedding server and Qdrant.
 
-Used by the demo server and the tests. Image "embeddings" are simple colour
+Used by the demo server and the tests. Image "embeddings" are simple color
 and shape features, enough to make similar crops land near each other; text
 embeddings are the mean of boxes whose concept a description names. The
 store supports the Qdrant filters the app uses.

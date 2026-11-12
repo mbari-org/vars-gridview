@@ -1,18 +1,18 @@
-"""Display-only image enhancement: colour correction, fringe fix, sharpen.
+"""Display-only image enhancement: color correction, fringe fix, sharpen.
 
-Ported from mbari-ml's review GUI (mbari-org/mbari-ml, MIT licence,
+Ported from mbari-ml's review GUI (mbari-org/mbari-ml, MIT license,
 copyright MBARI; ``gui/colour.py``, ``gui/fringes.py`` and the sharpen in
 ``gui/rect_widget.py``), where the measurements behind every constant are
 written up. Nothing here touches stored data: labels, boxes and embeddings
 always use the original pixels.
 
-- Colour correction rebuilds weak red from green (Ancuti et al. 2018),
-  white-balances toward a slightly warm grey at 0.85 strength, and stretches
+- Color correction rebuilds weak red from green (Ancuti et al. 2018),
+  white-balances toward a slightly warm gray at 0.85 strength, and stretches
   contrast on luminance only, capped at 3x. It is measured on the whole
-  frame, so a crop keeps its colour relative to its surroundings.
+  frame, so a crop keeps its color relative to its surroundings.
 - Fringe fix shifts red and blue back onto green where they have pulled
   apart into rainbow edges (kept only if it reduces the fringe), then
-  smooths colour, not brightness, along edges.
+  smooths color, not brightness, along edges.
 - Sharpen is an adaptive unsharp mask on lightness whose radius follows how
   much the crop is enlarged, backing off where detail is no stronger than
   the crop's noise.
@@ -23,7 +23,7 @@ from __future__ import annotations
 import cv2
 import numpy as np
 
-# Colour correction (mbari-ml gui/colour.py)
+# Color correction (mbari-ml gui/color.py)
 
 WB_STRENGTH = 0.85
 WARM = np.array([0.92, 1.0, 1.04], np.float32)  # BGR gains on top of gray-world
@@ -37,7 +37,7 @@ def _compensate_red(red: np.ndarray, green: np.ndarray, k: float) -> np.ndarray:
     return red + k * (1.0 - red) * green
 
 
-def measure_colour(bgr: np.ndarray) -> np.ndarray:
+def measure_color(bgr: np.ndarray) -> np.ndarray:
     """Per-image correction [k, gain_b, gain_g, gain_r, lo, scale, gamma]."""
     scale = 256 / max(bgr.shape[:2])
     small = (
@@ -57,7 +57,7 @@ def measure_colour(bgr: np.ndarray) -> np.ndarray:
     lum = (f * gains) @ _LUMA
     lo, hi = np.percentile(lum, [0.5, 99.5])
     scale = min(TOP / max(hi - lo, 1e-3), MAX_CONTRAST_GAIN)
-    lo = max(lo - (TOP / scale - (hi - lo)) / 2, 0.0)  # capped: centre the window
+    lo = max(lo - (TOP / scale - (hi - lo)) / 2, 0.0)  # capped: center the window
     mid = np.clip((np.median(lum) - lo) * scale, 0.02, 0.98)
     gamma = float(np.clip(np.log(0.45) / np.log(mid), 0.6, 1.0))
     return np.array([k, *gains, lo, scale, gamma], np.float32)
@@ -67,8 +67,8 @@ def _tone(x: np.ndarray, lo: float, scale: float, gamma: float) -> np.ndarray:
     return (np.clip((x - lo) * scale, 0.0, 1.0) ** gamma * 255.0 + 0.5).astype(np.uint8)
 
 
-def correct_colour(bgr: np.ndarray, params: np.ndarray) -> np.ndarray:
-    """Apply a correction measured with :func:`measure_colour`."""
+def correct_color(bgr: np.ndarray, params: np.ndarray) -> np.ndarray:
+    """Apply a correction measured with :func:`measure_color`."""
     if bgr is None or bgr.size == 0:
         return bgr
     k, gb, gg, gr, lo, scale, gamma = (float(v) for v in params)
@@ -109,12 +109,12 @@ def fringe_energy(bgr: np.ndarray, border: int = 8) -> float:
     """How much red's and blue's edges disagree with green's."""
     inner = (slice(border, -border), slice(border, -border))
 
-    def normalised(channel):
+    def normalized(channel):
         gx, gy = _gradients(channel)
         spread = cv2.magnitude(gx, gy)[inner].std() + 1e-6
         return gx[inner] / spread, gy[inner] / spread
 
-    b, g, r = (normalised(bgr[:, :, k]) for k in range(3))
+    b, g, r = (normalized(bgr[:, :, k]) for k in range(3))
     return float(
         np.mean(np.hypot(r[0] - g[0], r[1] - g[1]))
         + np.mean(np.hypot(b[0] - g[0], b[1] - g[1]))
@@ -171,7 +171,7 @@ def _edge_chroma_median(bgr: np.ndarray) -> np.ndarray:
 
 
 def fix_fringes(bgr: np.ndarray) -> np.ndarray:
-    """*bgr* with colour fringes reduced; ~20 ms for a typical crop."""
+    """*bgr* with color fringes reduced; ~20 ms for a typical crop."""
     if bgr is None or bgr.ndim != 3 or min(bgr.shape[:2]) < MIN_SIDE_PX:
         return bgr
     return _edge_chroma_median(_aligned(bgr))
@@ -200,21 +200,23 @@ def sharpen(bgr: np.ndarray, scale: float = 1.0) -> np.ndarray:
     return cv2.cvtColor(lab, cv2.COLOR_LAB2BGR)
 
 
-EFFECTS = ("colour", "fringes", "sharpen")
+EFFECTS = ("color", "fringes", "sharpen")
 
 
 def parse_effects(value: str | None) -> tuple[str, ...]:
-    """``"colour,sharpen"`` -> the known effects, in a fixed order."""
+    """``"color,sharpen"`` -> the known effects, in a fixed order."""
     asked = {v.strip() for v in (value or "").split(",") if v.strip()}
+    if "colour" in asked:  # The old spelling, from pages loaded before the rename.
+        asked.add("color")
     return tuple(e for e in EFFECTS if e in asked)
 
 
 __all__ = [
     "EFFECTS",
-    "correct_colour",
+    "correct_color",
     "fix_fringes",
     "fringe_energy",
-    "measure_colour",
+    "measure_color",
     "parse_effects",
     "sharpen",
 ]

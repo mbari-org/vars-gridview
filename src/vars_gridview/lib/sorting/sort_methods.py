@@ -241,7 +241,7 @@ class IntensityVarianceSort(SortMethod):
 
 
 class HueMeanSort(SortMethod):
-    """Sort by mean hue value (HSV colour space)."""
+    """Sort by mean hue value (HSV color space)."""
 
     NAME = "Hue mean"
 
@@ -252,7 +252,7 @@ class HueMeanSort(SortMethod):
 
 
 class HueVarianceSort(SortMethod):
-    """Sort by hue variance (HSV colour space)."""
+    """Sort by hue variance (HSV color space)."""
 
     NAME = "Hue variance"
 
@@ -263,7 +263,7 @@ class HueVarianceSort(SortMethod):
 
 
 class HueMeanCenterRegion(SortMethod):
-    """Sort by mean hue of the centre third of the bounding box."""
+    """Sort by mean hue of the center third of the bounding box."""
 
     NAME = "Hue mean (center region)"
 
@@ -276,7 +276,7 @@ class HueMeanCenterRegion(SortMethod):
 
 
 class DepthSort(SortMethod):
-    """Sort by ancillary depth in metres (ascending, shallow first)."""
+    """Sort by ancillary depth in meters (ascending, shallow first)."""
 
     NAME = "Depth"
 

@@ -1,13 +1,13 @@
-"""Hierarchical label suggestions from a box's nearest neighbours.
+"""Hierarchical label suggestions from a box's nearest neighbors.
 
-Each neighbour votes for its concept and for its taxon at every rank, with
+Each neighbor votes for its concept and for its taxon at every rank, with
 a weight that grows steeply with similarity (a softmax over scores), so a
 few close matches outweigh many loose ones. The suggestion is the concept
 if the vote is decisive, otherwise the deepest rank that is: "Poeobius
-meseres" when neighbours agree on the species, "Flabelligeridae" when they
+meseres" when neighbors agree on the species, "Flabelligeridae" when they
 only agree on the family.
 
-Neighbour labels come from Qdrant, which can lag VARS; treat the result as
+Neighbor labels come from Qdrant, which can lag VARS; treat the result as
 a hint for a person, not a label.
 """
 
@@ -39,17 +39,17 @@ class RankVote:
 
 @dataclass
 class Classification:
-    """What a box's neighbours say it is.
+    """What a box's neighbors say it is.
 
     Attributes:
         concepts: Most likely concepts, best first.
-        ranks: The leading taxon at each rank neighbours have, kingdom first.
+        ranks: The leading taxon at each rank neighbors have, kingdom first.
         suggestion: The concept, or the deepest confident taxon; None if
             nothing reaches the threshold.
         suggestion_rank: ``concept`` or the rank of the suggested taxon.
         agreement: How much of the vote backs the box's current label
             (its concept, or failing that, the closest rank it shares).
-        neighbors: Neighbours that voted.
+        neighbors: Neighbors that voted.
         relation: How the suggestion relates to the current label: ``same``,
             ``refines`` (more specific), ``contains`` (the label falls under
             the suggested taxon), ``differs``, or ``none`` (no suggestion).
@@ -150,7 +150,7 @@ def classify(
 
     if current:
         result.agreement = round(concepts.get(current, 0.0), 4)
-        # A coarser label than the neighbours' (a genus next to species):
+        # A coarser label than the neighbors' (a genus next to species):
         # credit the vote for that taxon, so it does not read as wrong.
         if not result.agreement:
             for rank in reversed(TAXONOMY_RANKS):

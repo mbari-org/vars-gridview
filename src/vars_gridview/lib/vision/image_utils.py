@@ -1,4 +1,4 @@
-"""Image fetch/decode and concept-colour helpers."""
+"""Image fetch/decode and concept-color helpers."""
 
 from __future__ import annotations
 
@@ -47,7 +47,7 @@ def fetch_image(
 
 @cache
 def color_for_concept(concept: str) -> QColor:
-    """Return a stable HSL colour derived from the concept name."""
+    """Return a stable HSL color derived from the concept name."""
     hue_raw = sum(ord(c) for c in concept) << 5
     color = QColor()
     color.setHsl(round((hue_raw % 360) / 360 * 255), 255, 217, 255)

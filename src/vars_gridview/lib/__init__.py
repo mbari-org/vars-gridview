@@ -1,6 +1,6 @@
 """Core library package for VARS GridView.
 
-The package is organised by responsibility:
+The package is organized by responsibility:
 
 - ``annotation``: observation/association domain objects and annotation UI glue.
 - ``auth``: authentication helpers (Raziel).

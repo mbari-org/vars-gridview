@@ -15,7 +15,7 @@ const props = defineProps<{
   pending?: boolean;
   /** Match or similarity score to show, if the page is ranked by one. */
   score?: number | null;
-  /** A different label the neighbours suggest, if they doubt this one. */
+  /** A different label the neighbors suggest, if they doubt this one. */
   doubt?: string | null;
   /** A note from an opened list. */
   note?: string | null;
@@ -74,7 +74,7 @@ const tooltip = computed(() =>
     </TransitionGroup>
     <div class="check"><Icon name="check" :size="13" /></div>
     <span v-if="note" class="note" :title="note">{{ note }}</span>
-    <span v-else-if="doubt" class="doubt" :title="`Neighbours suggest ${doubt}`">
+    <span v-else-if="doubt" class="doubt" :title="`Neighbors suggest ${doubt}`">
       <Icon name="alert" :size="11" /> {{ doubt }}
     </span>
     <div class="label">
@@ -251,7 +251,7 @@ img {
   white-space: nowrap;
   text-overflow: ellipsis;
 }
-/* Above the label: what the neighbours think it is instead. */
+/* Above the label: what the neighbors think it is instead. */
 .doubt {
   position: absolute;
   left: 6px;

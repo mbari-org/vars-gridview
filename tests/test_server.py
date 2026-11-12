@@ -714,7 +714,7 @@ def test_similarity_scores_the_page_against_chosen_boxes(world) -> None:
     assert scores[A] == pytest.approx(1.0)
 
 
-def test_classify_suggests_what_neighbours_are(world) -> None:
+def test_classify_suggests_what_neighbors_are(world) -> None:
     _point(world, A, _unit(0), "Aegina")
     taxonomy = {"kingdom": "Animalia", "genus": "Nanomia", "species": "Nanomia bijuga"}
     for i in range(5):
@@ -732,7 +732,7 @@ def test_classify_suggests_what_neighbours_are(world) -> None:
 
     suggestion = result[A]
     assert suggestion["suggestion"]["name"] == "Nanomia"
-    assert suggestion["agreement"] == 0  # labeled Aegina; neighbours disagree
+    assert suggestion["agreement"] == 0  # labeled Aegina; neighbors disagree
     assert suggestion["ranks"][-1] == {
         "rank": "species",
         "name": "Nanomia bijuga",
@@ -881,7 +881,7 @@ def test_crops_can_be_enhanced_for_display(world) -> None:
     (a,) = _query(client, limit=1)["localizations"]
 
     response = client.get(
-        f"/api/sources/{a['source_id']}/crop?x=10&y=20&w=30&h=40&max=160&fx=colour,fringes,sharpen"
+        f"/api/sources/{a['source_id']}/crop?x=10&y=20&w=30&h=40&max=160&fx=color,fringes,sharpen"
     )
 
     assert response.status_code == 200

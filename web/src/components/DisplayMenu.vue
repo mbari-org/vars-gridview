@@ -15,7 +15,7 @@ const adjusted = computed(
   () =>
     prefs.brightness !== 1 ||
     prefs.contrast !== 1 ||
-    prefs.fxColour ||
+    prefs.fxColor ||
     prefs.fxFringes ||
     prefs.fxSharpen,
 );
@@ -32,7 +32,7 @@ onBeforeUnmount(() => document.removeEventListener("mousedown", close));
     <button
       class="btn ghost icon"
       :class="{ on: adjusted }"
-      title="Image display: brightness, contrast, colour correction, sharpen"
+      title="Image display: brightness, contrast, color correction, sharpen"
       @click="open = !open"
     >
       <Icon name="sun" />
@@ -52,16 +52,16 @@ onBeforeUnmount(() => document.removeEventListener("mousedown", close));
           <input v-model.number="prefs.contrast" type="range" min="0.4" max="2.5" step="0.05" />
         </label>
         <label class="check">
-          <input v-model="prefs.fxColour" type="checkbox" />
+          <input v-model="prefs.fxColor" type="checkbox" />
           <span>
-            <strong>Colour-correct</strong>
+            <strong>Color-correct</strong>
             <span class="faint">Removes the water's cast and restores weak reds, measured per frame</span>
           </span>
         </label>
         <label class="check">
           <input v-model="prefs.fxFringes" type="checkbox" />
           <span>
-            <strong>Fix colour fringes</strong>
+            <strong>Fix color fringes</strong>
             <span class="faint">Pulls rainbow edges back together on tiles</span>
           </span>
         </label>

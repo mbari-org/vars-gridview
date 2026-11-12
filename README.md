@@ -103,11 +103,11 @@ GridView uses two services outside the VARS stack: the multi-model embedding ser
 - **Find by description**: type what you want in the query panel (SigLIP 2, or BioCLIP 2 for taxon names); it combines with the filters, and results come best match first.
 - **Find similar** (Shift+S): boxes across VARS like the selected ones, optionally with the same label.
 - **Sort by similarity** (S) to the selection, or **rank by meaning** (Shift+Enter in the gallery filter) against a description.
-- **Check labels** (C, or for the whole page): each box's nearest neighbours vote, rank by rank (kingdom to species), weighted by similarity; the suggestion is the deepest rank they agree on, and only labels the knowledge base has. Boxes the vote disagrees with are marked and can be filtered, sorted by doubt, and relabeled in one step. Suggestions read labels from Qdrant, which can lag VARS: they are for a person to confirm.
+- **Check labels** (C, or for the whole page): each box's nearest neighbors vote, rank by rank (kingdom to species), weighted by similarity; the suggestion is the deepest rank they agree on, and only labels the knowledge base has. Boxes the vote disagrees with are marked and can be filtered, sorted by doubt, and relabeled in one step. Suggestions read labels from Qdrant, which can lag VARS: they are for a person to confirm.
 - **Map**: a gallery layout placing boxes by visual similarity (UMAP), colored by concept, to spot clusters and strays.
 - **Outliers in label**: label by label, the least typical boxes first; **Visual clusters** orders the page so look-alikes sit together, ready to drag-select and label.
 
-Also from Lonny Lundsten's [mbari-ml](https://github.com/mbari-org/mbari-ml) review tool: drag across tiles to select (Ctrl adds, starting on a selected tile deselects), a detector-confidence range filter, opening a CSV/TSV list of boxes with per-box notes, and display-only image enhancement (underwater colour correction, colour-fringe fix, adaptive sharpen, brightness and contrast).
+Also from Lonny Lundsten's [mbari-ml](https://github.com/mbari-org/mbari-ml) review tool: drag across tiles to select (Ctrl adds, starting on a selected tile deselects), a detector-confidence range filter, opening a CSV/TSV list of boxes with per-box notes, and display-only image enhancement (underwater color correction, color-fringe fix, adaptive sharpen, brightness and contrast).
 
 Models are chosen per user in Settings (Ctrl+,). The services are set on the server:
 

@@ -104,7 +104,7 @@ export function boxFromCorners(
   return { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
 }
 
-/** What a view actually shows: widened to the viewport's aspect around its centre. */
+/** What a view actually shows: widened to the viewport's aspect around its center. */
 export function onScreen(view: Rect, aspect: number): Rect {
   const w = Math.max(view.w, view.h * aspect);
   const h = w / aspect;
@@ -118,7 +118,7 @@ export function fitWidth(aspect: number, frameW: number, frameH: number): number
 
 /**
  * Keep a view on the frame: never zoomed out past the whole frame, and
- * never panned off it (an axis the frame doesn't fill stays centred).
+ * never panned off it (an axis the frame doesn't fill stays centered).
  */
 export function constrainView(view: Rect, aspect: number, frameW: number, frameH: number): Rect {
   let v = onScreen(view, aspect);

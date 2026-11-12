@@ -26,7 +26,7 @@ const pos = ref({ x: 0, y: 0 });
 
 const boxes = computed(() => selection.ordered.map((u) => results.items[u]).filter(Boolean));
 const one = computed(() => (boxes.value.length === 1 ? boxes.value[0] : null));
-/** Selected boxes the neighbours would label differently, and as what. */
+/** Selected boxes the neighbors would label differently, and as what. */
 const suggested = computed(() => {
   const assignments: Record<string, string> = {};
   for (const b of boxes.value) {

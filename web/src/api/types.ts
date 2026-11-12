@@ -123,7 +123,7 @@ export interface RankVote extends Vote {
   rank: string;
 }
 
-/** What a box's nearest neighbours across VARS say it is. */
+/** What a box's nearest neighbors across VARS say it is. */
 export interface Suggestion {
   concepts: Vote[];
   ranks: RankVote[];

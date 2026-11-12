@@ -651,7 +651,7 @@ image {
 .other.context:hover text {
   opacity: 1;
 }
-/* Selected boxes keep their concept colour, drawn heavier and tinted. */
+/* Selected boxes keep their concept color, drawn heavier and tinted. */
 .other.selected rect {
   fill-opacity: 0.16;
   stroke-width: 3;

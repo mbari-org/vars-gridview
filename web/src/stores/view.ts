@@ -32,7 +32,7 @@ export const useView = defineStore("view", () => {
   const query = useQuery();
   const verified = ref<Tri>("any");
   const training = ref<Tri>("any");
-  /** Only boxes whose neighbours doubt the label. */
+  /** Only boxes whose neighbors doubt the label. */
   const doubtfulOnly = ref(false);
   /** Only boxes drawn twice (near-identical boxes on one frame). */
   const duplicatesOnly = ref(false);

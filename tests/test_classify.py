@@ -17,7 +17,7 @@ def hit(score: float, concept: str, taxonomy: dict) -> Hit:
     return Hit("x", score, {"observation": {"concept": concept}, "taxonomy": taxonomy})
 
 
-def test_decisive_neighbours_suggest_the_concept() -> None:
+def test_decisive_neighbors_suggest_the_concept() -> None:
     hits = [hit(0.95, "Poeobius meseres", POEOBIUS)] * 8 + [hit(0.80, "Beroe", {})]
 
     result = classify(hits, current="Poeobius meseres")
@@ -39,7 +39,7 @@ def test_split_species_fall_back_to_the_shared_family() -> None:
     assert [r.rank for r in result.ranks][:2] == ["kingdom", "phylum"]
 
 
-def test_closer_neighbours_outweigh_more_numerous_far_ones() -> None:
+def test_closer_neighbors_outweigh_more_numerous_far_ones() -> None:
     hits = [hit(0.95, "Beroe", {})] * 2 + [hit(0.80, "Bolinopsis", {})] * 10
 
     assert classify(hits).concepts[0].name == "Beroe"
@@ -52,7 +52,7 @@ def test_a_coarser_current_label_gets_credit_for_its_rank() -> None:
     assert classify(hits, current="Beroe").agreement == 0
 
 
-def test_no_neighbours_no_suggestion() -> None:
+def test_no_neighbors_no_suggestion() -> None:
     result = classify([], current="Beroe")
     assert result.suggestion is None and result.neighbors == 0
 

@@ -1,7 +1,7 @@
 """M3 querying data structures and utilities.
 
 This module defines the :class:`QueryConstraint` and :class:`QueryRequest`
-Pydantic dataclasses that are serialised to JSON and sent to the Annosaurus
+Pydantic dataclasses that are serialized to JSON and sent to the Annosaurus
 ``/query/run`` and related endpoints.  It also provides :func:`merge_constraints`
 for collapsing duplicate column constraints before dispatch.
 """
@@ -20,7 +20,7 @@ class QueryConstraint:
         between: Inclusive range expressed as ``[low, high]`` strings.
         contains: Substring match (case-sensitive).
         equals: Exact equality match.
-        in_: Membership test — serialised as ``"in"`` in the wire format.
+        in_: Membership test — serialized as ``"in"`` in the wire format.
         isnull: If ``True``, matches rows where the column is ``NULL``.
         like: SQL ``LIKE`` pattern.
         notlike: SQL ``NOT LIKE`` pattern.
@@ -42,9 +42,9 @@ class QueryConstraint:
     minmax: list[float] | None = None
 
     def to_dict(self, skip_null: bool = True) -> dict:
-        """Serialise this constraint to a wire-format dictionary.
+        """Serialize this constraint to a wire-format dictionary.
 
-        Note that the ``in_`` attribute is serialised as ``"in"`` to match
+        Note that the ``in_`` attribute is serialized as ``"in"`` to match
         the Annosaurus API.
 
         Args:
@@ -99,7 +99,7 @@ class QueryRequest:
     strict: bool | None = None
 
     def to_dict(self, skip_null: bool = True) -> dict:
-        """Serialise this request to a wire-format dictionary.
+        """Serialize this request to a wire-format dictionary.
 
         Args:
             skip_null: When ``True`` (default), ``None``-valued keys are

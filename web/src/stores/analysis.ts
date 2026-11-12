@@ -16,7 +16,7 @@ const BATCH = 250;
 
 /**
  * What embeddings say about the loaded boxes: similarity scores, label
- * suggestions from their neighbours across VARS, and a 2D map. All of it
+ * suggestions from their neighbors across VARS, and a 2D map. All of it
  * belongs to the page and is dropped when another loads.
  */
 export const useAnalysis = defineStore("analysis", () => {
@@ -97,7 +97,7 @@ export const useAnalysis = defineStore("analysis", () => {
     }
   }
 
-  /** Ask each box's neighbours across VARS what it is. */
+  /** Ask each box's neighbors across VARS what it is. */
   async function classify(uuids: string[]) {
     if (!uuids.length || classifying.value) return;
     const at = Object.fromEntries(uuids.map((u) => [u, results.items[u]?.concept ?? ""]));
@@ -117,7 +117,7 @@ export const useAnalysis = defineStore("analysis", () => {
       toasts.push(
         "success",
         `Checked ${plural(uuids.length, "label")}`,
-        doubtful ? `${plural(doubtful, "box", "boxes")} may be mislabeled` : "Neighbours agree with every label",
+        doubtful ? `${plural(doubtful, "box", "boxes")} may be mislabeled` : "Neighbors agree with every label",
       );
     } catch (error) {
       toasts.push("error", "Suggesting labels failed", (error as Error).message);
@@ -126,7 +126,7 @@ export const useAnalysis = defineStore("analysis", () => {
     }
   }
 
-  /** How much the neighbours back the box's current label. */
+  /** How much the neighbors back the box's current label. */
   function agreement(loc: Localization | undefined): number | null {
     const s = loc && suggestions.value[loc.uuid];
     if (!loc || !s) return null;
@@ -137,7 +137,7 @@ export const useAnalysis = defineStore("analysis", () => {
     return s.ranks.find((v) => v.name === loc.concept)?.p ?? 0;
   }
 
-  /** The neighbours lean to a different label than the box has. */
+  /** The neighbors lean to a different label than the box has. */
   function doubts(loc: Localization | undefined): boolean {
     const s = loc && suggestions.value[loc.uuid];
     if (!loc || !s?.suggestion) return false;

@@ -15,9 +15,9 @@ const DEFAULTS = {
   similarityModel: "dinov3",
   /** Model for searching by description; must have a text encoder. */
   searchModel: "siglip2",
-  /** Model whose neighbours vote on labels. */
+  /** Model whose neighbors vote on labels. */
   classifyModel: "bioclip2",
-  /** Neighbours that vote on a label. */
+  /** Neighbors that vote on a label. */
   neighbors: 25,
   /** Share of the vote a suggestion needs. */
   threshold: 0.6,
@@ -29,8 +29,8 @@ const DEFAULTS = {
   /** View-only image adjustments (nothing stored changes). */
   brightness: 1,
   contrast: 1,
-  /** Server-side enhancement: underwater colour, fringe fix, sharpen. */
-  fxColour: false,
+  /** Server-side enhancement: underwater color, fringe fix, sharpen. */
+  fxColor: false,
   fxFringes: false,
   fxSharpen: false,
   /** Whether deleting a box's last box also deletes its observation. */
@@ -38,6 +38,21 @@ const DEFAULTS = {
 };
 
 export type Prefs = typeof DEFAULTS;
+
+/** Keys that were renamed: old name -> new name. */
+const RENAMED: Record<string, keyof Prefs> = { fxColour: "fxColor" };
+
+/** Stored prefs under their current names. */
+export function upgradePrefs(stored: Record<string, unknown>): Partial<Prefs> {
+  const out = { ...stored };
+  for (const [old, now] of Object.entries(RENAMED)) {
+    if (old in out) {
+      if (!(now in out)) out[now] = out[old];
+      delete out[old];
+    }
+  }
+  return out as Partial<Prefs>;
+}
 
 /**
  * Per-user preferences. The server keeps them so they follow the user to
@@ -52,7 +67,7 @@ export const usePrefs = defineStore("prefs", () => {
   let timer: ReturnType<typeof setTimeout> | undefined;
 
   function fromBrowser(): Partial<Prefs> {
-    const stored = load<Partial<Prefs>>(key(), {});
+    const stored = upgradePrefs(load<Record<string, unknown>>(key(), {}));
     // Kept on its own before it was a preference.
     const policy = load<Prefs["danglingPolicy"] | null>("danglingPolicy", null);
     return policy && !stored.danglingPolicy ? { ...stored, danglingPolicy: policy } : stored;
@@ -61,7 +76,7 @@ export const usePrefs = defineStore("prefs", () => {
   async function fromServer() {
     const local = fromBrowser();
     try {
-      const remote = (await api.prefs()) as Partial<Prefs>;
+      const remote = upgradePrefs(await api.prefs());
       if (Object.keys(remote).length) {
         prefs.value = { ...DEFAULTS, ...remote };
         synced = JSON.stringify(prefs.value);
@@ -78,7 +93,9 @@ export const usePrefs = defineStore("prefs", () => {
     const json = JSON.stringify(prefs.value);
     if (json === synced || session.status !== "signed-in") return;
     try {
-      await api.setPrefs(JSON.parse(json));
+      // Old names are removed on the server as the new ones are written.
+      const gone = Object.fromEntries(Object.keys(RENAMED).map((k) => [k, null]));
+      await api.setPrefs({ ...gone, ...JSON.parse(json) });
       synced = json;
     } catch {
       // Tried again on the next change.
@@ -106,11 +123,11 @@ export const usePrefs = defineStore("prefs", () => {
 
   /** The fx parameter for crop and frame URLs. */
   const cropFx = computed(() =>
-    [prefs.value.fxColour && "colour", prefs.value.fxFringes && "fringes", prefs.value.fxSharpen && "sharpen"]
+    [prefs.value.fxColor && "color", prefs.value.fxFringes && "fringes", prefs.value.fxSharpen && "sharpen"]
       .filter(Boolean)
       .join(","),
   );
-  const frameFx = computed(() => (prefs.value.fxColour ? "colour" : ""));
+  const frameFx = computed(() => (prefs.value.fxColor ? "color" : ""));
   /** CSS filter for brightness and contrast. */
   const imageFilter = computed(() => {
     const { brightness, contrast } = prefs.value;
@@ -121,7 +138,7 @@ export const usePrefs = defineStore("prefs", () => {
     Object.assign(prefs.value, {
       brightness: 1,
       contrast: 1,
-      fxColour: false,
+      fxColor: false,
       fxFringes: false,
       fxSharpen: false,
     });

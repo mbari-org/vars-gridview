@@ -162,7 +162,7 @@ rect {
   stroke-width: 1.5;
   opacity: 0.85;
 }
-/* Selected boxes keep their concept colour, as on the stage. */
+/* Selected boxes keep their concept color, as on the stage. */
 rect.on {
   fill-opacity: 0.18;
   stroke-width: 3;

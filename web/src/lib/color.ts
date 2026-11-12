@@ -1,4 +1,4 @@
-// Concept colours. The hue is the Qt app's (sum of the name's code points,
+// Concept colors. The hue is the Qt app's (sum of the name's code points,
 // shifted, mapped the way it fed QColor.setHsl), so a concept looks the same
 // in both; lightness is tuned for the dark background.
 
@@ -11,7 +11,7 @@ export function conceptHue(concept: string): number {
   return roundHalfEven((((sum * 32) % 360) / 360) * 255);
 }
 
-/** Python's round(): ties go to the even neighbour. */
+/** Python's round(): ties go to the even neighbor. */
 function roundHalfEven(x: number): number {
   const floor = Math.floor(x);
   const diff = x - floor;

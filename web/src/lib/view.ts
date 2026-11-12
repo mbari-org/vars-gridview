@@ -10,7 +10,7 @@ export interface ViewFilters {
   verified: Tri;
   training: Tri;
   text: string;
-  /** When set, only these boxes (e.g. ones whose label neighbours doubt). */
+  /** When set, only these boxes (e.g. ones whose label neighbors doubt). */
   only?: ReadonlySet<string> | null;
   /** Detector confidence range, 0..1; boxes without one show only at [0, 1]. */
   confidence?: [number, number];
@@ -52,7 +52,7 @@ type Key = string | number | null;
 export interface SortContext {
   /** Similarity to chosen boxes, or match to a search. */
   score: (loc: Localization) => number | null;
-  /** How much neighbours agree with the label (0..1), once suggested. */
+  /** How much neighbors agree with the label (0..1), once suggested. */
   agreement: (loc: Localization) => number | null;
   /** The suggested label, once suggested. */
   suggestion: (loc: Localization) => string | null;
@@ -120,7 +120,7 @@ export const SORT_OPTIONS: SortOption[] = [
   },
   {
     id: "doubt",
-    label: "Label doubt (neighbours disagree)",
+    label: "Label doubt (neighbors disagree)",
     group: "Analysis",
     // Least agreement first; boxes not yet checked go last.
     key: (l, ctx) => ctx.agreement(l),

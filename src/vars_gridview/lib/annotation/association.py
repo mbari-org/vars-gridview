@@ -42,7 +42,7 @@ class BoundingBoxAssociation:
         observation: Observation,
         to_concept: str,
     ) -> None:
-        """Initialise a :class:`BoundingBoxAssociation`.
+        """Initialize a :class:`BoundingBoxAssociation`.
 
         Args:
             uuid: UUID of the association record in Annosaurus.

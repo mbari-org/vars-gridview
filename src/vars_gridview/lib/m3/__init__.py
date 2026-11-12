@@ -52,7 +52,7 @@ class M3Context:
                 by :func:`~vars_gridview.lib.auth.raziel.authenticate`.
 
         Returns:
-            A fully-initialised :class:`M3Context`.
+            A fully-initialized :class:`M3Context`.
 
         Raises:
             ValueError: If a required endpoint entry is missing.

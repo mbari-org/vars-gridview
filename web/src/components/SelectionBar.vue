@@ -103,7 +103,7 @@ const allTraining = computed(() =>
       <span class="sep" />
       <button
         class="btn ghost"
-        title="Ask the nearest neighbours across VARS what these are (C)"
+        title="Ask the nearest neighbors across VARS what these are (C)"
         :disabled="!!analysis.classifying"
         @click="analysis.classify(selection.ordered)"
       >

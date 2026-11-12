@@ -35,7 +35,7 @@ STYLE_DIR: Path = ASSETS_DIR / "style"
 UI_FILE: Path = ASSETS_DIR / "gridview.ui"
 LOG_DIR: Path = Path(user_log_dir(APP_NAME, APP_ORGANIZATION))
 
-# ── Lazily-initialised global settings singleton ───────────────────────────────
+# ── Lazily-initialized global settings singleton ───────────────────────────────
 _SETTINGS: AppSettings | None = None  # type: ignore[name-defined]
 
 SHARKTOPODA_APP_NAME: str = "Sharktopoda"

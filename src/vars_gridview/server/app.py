@@ -78,9 +78,9 @@ from vars_gridview.services.annotation_operations import (
 )
 from vars_gridview.services.classify import relate
 from vars_gridview.services.display import (
-    correct_colour,
+    correct_color,
     fix_fringes,
-    measure_colour,
+    measure_color,
     parse_effects,
 )
 from vars_gridview.services.display import sharpen as display_sharpen
@@ -752,7 +752,7 @@ def create_app(
 
     @api.post("/vectors/classify")
     def classify(body: ClassifyRequest, session: Session) -> dict[str, Suggestion]:
-        """What each box's nearest neighbours across VARS say it is."""
+        """What each box's nearest neighbors across VARS say it is."""
         records = loaded(session, body.uuids)
         kb = session.services.knowledge_base
         known: dict[str, bool] = {}
@@ -805,21 +805,21 @@ def create_app(
         layout = _vectors(vectors.project, records, body.model, cropper(session))
         return {str(u): xy for u, xy in layout.items()}
 
-    # Colour corrections by frame; measuring is ~3 ms, but a page of tiles
+    # Color corrections by frame; measuring is ~3 ms, but a page of tiles
     # shares frames.
-    colours: OrderedDict[str, np.ndarray] = OrderedDict()
-    colour_lock = threading.Lock()
+    colors: OrderedDict[str, np.ndarray] = OrderedDict()
+    color_lock = threading.Lock()
 
-    def colour_of(source_id: str, image) -> np.ndarray:
-        with colour_lock:
-            if source_id in colours:
-                colours.move_to_end(source_id)
-                return colours[source_id]
-        params = measure_colour(image)
-        with colour_lock:
-            colours[source_id] = params
-            while len(colours) > 5000:
-                colours.popitem(last=False)
+    def color_of(source_id: str, image) -> np.ndarray:
+        with color_lock:
+            if source_id in colors:
+                colors.move_to_end(source_id)
+                return colors[source_id]
+        params = measure_color(image)
+        with color_lock:
+            colors[source_id] = params
+            while len(colors) > 5000:
+                colors.popitem(last=False)
         return params
 
     def jpeg(data: bytes) -> Response:
@@ -837,15 +837,15 @@ def create_app(
         """The whole frame; *max* downsizes it (frame thumbnails).
 
         Headers give its size in box coordinates, so boxes can be drawn on
-        a downsized copy. *fx* ``colour`` colour-corrects it (display only).
+        a downsized copy. *fx* ``color`` color-corrects it (display only).
         """
 
         def render() -> tuple[bytes, float, float]:
             source, image = load_frame(session, source_id)
             width = image.shape[1] * source.scale_x
             height = image.shape[0] * source.scale_y
-            if "colour" in parse_effects(fx):
-                image = correct_colour(image, colour_of(source.id, image))
+            if "color" in parse_effects(fx):
+                image = correct_color(image, color_of(source.id, image))
             if max is not None and (image.shape[0] > max or image.shape[1] > max):
                 image = crop_frame(
                     image, source, 0, 0, round(width), round(height), max
@@ -869,7 +869,7 @@ def create_app(
         max: Annotated[int, Query(ge=16, le=1024)] = 320,
         fx: str | None = None,
     ) -> Response:
-        """A box's crop; *fx* adds display-only ``colour``, ``fringes``,
+        """A box's crop; *fx* adds display-only ``color``, ``fringes``,
         ``sharpen`` (see services.display)."""
         effects = parse_effects(fx)
 
@@ -878,10 +878,10 @@ def create_app(
             roi = crop_frame(image, source, x, y, w, h, max)
             if roi is None:
                 raise HTTPException(422, "Box is outside the frame")
-            if "colour" in effects:
-                # Measured on the whole frame, so the crop keeps its colour
+            if "color" in effects:
+                # Measured on the whole frame, so the crop keeps its color
                 # relative to its surroundings.
-                roi = correct_colour(roi, colour_of(source.id, image))
+                roi = correct_color(roi, color_of(source.id, image))
             if "fringes" in effects:
                 roi = fix_fringes(roi)
             if "sharpen" in effects:

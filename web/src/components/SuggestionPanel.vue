@@ -10,7 +10,7 @@ import { useQuery } from "@/stores/query";
 import { useSelection } from "@/stores/selection";
 
 /**
- * What a box's nearest neighbours across VARS say it is, rank by rank,
+ * What a box's nearest neighbors across VARS say it is, rank by rank,
  * with one click to take a suggestion as the label.
  */
 const props = defineProps<{ loc: Localization }>();
@@ -38,7 +38,7 @@ const pct = (p: number) => `${Math.round(p * 100)}%`;
 <template>
   <section class="suggest">
     <div class="head">
-      <span class="eyebrow"><Icon name="sparkle" :size="12" /> Neighbours across VARS</span>
+      <span class="eyebrow"><Icon name="sparkle" :size="12" /> Neighbors across VARS</span>
       <button
         class="btn ghost sm"
         :disabled="!!analysis.classifying"
@@ -75,7 +75,7 @@ const pct = (p: number) => `${Math.round(p * 100)}%`;
       <p v-else-if="s.relation === 'contains' && loc.concept === s.at" class="faint note">
         The current label falls under it, so they agree.
       </p>
-      <p v-else class="faint none">Neighbours don't agree on any label above {{ pct(prefs.threshold) }}.</p>
+      <p v-else class="faint none">Neighbors don't agree on any label above {{ pct(prefs.threshold) }}.</p>
       <p v-if="agreement !== null" class="faint support">
         {{ pct(agreement) }} back the current label, {{ loc.concept }}.
       </p>

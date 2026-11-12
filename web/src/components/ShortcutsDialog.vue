@@ -31,7 +31,7 @@ const groups: [string, [string, string][]][] = [
     [`${MOD}+Shift+Z / ${MOD}+Y`, "Redo"],
   ]],
   ["Analysis", [
-    ["C", "Check labels with neighbours across VARS"],
+    ["C", "Check labels with neighbors across VARS"],
     ["S", "Sort the page by similarity to the selection"],
     ["Shift+S", "Find similar boxes across VARS"],
     [`${MOD}+,`, "Settings: models, favorites, services"],

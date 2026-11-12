@@ -205,3 +205,11 @@ describe("multi-key sorting", () => {
     expect(sortLocalizations(items, [{ id: "similarity", descending: true }], false, ctx).map((l) => l.uuid)).toEqual(["b", "a", "c"]);
   });
 });
+
+describe("upgradePrefs", () => {
+  it("moves renamed keys to their new names", async () => {
+    const { upgradePrefs } = await import("@/stores/prefs");
+    expect(upgradePrefs({ fxColour: true, neighbors: 9 })).toEqual({ fxColor: true, neighbors: 9 });
+    expect(upgradePrefs({ fxColour: true, fxColor: false })).toEqual({ fxColor: false });
+  });
+});

@@ -160,7 +160,7 @@ describe("frame view limits", () => {
     expect(constrainView({ x: -500, y: -250, w: 1000, h: 500 }, 2, 200, 100)).toEqual({ x: 0, y: 0, w: 200, h: 100 });
     // Zoomed in and panned past the right edge: pulled back.
     expect(constrainView({ x: 180, y: 10, w: 50, h: 25 }, 2, 200, 100)).toEqual({ x: 150, y: 10, w: 50, h: 25 });
-    // Square viewport: the frame's height has slack, so it is centred.
+    // Square viewport: the frame's height has slack, so it is centered.
     const v = constrainView({ x: 0, y: 0, w: 200, h: 100 }, 1, 200, 100);
     expect(v).toEqual({ x: 0, y: -50, w: 200, h: 200 });
   });

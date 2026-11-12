@@ -2,7 +2,7 @@
 // a handful of shapes: free text (comment), numbers (population-quantity),
 // descriptors on the animal itself (surface-color | self | red), relations
 // to another concept (upon | rock | nil, eating | Euphausiacea | nil),
-// behaviours with no value (swimming | nil | nil), and samples. Each is
+// behaviors with no value (swimming | nil | nil), and samples. Each is
 // rendered by its shape, so names never seen in the survey still read well.
 
 import type { AssociationInfo } from "@/api/types";

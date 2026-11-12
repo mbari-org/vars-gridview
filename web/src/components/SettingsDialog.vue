@@ -29,7 +29,7 @@ const MODELS = computed(
 );
 const ROLES: { key: "similarityModel" | "classifyModel" | "searchModel"; label: string; hint: string; text?: boolean }[] = [
   { key: "similarityModel", label: "Similarity and map", hint: "Sort by similarity, find similar, the map" },
-  { key: "classifyModel", label: "Label checks", hint: "Whose neighbours vote on labels" },
+  { key: "classifyModel", label: "Label checks", hint: "Whose neighbors vote on labels" },
   { key: "searchModel", label: "Descriptions", hint: "Reads what you type; needs a text model", text: true },
 ];
 const POLICIES: { id: DanglingPolicy; label: string }[] = [
@@ -90,7 +90,7 @@ function moveFavorite(i: number, by: -1 | 1) {
             </section>
             <section class="sliders">
               <label>
-                <span>Neighbours that vote <strong>{{ prefs.neighbors }}</strong></span>
+                <span>Neighbors that vote <strong>{{ prefs.neighbors }}</strong></span>
                 <input v-model.number="prefs.neighbors" type="range" min="5" max="100" step="5" />
               </label>
               <label>

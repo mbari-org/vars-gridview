@@ -97,7 +97,7 @@ export const useResults = defineStore("results", () => {
       removedHere = 0;
       resultSet.value++;
     } catch (e) {
-      // A cancelled query keeps the page that was showing.
+      // A canceled query keeps the page that was showing.
       if (e instanceof DOMException && e.name === "AbortError") return;
       if (mine === generation) error.value = e instanceof Error ? e.message : String(e);
       throw e;
