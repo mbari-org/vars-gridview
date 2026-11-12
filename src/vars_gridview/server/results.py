@@ -21,12 +21,15 @@ from vars_gridview.server.schemas import (
     Localization,
     QueryPage,
     SkippedBox,
+    VectorQuery,
 )
 from vars_gridview.server.session import UserSession
+from vars_gridview.server.vectors import CropLoader, VectorService, payload_filter
 from vars_gridview.services.localization_store import LocalizationStore
 from vars_gridview.services.query_rows import QUERY_SELECT_COLUMNS, Row
 from vars_gridview.services.roi_loader import RoiLoader
 from vars_gridview.services.skips import Skip, repair_box
+from vars_gridview.services.vectors import VectorServiceError
 
 _log = logging.getLogger(__name__)
 
@@ -58,6 +61,64 @@ def build_request(
         order_by=["index_recorded_timestamp"],
         limit=limit,
         offset=offset,
+    )
+
+
+def run_vector_query(
+    session: UserSession,
+    constraints: list[Constraint],
+    vector: VectorQuery,
+    vectors: VectorService,
+    crop: CropLoader,
+) -> QueryPage:
+    """Boxes nearest a description or example boxes, best match first.
+
+    Qdrant applies the constraints it can (concept, sequence, depth, ...);
+    the VARS query then applies all of them, so the page holds at most
+    *vector.limit* boxes, scored.
+
+    Raises:
+        VectorServiceError: If a service fails or the examples are gone.
+        requests.HTTPError: If Annosaurus rejects the query.
+    """
+    anchors, _ = session.registry.records(vector.uuids) if vector.uuids else ([], [])
+    if vector.uuids and not anchors:
+        raise VectorServiceError(
+            "Those boxes are no longer loaded; run the query again"
+        )
+    query = vectors.query_vector(vector.model, crop, text=vector.text, anchors=anchors)
+    hits = vectors.search(
+        query, vector.model, vector.limit, payload_filter(constraints)
+    )
+    if vector.min_score is not None:
+        hits = [h for h in hits if h.score >= vector.min_score]
+    scores = {h.id.lower(): h.score for h in hits}
+    generation = session.registry.begin_query()
+    if not scores:
+        return QueryPage(
+            total=0, offset=0, limit=vector.limit, localizations=[], skipped=0
+        )
+    narrowed = [
+        *constraints,
+        Constraint(column="association_uuid", **{"in": list(scores)}),
+    ]
+    request = build_request(narrowed, len(scores), 0)
+    records, skips, rows = fetch_records(session, request, generation)
+    localizations = []
+    for record in records:
+        session.registry.add(record)
+        loc = record.to_schema()
+        loc.score = scores.get(str(loc.uuid))
+        localizations.append(loc)
+    localizations.sort(key=lambda loc: -(loc.score or 0))
+    skipped = _describe(session, skips, rows)
+    return QueryPage(
+        total=len(localizations),
+        offset=0,
+        limit=max(len(localizations), 1),
+        localizations=localizations,
+        skipped=len(skipped),
+        skipped_boxes=skipped,
     )
 
 
@@ -313,4 +374,10 @@ def _uuid(value: str | None) -> UUID | None:
         return None
 
 
-__all__ = ["build_request", "fetch_records", "frame_boxes", "run_query"]
+__all__ = [
+    "build_request",
+    "fetch_records",
+    "frame_boxes",
+    "run_query",
+    "run_vector_query",
+]

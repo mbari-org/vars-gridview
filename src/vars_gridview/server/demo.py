@@ -19,7 +19,13 @@ import cv2
 import numpy as np
 
 from vars_gridview.server.memory import InMemoryAnnosaurus, MemoryResponse
+from vars_gridview.server.memory_vectors import (
+    MemoryEmbedder,
+    MemoryStore,
+    image_features,
+)
 from vars_gridview.server.session import Services
+from vars_gridview.server.vectors import VectorService
 from vars_gridview.services.annotation_operations import AnnotationOperations
 from vars_gridview.services.annotation_service import AnnotationService
 
@@ -38,6 +44,87 @@ CONCEPTS = [
     "Sergestes similis",
     "Physonectae",
 ]
+# Taxonomy for the demo concepts, as Qdrant's payload would have it.
+_CNIDARIA = {"kingdom": "Animalia", "phylum": "Cnidaria", "class": "Hydrozoa"}
+_SIPHS = {**_CNIDARIA, "order": "Siphonophorae"}
+_CEPHS = {"kingdom": "Animalia", "phylum": "Mollusca", "class": "Cephalopoda"}
+TAXONOMY = {
+    "Aegina citrea": {
+        **_CNIDARIA,
+        "order": "Narcomedusae",
+        "family": "Aeginidae",
+        "genus": "Aegina",
+        "species": "Aegina citrea",
+    },
+    "Solmissus": {
+        **_CNIDARIA,
+        "order": "Narcomedusae",
+        "family": "Cuninidae",
+        "genus": "Solmissus",
+    },
+    "Nanomia bijuga": {
+        **_SIPHS,
+        "family": "Agalmatidae",
+        "genus": "Nanomia",
+        "species": "Nanomia bijuga",
+    },
+    "Apolemia": {**_SIPHS, "family": "Apolemiidae", "genus": "Apolemia"},
+    "Physonectae": {**_SIPHS},
+    "Chiroteuthis calyx": {
+        **_CEPHS,
+        "order": "Oegopsida",
+        "family": "Chiroteuthidae",
+        "genus": "Chiroteuthis",
+        "species": "Chiroteuthis calyx",
+    },
+    "Vampyroteuthis infernalis": {
+        **_CEPHS,
+        "order": "Vampyromorphida",
+        "family": "Vampyroteuthidae",
+        "genus": "Vampyroteuthis",
+        "species": "Vampyroteuthis infernalis",
+    },
+    "Bathochordaeus stygius": {
+        "kingdom": "Animalia",
+        "phylum": "Chordata",
+        "class": "Appendicularia",
+        "family": "Oikopleuridae",
+        "genus": "Bathochordaeus",
+        "species": "Bathochordaeus stygius",
+    },
+    "Beroe": {
+        "kingdom": "Animalia",
+        "phylum": "Ctenophora",
+        "class": "Nuda",
+        "order": "Beroida",
+        "family": "Beroidae",
+        "genus": "Beroe",
+    },
+    "Poeobius meseres": {
+        "kingdom": "Animalia",
+        "phylum": "Annelida",
+        "class": "Polychaeta",
+        "family": "Flabelligeridae",
+        "genus": "Poeobius",
+        "species": "Poeobius meseres",
+    },
+    "Tomopteris": {
+        "kingdom": "Animalia",
+        "phylum": "Annelida",
+        "class": "Polychaeta",
+        "family": "Tomopteridae",
+        "genus": "Tomopteris",
+    },
+    "Sergestes similis": {
+        "kingdom": "Animalia",
+        "phylum": "Arthropoda",
+        "class": "Malacostraca",
+        "order": "Decapoda",
+        "family": "Sergestidae",
+        "genus": "Sergestes",
+        "species": "Sergestes similis",
+    },
+}
 PARTS = ["self", "tentacle", "bell", "house", "fin"]
 USERS = ["brian", "kakani", "kevin", "lonny", "nancy", "susan"]
 SEQUENCES = ["Doc Ricketts 1544", "Doc Ricketts 1601", "Ventana 4410"]
@@ -213,6 +300,57 @@ class DemoFrames:
         return cv2.GaussianBlur(frame, (3, 3), 0)
 
 
+def _index_demo_boxes(
+    annosaurus: DemoAnnosaurus, frames: DemoFrames, store: MemoryStore
+) -> None:
+    """Embed every demo box from its crop, the way Qdrant holds VARS boxes."""
+    with annosaurus._lock:
+        rows = list(annosaurus._rows())
+    by_url: dict[str, list[dict]] = {}
+    for row in rows:
+        by_url.setdefault(row["image_url"], []).append(row)
+    for url, on_frame in by_url.items():
+        if not url:
+            continue
+        frame = frames.fetch_full_image(url)
+        for row in on_frame:
+            try:
+                box = json.loads(row["link_value"])
+                x, y, w, h = (
+                    round(float(box[k])) for k in ("x", "y", "width", "height")
+                )
+            except (ValueError, KeyError, TypeError):
+                continue
+            crop = frame[max(y, 0) : y + h, max(x, 0) : x + w]
+            if not crop.size:
+                continue
+            ok, png = cv2.imencode(".png", crop)
+            if not ok:
+                continue
+            store.add(
+                row["association_uuid"],
+                image_features(png.tobytes()),
+                {
+                    "observation": {
+                        "uuid": row["observation_uuid"],
+                        "concept": row["concept"],
+                        "observer": row["observer"],
+                    },
+                    "taxonomy": TAXONOMY.get(row["concept"], {}),
+                    "box": {"x": x, "y": y, "width": w, "height": h},
+                    "media": {"video_sequence_name": row["video_sequence_name"]},
+                    "ancillary": {"depth": row["depth_meters"]},
+                },
+            )
+
+
+def demo_vectors(login) -> VectorService:
+    """Embeddings and a vector store for the demo boxes (built on first use)."""
+    annosaurus, frames = login.annosaurus, login.frames
+    store = MemoryStore(lambda s: _index_demo_boxes(annosaurus, frames, s))
+    return VectorService(MemoryEmbedder(store), store)
+
+
 def demo_login():
     """Return a login function whose users all share one demo dataset."""
     # GRIDVIEW_DEMO_LATENCY_MS simulates a slow VARS per request.
@@ -234,7 +372,9 @@ def demo_login():
             ),
         )
 
+    login.annosaurus = annosaurus
+    login.frames = frames
     return login
 
 
-__all__ = ["demo_login"]
+__all__ = ["demo_login", "demo_vectors"]

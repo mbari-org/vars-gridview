@@ -9,6 +9,7 @@ import uvicorn
 
 from vars_gridview.server.app import create_app
 from vars_gridview.server.config import ServerConfig
+from vars_gridview.server.vectors import warm_up
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -29,11 +30,13 @@ def main(argv: list[str] | None = None) -> None:
     # Sessions live in memory, so this must stay a single process.
     config = ServerConfig.from_env()
     if args.demo:
-        from vars_gridview.server.demo import demo_login
+        from vars_gridview.server.demo import demo_login, demo_vectors
 
-        app = create_app(config, login=demo_login())
+        login = demo_login()
+        app = create_app(config, login=login, vectors=demo_vectors(login))
     else:
         app = create_app(config)
+    warm_up()
     uvicorn.run(
         app,
         host=args.host,

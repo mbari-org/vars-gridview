@@ -9,7 +9,9 @@ from fastapi.testclient import TestClient
 
 from vars_gridview.server.app import CSRF_HEADER, create_app
 from vars_gridview.server.config import ServerConfig
+from vars_gridview.server.memory_vectors import MemoryEmbedder, MemoryStore
 from vars_gridview.server.session import Services
+from vars_gridview.server.vectors import VectorService
 from vars_gridview.services.annotation_operations import AnnotationOperations
 from vars_gridview.services.annotation_service import AnnotationService
 
@@ -55,6 +57,8 @@ class _World:
         )
         self.kb = FakeKnowledgeBase(aliases={"jelly": "Aegina"})
         self.roi = _FakeRoi()
+        self.store = MemoryStore()
+        self.vectors = VectorService(MemoryEmbedder(self.store), self.store)
 
     def login(self, raziel_url: str, username: str, password: str) -> Services:
         if password != "secret":
@@ -79,7 +83,9 @@ def world() -> _World:
 
 
 def _client(world: _World, **config) -> TestClient:
-    return TestClient(create_app(ServerConfig(**config), login=world.login))
+    return TestClient(
+        create_app(ServerConfig(**config), login=world.login, vectors=world.vectors)
+    )
 
 
 def _signed_in(world: _World, username: str = "kevin") -> TestClient:
@@ -667,3 +673,139 @@ def test_drawing_needs_a_known_concept(world) -> None:
     )
 
     assert response.status_code == 422
+
+
+def _unit(*hot: int) -> np.ndarray:
+    v = np.zeros(64, np.float32)
+    for i in hot:
+        v[i] = 1.0
+    return v
+
+
+def _point(
+    world, uuid: str, vector, concept: str, taxonomy: dict | None = None, box=None
+):
+    world.store.add(
+        uuid,
+        vector,
+        {
+            "observation": {
+                "uuid": "00000000-0000-0000-0000-00000000ffff",
+                "concept": concept,
+            },
+            "taxonomy": taxonomy or {},
+            "box": box or {},
+        },
+    )
+
+
+def test_similarity_scores_the_page_against_chosen_boxes(world) -> None:
+    _point(world, A, _unit(0), "Aegina")
+    _point(world, B, _unit(0, 1), "Aegina")
+    _point(world, C, _unit(5), "Nanomia")
+    client = _signed_in(world)
+    _query(client, limit=10)
+
+    scores = _post(
+        client, "/api/vectors/similarity", {"uuids": [A, B, C], "anchors": [A]}
+    )
+
+    assert scores[A] > scores[B] > scores[C]
+    assert scores[A] == pytest.approx(1.0)
+
+
+def test_classify_suggests_what_neighbours_are(world) -> None:
+    _point(world, A, _unit(0), "Aegina")
+    taxonomy = {"kingdom": "Animalia", "genus": "Nanomia", "species": "Nanomia bijuga"}
+    for i in range(5):
+        _point(
+            world,
+            f"00000000-0000-0000-0000-0000000001{i:02x}",
+            _unit(0, 2),
+            "Nanomia",
+            taxonomy,
+        )
+    client = _signed_in(world)
+    _query(client, limit=10)
+
+    result = _post(client, "/api/vectors/classify", {"uuids": [A], "k": 5})
+
+    suggestion = result[A]
+    assert suggestion["suggestion"]["name"] == "Nanomia"
+    assert suggestion["agreement"] == 0  # labeled Aegina; neighbours disagree
+    assert suggestion["ranks"][-1] == {
+        "rank": "species",
+        "name": "Nanomia bijuga",
+        "p": 1.0,
+    }
+
+
+def test_boxes_qdrant_lacks_are_embedded_from_their_crop(world) -> None:
+    client = _signed_in(world)  # the store is empty
+    _query(client, limit=10)
+
+    scores = _post(client, "/api/vectors/similarity", {"uuids": [A, B], "anchors": [A]})
+
+    assert set(scores) == {A, B}
+
+
+def test_query_by_example_returns_nearest_boxes_best_first(world) -> None:
+    _point(world, A, _unit(0), "Aegina")
+    _point(world, B, _unit(0, 1), "Aegina")
+    _point(world, C, _unit(7), "Nanomia")
+    client = _signed_in(world)
+    _query(client, limit=10)
+
+    page = _query(client, vector={"uuids": [A], "model": "dinov3", "limit": 2})
+
+    assert [loc["uuid"] for loc in page["localizations"]] == [A, B]
+    assert page["localizations"][0]["score"] == pytest.approx(1.0)
+    assert page["total"] == 2
+
+
+def test_query_by_description_narrows_by_concept_in_qdrant(world) -> None:
+    _point(world, A, _unit(0), "Aegina")
+    _point(world, C, _unit(7), "Nanomia")
+    client = _signed_in(world)
+
+    page = _query(
+        client,
+        constraints=[{"column": "concept", "equals": "Aegina"}],
+        vector={"text": "something like a nanomia", "model": "siglip2", "limit": 5},
+    )
+
+    assert [loc["uuid"] for loc in page["localizations"]] == [A]
+
+
+def test_text_search_needs_a_model_with_text(world) -> None:
+    client = _signed_in(world)
+
+    response = client.post(
+        "/api/query",
+        json={"vector": {"text": "jelly", "model": "dinov3"}},
+        headers=HEADERS,
+    )
+
+    assert response.status_code == 502
+    assert "can't search by text" in response.json()["detail"]
+
+
+def test_map_lays_boxes_out_in_the_unit_square(world) -> None:
+    for uuid, v in ((A, _unit(0)), (B, _unit(1)), (C, _unit(2))):
+        _point(world, uuid, v, "Aegina")
+    client = _signed_in(world)
+    _query(client, limit=10)
+
+    layout = _post(client, "/api/vectors/map", {"uuids": [A, B, C]})
+
+    assert set(layout) == {A, B, C}
+    assert all(0 <= x <= 1 and 0 <= y <= 1 for x, y in layout.values())
+
+
+def test_vector_status_reports_models_and_services(world) -> None:
+    client = _signed_in(world)
+
+    status = client.get("/api/vectors/status").json()
+
+    assert {m["key"] for m in status["models"]} == {"dinov3", "bioclip2", "siglip2"}
+    assert status["qdrant"]["ok"] and status["embeddings"]["ok"]

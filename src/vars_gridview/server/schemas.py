@@ -45,8 +45,23 @@ class Constraint(BaseModel):
     isnull: bool | None = None
 
 
+class VectorQuery(BaseModel):
+    """Find boxes by meaning: a description, or boxes like some examples.
+
+    The nearest *limit* boxes in Qdrant (narrowed by the constraints it can
+    apply) become the result, then the query's constraints still apply.
+    """
+
+    model: str = "siglip2"
+    text: str | None = Field(default=None, max_length=500)
+    uuids: list[UUID] = Field(default_factory=list, max_length=500)
+    limit: int = Field(default=500, ge=1, le=5000)
+    min_score: float | None = None
+
+
 class QueryRequest(BaseModel):
     constraints: list[Constraint] = Field(default_factory=list)
+    vector: VectorQuery | None = None
     limit: int = Field(default=1000, ge=1)
     offset: int = Field(default=0, ge=0)
     # Total when the current page loaded; set when paging forward so boxes
@@ -77,6 +92,8 @@ class Localization(BaseModel):
     video_reference_uuid: str | None
     elapsed_time_millis: int | None
     ancillary: dict[str, Any]
+    # How well it matched a description or example search, when there was one.
+    score: float | None = None
 
 
 class SkippedBox(BaseModel):
@@ -139,6 +156,43 @@ class DeletePlan(BaseModel):
     dangling_observations: int
 
 
+class ModelChoice(BaseModel):
+    model: str = "dinov3"
+
+
+class SimilarityRequest(ModelChoice):
+    uuids: list[UUID] = Field(min_length=1)
+    anchors: list[UUID] = Field(min_length=1, max_length=500)
+
+
+class ClassifyRequest(ModelChoice):
+    uuids: list[UUID] = Field(min_length=1, max_length=5000)
+    k: int = Field(default=25, ge=3, le=200)
+    threshold: float = Field(default=0.6, gt=0, le=1)
+
+
+class MapRequest(ModelChoice):
+    uuids: list[UUID] = Field(min_length=1, max_length=20000)
+
+
+class Vote(BaseModel):
+    name: str
+    p: float
+
+
+class RankVote(Vote):
+    rank: str
+
+
+class Suggestion(BaseModel):
+    concepts: list[Vote]
+    ranks: list[RankVote]
+    suggestion: Vote | None
+    suggestion_rank: str | None
+    agreement: float
+    neighbors: int
+
+
 class Failure(BaseModel):
     uuid: UUID
     error: str
@@ -183,6 +237,7 @@ class MutationResult(BaseModel):
 
 __all__ = [
     "Box",
+    "ClassifyRequest",
     "ConceptRemap",
     "Constraint",
     "CreateRequest",
@@ -192,14 +247,21 @@ __all__ = [
     "LabelRequest",
     "Localization",
     "LoginRequest",
+    "MapRequest",
+    "ModelChoice",
     "MutationResult",
     "QueryPage",
     "QueryRequest",
+    "RankVote",
     "RepairResult",
     "Restored",
     "SelectionRequest",
     "SessionInfo",
+    "SimilarityRequest",
     "SkippedBox",
+    "Suggestion",
     "TrainingRequest",
+    "VectorQuery",
     "VerifyRequest",
+    "Vote",
 ]

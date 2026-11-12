@@ -11,10 +11,11 @@ import logging
 import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import replace
+from dataclasses import asdict, replace
 from typing import Annotated
 from uuid import UUID
 
+import cv2
 import requests
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
@@ -22,12 +23,13 @@ from fastapi.staticfiles import StaticFiles
 
 from vars_gridview import __version__
 from vars_gridview.server.config import ServerConfig
-from vars_gridview.server.frames import FrameCache, crop_frame, encode_jpeg
+from vars_gridview.server.frames import FrameCache, FrameSource, crop_frame, encode_jpeg
 from vars_gridview.server.history import Change
 from vars_gridview.server.registry import LocalizationRecord
-from vars_gridview.server.results import frame_boxes, run_query
+from vars_gridview.server.results import frame_boxes, run_query, run_vector_query
 from vars_gridview.server.schemas import (
     Box,
+    ClassifyRequest,
     ConceptRemap,
     CreateRequest,
     DeletePlan,
@@ -36,6 +38,7 @@ from vars_gridview.server.schemas import (
     LabelRequest,
     Localization,
     LoginRequest,
+    MapRequest,
     MutationResult,
     QueryPage,
     QueryRequest,
@@ -43,6 +46,8 @@ from vars_gridview.server.schemas import (
     Restored,
     SelectionRequest,
     SessionInfo,
+    SimilarityRequest,
+    Suggestion,
     TrainingRequest,
     VerifyRequest,
 )
@@ -52,12 +57,18 @@ from vars_gridview.server.session import (
     UserSession,
     login_with_raziel,
 )
+from vars_gridview.server.vectors import CropLoader, VectorService
 from vars_gridview.services.annotation_operations import (
     BulkResult,
     EditStep,
     UnknownConceptError,
 )
 from vars_gridview.services.skips import repair_box
+from vars_gridview.services.vectors import (
+    EmbeddingClient,
+    VectorServiceError,
+    VectorStore,
+)
 
 _log = logging.getLogger(__name__)
 
@@ -87,8 +98,10 @@ def create_app(
     *,
     login: Login = login_with_raziel,
     sessions: SessionStore | None = None,
+    vectors: VectorService | None = None,
 ) -> FastAPI:
     config = config or ServerConfig()
+    vectors = vectors or _vector_service(config)
     sessions = sessions or SessionStore(
         config.session_ttl_seconds, per_user=config.sessions_per_user
     )
@@ -180,6 +193,15 @@ def create_app(
         if body.limit > config.max_page_size:
             raise HTTPException(
                 422, f"Page size is limited to {config.max_page_size:,}"
+            )
+        if body.vector is not None:
+            return _upstream(
+                run_vector_query,
+                session,
+                body.constraints,
+                body.vector,
+                vectors,
+                cropper(session),
             )
         return _upstream(
             run_query,
@@ -526,6 +548,9 @@ def create_app(
         source = session.registry.source(source_id)
         if source is None:
             raise HTTPException(404, "Unknown frame; run the query again")
+        return source, frame_of(session, source)
+
+    def frame_of(session: UserSession, source: FrameSource):
         roi = session.services.roi
 
         def fetch():
@@ -539,7 +564,73 @@ def create_app(
         frame = frames.get(source.id, fetch)
         if frame is None:
             raise HTTPException(502, "Could not load this frame")
-        return source, frame
+        return frame
+
+    def cropper(session: UserSession) -> CropLoader:
+        """Tight crops of boxes, cut like those in Qdrant, for embedding."""
+
+        def crop(record: LocalizationRecord) -> bytes | None:
+            try:
+                image = frame_of(session, record.source)
+            except HTTPException:
+                return None
+            a = record.association
+            roi = crop_frame(image, record.source, a.x, a.y, a.width, a.height, 1024)
+            if roi is None:
+                return None
+            ok, png = cv2.imencode(".png", roi)
+            return png.tobytes() if ok else None
+
+        return crop
+
+    # Embeddings
+
+    def loaded(session: UserSession, uuids: list[UUID]) -> list[LocalizationRecord]:
+        records, _ = session.registry.records(uuids)
+        if not records:
+            raise HTTPException(
+                404, "None of those boxes are loaded; run the query again"
+            )
+        return records
+
+    @api.get("/vectors/status")
+    def vector_status(session: Session) -> dict:
+        return vectors.status()
+
+    @api.post("/vectors/similarity")
+    def similarity(body: SimilarityRequest, session: Session) -> dict[str, float]:
+        """Each box's similarity to the closest of the anchor boxes."""
+        records = loaded(session, body.uuids)
+        anchors = loaded(session, body.anchors)
+        scores = _vectors(
+            vectors.similarity, records, anchors, body.model, cropper(session)
+        )
+        return {str(u): s for u, s in scores.items()}
+
+    @api.post("/vectors/classify")
+    def classify(body: ClassifyRequest, session: Session) -> dict[str, Suggestion]:
+        """What each box's nearest neighbours across VARS say it is."""
+        records = loaded(session, body.uuids)
+        results = _vectors(
+            vectors.classify,
+            records,
+            body.model,
+            cropper(session),
+            body.k,
+            body.threshold,
+        )
+        return {
+            str(u): Suggestion.model_validate(asdict(c)) for u, c in results.items()
+        }
+
+    @api.post("/vectors/map")
+    def embedding_map(
+        body: MapRequest, session: Session
+    ) -> dict[str, tuple[float, float]]:
+        """A 2D layout of boxes by embedding, in [0, 1]."""
+        records = loaded(session, body.uuids)
+        layout = _vectors(vectors.project, records, body.model, cropper(session))
+        return {str(u): xy for u, xy in layout.items()}
 
     def jpeg(data: bytes) -> Response:
         return Response(
@@ -602,6 +693,24 @@ def create_app(
     return app
 
 
+def _vector_service(config: ServerConfig) -> VectorService:
+    embedder = EmbeddingClient(config.embeddings_url) if config.embeddings_url else None
+    store = (
+        VectorStore(config.qdrant_url, config.qdrant_collection, config.qdrant_api_key)
+        if config.qdrant_url
+        else None
+    )
+    return VectorService(embedder, store, config.vector_cache_entries)
+
+
+def _vectors(fn, *args):
+    """Call the vector service, turning its failures into 502s."""
+    try:
+        return _upstream(fn, *args)
+    except VectorServiceError as exc:
+        raise HTTPException(502, str(exc)) from exc
+
+
 def _upstream(fn, *args, **kwargs):
     """Call an M3-backed function, turning upstream failures into 502s."""
     try:
@@ -610,6 +719,8 @@ def _upstream(fn, *args, **kwargs):
         raise HTTPException(502, f"VARS request failed: {exc}") from exc
     except requests.RequestException as exc:
         raise HTTPException(502, f"Could not reach VARS: {exc}") from exc
+    except VectorServiceError as exc:
+        raise HTTPException(502, str(exc)) from exc
     except RuntimeError as exc:
         raise HTTPException(502, str(exc)) from exc
 

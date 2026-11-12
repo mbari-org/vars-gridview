@@ -8,6 +8,10 @@ from dataclasses import dataclass
 from pathlib import Path
 
 DEFAULT_RAZIEL_URL = "https://m3.shore.mbari.org/config"
+# Not part of the VARS stack, so Raziel doesn't know them.
+DEFAULT_EMBEDDINGS_URL = "http://scirocco.shore.mbari.org:5000"
+DEFAULT_QDRANT_URL = "http://scirocco.shore.mbari.org:6333"
+DEFAULT_QDRANT_COLLECTION = "vars_annotations"
 PACKAGED_STATIC_DIR = Path(__file__).parent / "static"
 
 
@@ -28,6 +32,13 @@ class ServerConfig:
         image_workers: Threads fetching and cropping frames for all users.
         sessions_per_user: Signed-in sessions kept per username.
         static_dir: Built web app to serve, or ``None`` for API only.
+        embeddings_url: Embedding model server (empty disables it).
+        qdrant_url: Qdrant holding embeddings of every VARS box (empty
+            disables it).
+        qdrant_collection: Collection with one point per box, keyed by the
+            box's association UUID.
+        qdrant_api_key: Qdrant API key, if it needs one.
+        vector_cache_entries: Box embeddings kept in memory, per model.
     """
 
     raziel_url: str = DEFAULT_RAZIEL_URL
@@ -38,6 +49,11 @@ class ServerConfig:
     image_workers: int = 16
     sessions_per_user: int = 3
     static_dir: Path | None = None
+    embeddings_url: str = DEFAULT_EMBEDDINGS_URL
+    qdrant_url: str = DEFAULT_QDRANT_URL
+    qdrant_collection: str = DEFAULT_QDRANT_COLLECTION
+    qdrant_api_key: str | None = None
+    vector_cache_entries: int = 50_000
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> ServerConfig:
@@ -54,6 +70,15 @@ class ServerConfig:
             max_page_size=int(env.get("GRIDVIEW_MAX_PAGE_SIZE", cls.max_page_size)),
             image_workers=int(env.get("GRIDVIEW_IMAGE_WORKERS", cls.image_workers)),
             static_dir=static_dir if (static_dir / "index.html").exists() else None,
+            embeddings_url=env.get("GRIDVIEW_EMBEDDINGS_URL", DEFAULT_EMBEDDINGS_URL),
+            qdrant_url=env.get("GRIDVIEW_QDRANT_URL", DEFAULT_QDRANT_URL),
+            qdrant_collection=env.get(
+                "GRIDVIEW_QDRANT_COLLECTION", DEFAULT_QDRANT_COLLECTION
+            ),
+            qdrant_api_key=env.get("GRIDVIEW_QDRANT_API_KEY") or None,
+            vector_cache_entries=int(
+                env.get("GRIDVIEW_VECTOR_CACHE_ENTRIES", cls.vector_cache_entries)
+            ),
         )
 
 
