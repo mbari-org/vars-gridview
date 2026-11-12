@@ -89,7 +89,29 @@ Put it behind HTTPS. Sessions live in memory, so run a single process; restartin
 | `GRIDVIEW_IMAGE_WORKERS` | `16` | Threads fetching and cropping frames for all users |
 | `GRIDVIEW_STATIC_DIR` | packaged build | Serve a different web build |
 
-Not in the web version yet: similarity sort with embeddings, image-based sorts (sharpness, hue), and opening a box in a video player.
+Not in the web version: controlling Sharktopoda (a local video player). Boxes link to their video at the moment instead, and can play it inline.
+
+### Embeddings and the vector database
+
+GridView uses two services outside the VARS stack: the multi-model embedding server and the Qdrant collection holding an embedding of every VARS box (keyed by association UUID). A box's vector comes from Qdrant when Qdrant's copy of the box is current, otherwise from its crop via the embedding server. With them, GridView can:
+
+- **Find by description**: type what you want in the query panel (SigLIP 2, or BioCLIP 2 for taxon names); it combines with the filters, and results come best match first.
+- **Find similar** (Shift+S): boxes across VARS like the selected ones, optionally with the same label.
+- **Sort by similarity** (S) to the selection, or **rank by meaning** (Shift+Enter in the gallery filter) against a description.
+- **Check labels** (C, or for the whole page): each box's nearest neighbours vote, rank by rank (kingdom to species), weighted by similarity; the suggestion is the deepest rank they agree on, and only labels the knowledge base has. Boxes the vote disagrees with are marked and can be filtered, sorted by doubt, and relabeled in one step. Suggestions read labels from Qdrant, which can lag VARS: they are for a person to confirm.
+- **Map**: a gallery layout placing boxes by visual similarity (UMAP), colored by concept, to spot clusters and strays.
+
+Models are chosen per user in Settings (Ctrl+,). The services are set on the server:
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `GRIDVIEW_EMBEDDINGS_URL` | `http://scirocco.shore.mbari.org:5000` | Embedding model server (empty disables) |
+| `GRIDVIEW_QDRANT_URL` | `http://scirocco.shore.mbari.org:6333` | Qdrant (empty disables) |
+| `GRIDVIEW_QDRANT_COLLECTION` | `vars_annotations` | Collection of box embeddings |
+| `GRIDVIEW_QDRANT_API_KEY` | none | Qdrant API key, if required |
+| `GRIDVIEW_VECTOR_CACHE_ENTRIES` | `50000` | Box embeddings kept in memory per model |
+
+The demo (`--demo`) uses an in-memory stand-in for both, so every feature works without them.
 
 ## Credits
 
