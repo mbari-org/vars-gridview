@@ -102,7 +102,9 @@ def run_vector_query(
         *constraints,
         Constraint(column="association_uuid", **{"in": list(scores)}),
     ]
-    request = build_request(narrowed, len(scores), 0)
+    # A box comes back once per image on its moment, so allow many rows per
+    # box; the UUID list bounds the result anyway.
+    request = build_request(narrowed, len(scores) * ROWS_PER_BOX, 0)
     records, skips, rows = fetch_records(session, request, generation)
     localizations = []
     for record in records:
@@ -166,6 +168,8 @@ def run_query(
     )
 
 
+# Rows a box may span in a query result (one per image on its moment).
+ROWS_PER_BOX = 20
 # Enough for any one frame; real frames hold a few dozen boxes at most.
 FRAME_BOX_LIMIT = 5000
 

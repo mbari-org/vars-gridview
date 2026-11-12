@@ -834,3 +834,19 @@ def test_page_can_be_ranked_by_a_description(world) -> None:
     )
 
     assert scores[A] > scores[B]
+
+
+def test_example_search_keeps_boxes_that_span_several_rows(world) -> None:
+    # Like the real annotations view: each box once per image on its moment.
+    matching = world.annosaurus._matching
+    world.annosaurus._matching = lambda request: [
+        row for row in matching(request) for _ in range(2)
+    ]
+    _point(world, A, _unit(0), "Aegina")
+    _point(world, B, _unit(0, 1), "Aegina")
+    client = _signed_in(world)
+    _query(client, limit=10)
+
+    page = _query(client, vector={"uuids": [A], "model": "dinov3", "limit": 2})
+
+    assert {loc["uuid"] for loc in page["localizations"]} == {A, B}
