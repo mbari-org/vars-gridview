@@ -5,6 +5,7 @@ import type { Localization } from "@/api/types";
 import Icon from "@/components/Icon.vue";
 import { conceptColor } from "@/lib/color";
 import { labelOf } from "@/lib/labels";
+import { usePrefs } from "@/stores/prefs";
 
 const props = defineProps<{
   loc: Localization;
@@ -16,11 +17,19 @@ const props = defineProps<{
   score?: number | null;
   /** A different label the neighbours suggest, if they doubt this one. */
   doubt?: string | null;
+  /** A note from an opened list. */
+  note?: string | null;
 }>();
 
+const prefsStore = usePrefs();
 const state = ref<"loading" | "ready" | "error">("loading");
 const src = computed(() =>
-  cropUrl(props.loc.source_id, props.loc.box, Math.ceil(props.size * (window.devicePixelRatio || 1))),
+  cropUrl(
+    props.loc.source_id,
+    props.loc.box,
+    Math.ceil(props.size * (window.devicePixelRatio || 1)),
+    prefsStore.cropFx,
+  ),
 );
 watch(src, () => (state.value = "loading"));
 
@@ -45,6 +54,7 @@ const tooltip = computed(() =>
   >
     <img
       :src="src"
+      :style="{ filter: prefsStore.imageFilter || undefined }"
       alt=""
       draggable="false"
       decoding="async"
@@ -61,7 +71,8 @@ const tooltip = computed(() =>
     </TransitionGroup>
     <div class="check"><Icon name="check" :size="13" /></div>
     <span v-if="score != null" class="score" :title="`Score ${score.toFixed(3)}`">{{ score.toFixed(2) }}</span>
-    <span v-if="doubt" class="doubt" :title="`Neighbours suggest ${doubt}`">
+    <span v-if="note" class="note" :title="note">{{ note }}</span>
+    <span v-else-if="doubt" class="doubt" :title="`Neighbours suggest ${doubt}`">
       <Icon name="alert" :size="11" /> {{ doubt }}
     </span>
     <div class="label">
@@ -212,6 +223,20 @@ img {
   background: rgba(4, 8, 10, 0.8);
   color: var(--accent);
   font: 600 11px/1.5 var(--mono);
+}
+.note {
+  position: absolute;
+  left: 6px;
+  right: 6px;
+  bottom: 30px;
+  overflow: hidden;
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: rgba(8, 30, 40, 0.92);
+  color: var(--accent-strong);
+  font-size: 11px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 /* Above the label: what the neighbours think it is instead. */
 .doubt {

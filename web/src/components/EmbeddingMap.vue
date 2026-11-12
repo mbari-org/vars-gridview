@@ -22,7 +22,8 @@ const view = useView();
 const analysis = useAnalysis();
 const selection = useSelection();
 const edits = useEdits();
-const { prefs } = usePrefs();
+const prefsStore = usePrefs();
+const { prefs } = prefsStore;
 const menu = useMenu();
 
 const SIZE = 1000;
@@ -211,7 +212,11 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKey));
     </svg>
 
     <div v-if="hover" class="peek" :style="{ left: `${hover.x + 14}px`, top: `${hover.y + 14}px` }">
-      <img :src="cropUrl(hover.loc.source_id, hover.loc.box, 160)" alt="" />
+      <img
+        :src="cropUrl(hover.loc.source_id, hover.loc.box, 160, prefsStore.cropFx)"
+        :style="{ filter: prefsStore.imageFilter || undefined }"
+        alt=""
+      />
       <span><span class="dot" :style="{ background: conceptColor(hover.loc.concept) }" />{{ labelOf(hover.loc) }}</span>
     </div>
 

@@ -214,3 +214,16 @@ describe("duplicates", () => {
     expect(groups.map((g) => g.map((l) => l.uuid))).toEqual([["b", "a"]]);
   });
 });
+
+describe("box lists", () => {
+  it("reads UUIDs in file order with notes, from CSV or a bare column", async () => {
+    const { parseBoxList } = await import("@/lib/boxlist");
+    const a = "0f58c36a-f3df-5379-be21-111111111111";
+    const b = "0f58c36a-f3df-5379-be21-222222222222";
+    const csv = `association_uuid,suggested,note\n${b},Poeobius,"blurry, check"\n${a},,\nnot-a-uuid,x,y\n${b},dup,\n`;
+    const list = parseBoxList(csv, "fix.csv");
+    expect(list.boxes).toEqual([{ uuid: b, note: "Poeobius · blurry, check" }, { uuid: a }]);
+    expect(list.rejected).toBe(1);
+    expect(parseBoxList(`${a.toUpperCase()}\n${b}\n`).boxes.map((x) => x.uuid)).toEqual([a, b]);
+  });
+});

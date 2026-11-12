@@ -27,6 +27,7 @@ import type { Modifier } from "@/lib/selection";
 import { load, save } from "@/lib/storage";
 import { useEdits } from "@/stores/edits";
 import { useMenu } from "@/stores/menu";
+import { usePrefs } from "@/stores/prefs";
 import { useResults } from "@/stores/results";
 import { useSelection } from "@/stores/selection";
 import { useStage } from "@/stores/stage";
@@ -52,6 +53,7 @@ const selection = useSelection();
 const stage = useStage();
 const gallery = useView();
 const menu = useMenu();
+const prefsStore = usePrefs();
 const svg = ref<SVGSVGElement>();
 const status = ref<"loading" | "ready" | "error">("loading");
 const frame = ref({ w: 0, h: 0 }); // in box (source) pixels
@@ -64,7 +66,7 @@ watch(autoZoom, (v) => save("autoZoom", v));
 
 // Shown dashed until the server has it; edits queue, so dragging stays live.
 const saving = computed(() => !!props.active && edits.pending.has(props.active.uuid));
-const src = computed(() => frameUrl(props.anchor.source_id));
+const src = computed(() => frameUrl(props.anchor.source_id, undefined, prefsStore.frameFx));
 const box = computed(() => draft.value ?? props.active?.box ?? null);
 /** Source pixels per screen pixel (meet scaling uses the larger ratio). */
 const unit = computed(() => Math.max(view.value.w / viewport.value.w, view.value.h / viewport.value.h));
@@ -416,6 +418,7 @@ const labelSize = computed(() => 12 * unit.value);
         :width="frame.w || 1"
         :height="frame.h || 1"
         preserveAspectRatio="none"
+        :style="{ filter: prefsStore.imageFilter || undefined }"
         @load="onImageLoad"
         @error="status = 'error'"
       />

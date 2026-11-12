@@ -10,6 +10,7 @@ import type { Modifier } from "@/lib/selection";
 import { MOD } from "@/lib/keys";
 import { plural } from "@/lib/labels";
 import { SORT_OPTIONS, type Tri } from "@/lib/view";
+import ConfidenceFilter from "@/components/ConfidenceFilter.vue";
 import EmbeddingMap from "@/components/EmbeddingMap.vue";
 import { useAnalysis } from "@/stores/analysis";
 import { useMenu } from "@/stores/menu";
@@ -104,6 +105,19 @@ function onBox(uuid: string, modifier: Modifier | "focus") {
   else selection.click(uuid, modifier);
 }
 
+/** The selection when a drag began; the drag applies to it. */
+let bandBase: ReadonlySet<string> | null = null;
+
+function onBand(uuids: string[], mode: "replace" | "add" | "remove", phase: "move" | "end") {
+  bandBase ??= new Set(selection.selected);
+  selection.applyBand(uuids, mode, bandBase);
+  if (phase === "end") bandBase = null;
+}
+
+function framesToBoxes(sourceIds: string[]): string[] {
+  return sourceIds.flatMap((id) => framesById.value.get(id)?.boxes.map((b) => b.uuid) ?? []);
+}
+
 /** Right-click: act on the selection, selecting the target first if needed. */
 function onBoxMenu(uuid: string, event: MouseEvent) {
   if (!selection.selected.has(uuid)) selection.click(uuid);
@@ -189,6 +203,7 @@ function onSortChange() {
             {{ o.label }}<span v-if="o.id === 'yes'" class="n">{{ counts.training }}</span>
           </button>
         </div>
+        <ConfidenceFilter />
         <button
           v-if="analysis.checked"
           class="btn sm doubt"
@@ -335,9 +350,11 @@ function onSortChange() {
         :keys="view.visibleIds"
         :tile-size="view.tileSize"
         :focus-key="selection.focus"
+        :is-selected="(u: string) => selection.selected.has(u)"
         @activate="onBox"
         @open="edits.dialog = { kind: 'label' }"
         @menu="onBoxMenu"
+        @band="(keys, mode, phase) => onBand(keys, mode, phase)"
       >
         <template #default="{ itemKey, width }">
           <Tile
@@ -348,6 +365,7 @@ function onSortChange() {
             :pending="edits.pending.has(itemKey)"
             :score="showScores ? analysis.scoreOf(results.items[itemKey]) : null"
             :doubt="analysis.doubtful.has(itemKey) ? analysis.suggestions[itemKey]?.suggestion?.name : null"
+            :note="query.list?.notes[itemKey] ?? null"
           />
         </template>
       </TileGrid>
@@ -357,9 +375,11 @@ function onSortChange() {
         :tile-size="Math.round(view.tileSize * 1.6)"
         :ratio="0.62"
         :focus-key="selection.focused?.source_id ?? null"
+        :is-selected="(k: string) => (framesById.get(k)?.boxes ?? []).every((b) => selection.selected.has(b.uuid))"
         @activate="onFrame"
         @open="edits.dialog = { kind: 'label' }"
         @menu="onFrameMenu"
+        @band="(keys, mode, phase) => onBand(framesToBoxes(keys), mode, phase)"
       >
         <template #default="{ itemKey, width }">
           <FrameTile

@@ -12,6 +12,7 @@ import {
 } from "@/lib/view";
 import { findDuplicates } from "@/lib/duplicates";
 import { useAnalysis } from "@/stores/analysis";
+import { useQuery } from "@/stores/query";
 import { useResults } from "@/stores/results";
 
 /** One frame in the gallery, with its shown boxes in display order. */
@@ -28,6 +29,7 @@ export const DEFAULT_STAGE_SHARE = 0.55;
 export const useView = defineStore("view", () => {
   const results = useResults();
   const analysis = useAnalysis();
+  const query = useQuery();
   const verified = ref<Tri>("any");
   const training = ref<Tri>("any");
   /** Only boxes whose neighbours doubt the label. */
@@ -35,6 +37,8 @@ export const useView = defineStore("view", () => {
   /** Only boxes drawn twice (near-identical boxes on one frame). */
   const duplicatesOnly = ref(false);
   const text = ref("");
+  /** Detector confidence range shown (0..1). */
+  const confidence = ref<[number, number]>([0, 1]);
   const sortId = ref<string>(load("sort", "query"));
   const descending = ref<boolean>(load("descending", false));
   /** Second sort key, for ties ("" for none). */
@@ -70,10 +74,13 @@ export const useView = defineStore("view", () => {
   watch(
     () => results.resultSet,
     () => {
-      if (results.list.some((l) => l.score != null)) {
+      if (query.list) {
+        sortId.value = "list";
+        descending.value = false;
+      } else if (results.list.some((l) => l.score != null)) {
         sortId.value = "similarity";
         descending.value = true;
-      } else if (["similarity", "doubt", "suggested"].includes(sortId.value)) {
+      } else if (["similarity", "doubt", "suggested", "list"].includes(sortId.value)) {
         sortId.value = "query";
       }
       doubtfulOnly.value = false;
@@ -86,6 +93,9 @@ export const useView = defineStore("view", () => {
     agreement: (l) => analysis.agreement(l),
     suggestion: (l) => analysis.suggestions[l.uuid]?.suggestion?.name ?? null,
     metric: (l, name) => analysis.metricOf(l, name),
+    outlier: (l) => analysis.arrangement[l.uuid]?.outlier ?? null,
+    order: (l) => analysis.arrangement[l.uuid]?.order ?? null,
+    listIndex: (l) => query.list?.order[l.uuid] ?? null,
   };
 
   /** Groups of near-identical boxes on the page, best copy first. */
@@ -99,7 +109,13 @@ export const useView = defineStore("view", () => {
     if (duplicatesOnly.value) {
       only = only ? new Set([...only].filter((u) => duplicateIds.value.has(u))) : duplicateIds.value;
     }
-    const f = { verified: verified.value, training: training.value, text: text.value, only };
+    const f = {
+      verified: verified.value,
+      training: training.value,
+      text: text.value,
+      only,
+      confidence: confidence.value,
+    };
     return results.list.filter((l) => matchesFilters(l, f));
   });
   const sortKeys = computed<SortKey[]>(() => [
@@ -113,8 +129,9 @@ export const useView = defineStore("view", () => {
   watch(
     [sortKeys, () => results.resultSet],
     () => {
-      const needs = sortKeys.value.some((k) => SORT_OPTIONS.find((o) => o.id === k.id)?.metric);
-      if (needs) analysis.measure(results.order);
+      const options = sortKeys.value.map((k) => SORT_OPTIONS.find((o) => o.id === k.id));
+      if (options.some((o) => o?.metric)) analysis.measure(results.order);
+      if (options.some((o) => o?.arrange)) analysis.arrange(results.order);
     },
     { immediate: true },
   );
@@ -135,6 +152,8 @@ export const useView = defineStore("view", () => {
       training.value !== "any" ||
       doubtfulOnly.value ||
       duplicatesOnly.value ||
+      confidence.value[0] > 0 ||
+      confidence.value[1] < 1 ||
       text.value.trim() !== "",
   );
 
@@ -143,11 +162,12 @@ export const useView = defineStore("view", () => {
     training.value = "any";
     doubtfulOnly.value = false;
     duplicatesOnly.value = false;
+    confidence.value = [0, 1];
     text.value = "";
   }
 
   return {
-    verified, training, doubtfulOnly, duplicatesOnly, duplicates, extraCopies, text, sortId, descending, thenId, thenDescending,
+    verified, training, confidence, doubtfulOnly, duplicatesOnly, duplicates, extraCopies, text, sortId, descending, thenId, thenDescending,
     tileSize, inspectorOpen, queryOpen, groupBy, inspectorWidth, stageShare,
     visible, visibleIds, frames, filtering, clearFilters,
   };

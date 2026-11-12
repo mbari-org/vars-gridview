@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, onMounted, ref } from "vue";
+import DisplayMenu from "@/components/DisplayMenu.vue";
 import Icon from "@/components/Icon.vue";
 import Logo from "@/components/Logo.vue";
 import { MOD } from "@/lib/keys";
@@ -136,12 +137,13 @@ onBeforeUnmount(() => document.removeEventListener("mousedown", closeOutside));
     </div>
 
     <div class="end">
+      <DisplayMenu />
       <label class="size" title="Tile size">
         <Icon name="image" :size="14" class="faint" />
         <input
           v-model.number="view.tileSize"
           type="range"
-          min="100"
+          min="60"
           max="400"
           step="10"
           aria-label="Tile size"

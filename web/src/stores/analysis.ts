@@ -36,6 +36,9 @@ export const useAnalysis = defineStore("analysis", () => {
   /** Image measurements (sharpness etc.) by box, filled in on demand. */
   const metrics = shallowRef<Record<string, Record<string, number>>>({});
   const measuring = ref<{ done: number; total: number } | null>(null);
+  /** Outlier score within the label and look-alikes-together order, by box. */
+  const arrangement = shallowRef<Record<string, { outlier: number | null; order: number; cluster: number }>>({});
+  const arranging = ref(false);
 
   watch(
     () => results.resultSet,
@@ -45,6 +48,7 @@ export const useAnalysis = defineStore("analysis", () => {
       suggestions.value = {};
       layout.value = {};
       metrics.value = {};
+      arrangement.value = {};
     },
   );
 
@@ -182,6 +186,22 @@ export const useAnalysis = defineStore("analysis", () => {
     }
   }
 
+  /** Score outliers and order look-alikes together, for these boxes. */
+  async function arrange(uuids: string[]) {
+    if (arranging.value || !uuids.length) return;
+    if (uuids.every((u) => arrangement.value[u])) return;
+    arranging.value = true;
+    const set = results.resultSet;
+    try {
+      const out = await api.arrange(uuids, prefs.similarityModel);
+      if (set === results.resultSet) arrangement.value = out;
+    } catch (error) {
+      toasts.push("error", "Arranging by similarity failed", (error as Error).message);
+    } finally {
+      arranging.value = false;
+    }
+  }
+
   function metricOf(loc: Localization, name: string): number | null {
     return metrics.value[loc.uuid]?.[name] ?? null;
   }
@@ -193,8 +213,8 @@ export const useAnalysis = defineStore("analysis", () => {
 
   return {
     status, scores, scoreSource, suggestions, classifying, layout, mapping, scoring,
-    metrics, measuring, doubtful, checked,
+    metrics, measuring, arrangement, arranging, doubtful, checked,
     loadStatus, scoreOf, scoreSimilarity, rankByText, classify, agreement, doubts, buildMap, clearScores,
-    measure, metricOf,
+    measure, metricOf, arrange,
   };
 });

@@ -12,6 +12,15 @@ export interface ViewFilters {
   text: string;
   /** When set, only these boxes (e.g. ones whose label neighbours doubt). */
   only?: ReadonlySet<string> | null;
+  /** Detector confidence range, 0..1; boxes without one show only at [0, 1]. */
+  confidence?: [number, number];
+}
+
+/** Confidence on a 0..1 scale (some generators store percentages). */
+export function confidence01(loc: Localization): number | null {
+  const c = loc.confidence;
+  if (c === null || c === undefined) return null;
+  return c > 1 ? c / 100 : c;
 }
 
 function tri(value: boolean, want: Tri): boolean {
@@ -21,6 +30,10 @@ function tri(value: boolean, want: Tri): boolean {
 export function matchesFilters(loc: Localization, f: ViewFilters): boolean {
   if (!tri(!!loc.verifier, f.verified) || !tri(loc.training, f.training)) return false;
   if (f.only && !f.only.has(loc.uuid)) return false;
+  if (f.confidence && (f.confidence[0] > 0 || f.confidence[1] < 1)) {
+    const c = confidence01(loc);
+    if (c === null || c < f.confidence[0] || c > f.confidence[1]) return false;
+  }
   const text = f.text.trim().toLowerCase();
   if (text) {
     const haystack = [labelOf(loc), loc.observer, loc.verifier ?? "", loc.generator ?? "", loc.uuid]
@@ -45,6 +58,12 @@ export interface SortContext {
   suggestion: (loc: Localization) => string | null;
   /** An image measurement (sharpness etc.), once computed. */
   metric: (loc: Localization, name: string) => number | null;
+  /** Distance from its label's typical look, once arranged. */
+  outlier: (loc: Localization) => number | null;
+  /** Place in a look-alikes-together order, once arranged. */
+  order: (loc: Localization) => number | null;
+  /** Place in an opened list. */
+  listIndex: (loc: Localization) => number | null;
 }
 
 export interface SortOption {
@@ -56,6 +75,8 @@ export interface SortOption {
   descendingByDefault?: boolean;
   /** Needs an image measurement computed on the server first. */
   metric?: string;
+  /** Needs the embedding arrangement (outliers, clusters) first. */
+  arrange?: boolean;
 }
 
 const area = (l: Localization) => l.box.width * l.box.height;
@@ -105,6 +126,25 @@ export const SORT_OPTIONS: SortOption[] = [
     key: (l, ctx) => ctx.agreement(l),
   },
   { id: "suggested", label: "Suggested label", group: "Analysis", key: (l, ctx) => ctx.suggestion(l) },
+  {
+    id: "outliers",
+    label: "Outliers in label (least typical first)",
+    group: "Analysis",
+    arrange: true,
+    // Label by label, the furthest from the label's usual look first.
+    key: (l, ctx) => {
+      const o = ctx.outlier(l);
+      return `${labelOf(l).toLowerCase()}\u0001${o === null ? "9" : (1 - o).toFixed(6)}`;
+    },
+  },
+  {
+    id: "clusters",
+    label: "Visual clusters (look-alikes together)",
+    group: "Analysis",
+    arrange: true,
+    key: (l, ctx) => ctx.order(l),
+  },
+  { id: "list", label: "List order", group: "Analysis", key: (l, ctx) => ctx.listIndex(l) },
   metric("sharpness", "Sharpness (Laplacian)"),
   metric("sharpness_log", "Sharpness (Laplacian of Gaussian)"),
   metric("sharpness_sobel", "Sharpness (Sobel)"),
@@ -130,6 +170,9 @@ export const NO_CONTEXT: SortContext = {
   agreement: () => null,
   suggestion: () => null,
   metric: () => null,
+  outlier: () => null,
+  order: () => null,
+  listIndex: () => null,
 };
 
 function compareKeys(a: Key, b: Key): number {

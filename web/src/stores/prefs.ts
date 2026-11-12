@@ -1,5 +1,5 @@
 import { defineStore } from "pinia";
-import { ref, watch } from "vue";
+import { computed, ref, watch } from "vue";
 import { load, save } from "@/lib/storage";
 import { useSession } from "@/stores/session";
 
@@ -25,6 +25,13 @@ const DEFAULTS = {
   /** Tile label size in px. */
   labelSize: 12,
   favorites: [] as Favorite[],
+  /** View-only image adjustments (nothing stored changes). */
+  brightness: 1,
+  contrast: 1,
+  /** Server-side enhancement: underwater colour, fringe fix, sharpen. */
+  fxColour: false,
+  fxFringes: false,
+  fxSharpen: false,
 };
 
 export type Prefs = typeof DEFAULTS;
@@ -44,9 +51,32 @@ export const usePrefs = defineStore("prefs", () => {
   );
   watch(prefs, (v) => save(key(), v), { deep: true });
 
+  /** The fx parameter for crop and frame URLs. */
+  const cropFx = computed(() =>
+    [prefs.value.fxColour && "colour", prefs.value.fxFringes && "fringes", prefs.value.fxSharpen && "sharpen"]
+      .filter(Boolean)
+      .join(","),
+  );
+  const frameFx = computed(() => (prefs.value.fxColour ? "colour" : ""));
+  /** CSS filter for brightness and contrast. */
+  const imageFilter = computed(() => {
+    const { brightness, contrast } = prefs.value;
+    return brightness === 1 && contrast === 1 ? "" : `brightness(${brightness}) contrast(${contrast})`;
+  });
+
+  function resetDisplay() {
+    Object.assign(prefs.value, {
+      brightness: 1,
+      contrast: 1,
+      fxColour: false,
+      fxFringes: false,
+      fxSharpen: false,
+    });
+  }
+
   function reset() {
     prefs.value = { ...DEFAULTS, favorites: prefs.value.favorites };
   }
 
-  return { prefs, reset, DEFAULTS };
+  return { prefs, reset, resetDisplay, cropFx, frameFx, imageFilter, DEFAULTS };
 });

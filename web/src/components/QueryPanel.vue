@@ -11,11 +11,31 @@ import { conceptColor } from "@/lib/color";
 import { describeVector, useQuery } from "@/stores/query";
 import { usePrefs } from "@/stores/prefs";
 import { useView } from "@/stores/view";
+import { useToasts } from "@/stores/toasts";
+import { parseBoxList } from "@/lib/boxlist";
+import { plural } from "@/lib/labels";
 import { useResults } from "@/stores/results";
 
 const query = useQuery();
 const view = useView();
 const showAll = ref(false);
+const fileInput = ref<HTMLInputElement>();
+
+async function openFile(event: Event) {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0];
+  input.value = "";
+  if (!file) return;
+  const list = parseBoxList(await file.text(), file.name);
+  if (!list.boxes.length) {
+    useToasts().push("error", `No box UUIDs in ${file.name}`, "Expected an association_uuid (or uuid) column.");
+    return;
+  }
+  if (list.rejected) {
+    useToasts().push("info", `${plural(list.rejected, "line")} in ${file.name} named no box`);
+  }
+  query.openList(list);
+}
 
 /** Concepts on the loaded page, most boxes first, with how many are verified. */
 const breakdown = computed(() => {
@@ -143,6 +163,21 @@ const noConstraints = computed(
       </p>
     </section>
 
+    <section v-if="query.list" class="listcard">
+      <Icon name="copy" :size="14" />
+      <div>
+        <strong>{{ query.list.name }}</strong>
+        <span class="faint">
+          {{ Object.keys(query.list.order).length.toLocaleString() }} boxes in the file's order<template
+            v-if="Object.keys(query.list.notes).length"
+          >, {{ Object.keys(query.list.notes).length.toLocaleString() }} with notes</template>
+        </span>
+      </div>
+      <button class="btn ghost icon sm" title="Close the list" @click="query.list = null; query.filters = []">
+        <Icon name="x" :size="14" />
+      </button>
+    </section>
+
     <section class="filters">
       <div class="title">
         <span class="eyebrow">Filters</span>
@@ -179,9 +214,19 @@ const noConstraints = computed(
         </ul>
       </div>
 
-      <button v-else class="btn add" @click="choosing = true">
-        <Icon name="plus" /> Add filter
-      </button>
+      <div v-else class="add-row">
+        <button class="btn add" @click="choosing = true">
+          <Icon name="plus" /> Add filter
+        </button>
+        <button
+          class="btn add"
+          title="Open a CSV or TSV of association UUIDs (with optional 'suggested' or 'note' columns), in its order"
+          @click="fileInput?.click()"
+        >
+          <Icon name="copy" /> Open list...
+        </button>
+        <input ref="fileInput" type="file" accept=".csv,.tsv,.txt,text/csv" hidden @change="openFile" />
+      </div>
     </section>
 
     <section class="run">
@@ -244,6 +289,34 @@ const noConstraints = computed(
 </template>
 
 <style scoped>
+.add-row {
+  display: flex;
+  gap: 6px;
+}
+.add-row .btn {
+  flex: 1;
+}
+.listcard {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px;
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-sm);
+  background: var(--accent-soft);
+  font-size: 12.5px;
+}
+.listcard div {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+}
+.listcard strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .breakdown ul {
   margin: 6px 0 4px;
   padding: 0;

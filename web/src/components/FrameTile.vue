@@ -4,6 +4,7 @@ import { frameUrl } from "@/api/client";
 import Icon from "@/components/Icon.vue";
 import { conceptColor } from "@/lib/color";
 import { formatTimestamp, labelOf, plural } from "@/lib/labels";
+import { usePrefs } from "@/stores/prefs";
 import type { FrameGroup } from "@/stores/view";
 
 const props = defineProps<{
@@ -14,6 +15,7 @@ const props = defineProps<{
   pending: ReadonlySet<string>;
 }>();
 
+const prefsStore = usePrefs();
 const thumb = ref<Thumb | null>(null);
 const failed = ref(false);
 
@@ -32,12 +34,12 @@ const caption = computed(() =>
 );
 
 watch(
-  () => [props.group.sourceId, size.value] as const,
-  async ([sourceId, max]) => {
+  () => [props.group.sourceId, size.value, prefsStore.frameFx] as const,
+  async ([sourceId, max, fx]) => {
     thumb.value = null;
     failed.value = false;
     try {
-      const loaded = await loadThumb(sourceId, max);
+      const loaded = await loadThumb(sourceId, max, fx);
       if (props.group.sourceId === sourceId) thumb.value = loaded;
     } catch {
       if (props.group.sourceId === sourceId) failed.value = true;
@@ -59,11 +61,11 @@ interface Thumb {
 const cache = new Map<string, Promise<Thumb>>();
 const CACHE_LIMIT = 300;
 
-function loadThumb(sourceId: string, max: number): Promise<Thumb> {
-  const key = `${sourceId}@${max}`;
+function loadThumb(sourceId: string, max: number, fx: string): Promise<Thumb> {
+  const key = `${sourceId}@${max}:${fx}`;
   let entry = cache.get(key);
   if (!entry) {
-    entry = fetch(frameUrl(sourceId, max), { credentials: "same-origin" }).then(async (r) => {
+    entry = fetch(frameUrl(sourceId, max, fx), { credentials: "same-origin" }).then(async (r) => {
       if (!r.ok) throw new Error(`${r.status}`);
       const w = Number(r.headers.get("X-Frame-Width"));
       const h = Number(r.headers.get("X-Frame-Height"));
@@ -93,7 +95,14 @@ function loadThumb(sourceId: string, max: number): Promise<Thumb> {
       :viewBox="`0 0 ${thumb.w} ${thumb.h}`"
       preserveAspectRatio="xMidYMid meet"
     >
-      <image :href="thumb.url" x="0" y="0" :width="thumb.w" :height="thumb.h" />
+      <image
+        :href="thumb.url"
+        x="0"
+        y="0"
+        :width="thumb.w"
+        :height="thumb.h"
+        :style="{ filter: prefsStore.imageFilter || undefined }"
+      />
       <rect
         v-for="b in group.boxes"
         :key="b.uuid"

@@ -112,6 +112,12 @@ export const api = {
     }),
   classify: (uuids: string[], model: string, k: number, threshold: number) =>
     request<Record<string, Suggestion>>("POST", "/vectors/classify", { uuids, model, k, threshold }),
+  arrange: (uuids: string[], model: string) =>
+    request<Record<string, { outlier: number | null; order: number; cluster: number }>>(
+      "POST",
+      "/vectors/arrange",
+      { uuids, model },
+    ),
   embeddingMap: (uuids: string[], model: string) =>
     request<Record<string, [number, number]>>("POST", "/vectors/map", { uuids, model }),
 
@@ -158,12 +164,13 @@ export const api = {
 };
 
 /** Crop URL; *size* is bucketed so the browser cache gets reused. */
-export function cropUrl(sourceId: string, box: Box, size: number): string {
+export function cropUrl(sourceId: string, box: Box, size: number, fx = ""): string {
   const bucket = size <= 160 ? 160 : size <= 320 ? 320 : 640;
   const q = `x=${box.x}&y=${box.y}&w=${box.width}&h=${box.height}&max=${bucket}`;
-  return `/api/sources/${sourceId}/crop?${q}`;
+  return `/api/sources/${sourceId}/crop?${q}${fx ? `&fx=${fx}` : ""}`;
 }
 
-export function frameUrl(sourceId: string, max?: number): string {
-  return `/api/sources/${sourceId}/frame${max ? `?max=${max}` : ""}`;
+export function frameUrl(sourceId: string, max?: number, fx = ""): string {
+  const q = [max ? `max=${max}` : "", fx ? `fx=${fx}` : ""].filter(Boolean).join("&");
+  return `/api/sources/${sourceId}/frame${q ? `?${q}` : ""}`;
 }

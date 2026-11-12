@@ -1,6 +1,7 @@
 import { defineStore } from "pinia";
 import { computed, ref, watch } from "vue";
 import type { Box, Localization, VectorQuery } from "@/api/types";
+import type { BoxList } from "@/lib/boxlist";
 import { describe, toConstraints, type QueryFilter } from "@/lib/filters";
 import { newId } from "@/lib/browser";
 import { plural } from "@/lib/labels";
@@ -49,6 +50,8 @@ export const useQuery = defineStore("query", () => {
   const key = (name: string) => `${session.username}:${name}`;
   const filters = ref<QueryFilter[]>([]);
   const vector = ref<VectorClause | null>(null);
+  /** A list of boxes opened from a file: its order and per-box notes. */
+  const list = ref<{ name: string; order: Record<string, number>; notes: Record<string, string> } | null>(null);
   const pageSize = ref<number>(2000);
   const history = ref<SavedQuery[]>([]);
 
@@ -120,7 +123,22 @@ export const useQuery = defineStore("query", () => {
     return run();
   }
 
-  async function run() {
+  /** Show exactly the boxes a file names, in its order, with its notes. */
+  function openList(boxes: BoxList) {
+    if (!boxes.boxes.length) return;
+    list.value = {
+      name: boxes.name,
+      order: Object.fromEntries(boxes.boxes.map((b, i) => [b.uuid, i])),
+      notes: Object.fromEntries(boxes.boxes.filter((b) => b.note).map((b) => [b.uuid, b.note!])),
+    };
+    vector.value = null;
+    filters.value = [{ id: newId(), kind: "association_uuid", values: boxes.boxes.map((b) => b.uuid) }];
+    pageSize.value = Math.max(pageSize.value, Math.min(boxes.boxes.length * 2, 20000));
+    return run(true);
+  }
+
+  async function run(keepList = false) {
+    if (!keepList) list.value = null;
     const size = Math.max(1, Math.min(20000, Math.floor(pageSize.value) || 1));
     pageSize.value = size;
     try {
@@ -137,5 +155,8 @@ export const useQuery = defineStore("query", () => {
     history.value = [entry, ...history.value.filter((h) => id(h) !== id(entry))].slice(0, 12);
   }
 
-  return { filters, vector, pageSize, history, summary, add, remove, restore, run, findSimilar };
+  return {
+    filters, vector, list, pageSize, history, summary,
+    add, remove, restore, run, findSimilar, openList,
+  };
 });

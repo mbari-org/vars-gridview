@@ -96,6 +96,22 @@ export const useSelection = defineStore("selection", () => {
   }
 
   /** Move focus without changing the selection; *frame* focuses its frame. */
+  /**
+   * Apply a drag across tiles to the selection as it was when the drag
+   * began (*base*): replace it, add to it, or take from it.
+   */
+  function applyBand(uuids: string[], mode: "replace" | "add" | "remove", base: ReadonlySet<string>) {
+    let selected: Set<string>;
+    if (mode === "replace") selected = new Set(uuids);
+    else if (mode === "add") selected = new Set([...base, ...uuids]);
+    else {
+      const gone = new Set(uuids);
+      selected = new Set([...base].filter((u) => !gone.has(u)));
+    }
+    const focus = state.value.focus && selected.has(state.value.focus) ? state.value.focus : (uuids[0] ?? state.value.focus);
+    state.value = { selected, anchor: state.value.anchor ?? uuids[0] ?? null, focus };
+  }
+
   function focusOnly(uuid: string, frame = false) {
     state.value = { ...state.value, focus: uuid };
     frameFocus.value = frame;
@@ -121,6 +137,6 @@ export const useSelection = defineStore("selection", () => {
 
   return {
     selected, focus, focused, frameFocus, count, ordered, frameIds,
-    click, pick, clickFrame, stepFrame, focusOnly, selectAll, clear, reset,
+    click, pick, clickFrame, stepFrame, applyBand, focusOnly, selectAll, clear, reset,
   };
 });
