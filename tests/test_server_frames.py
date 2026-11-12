@@ -131,3 +131,30 @@ def test_source_id_depends_on_url_and_time_only() -> None:
     a = FrameSource("u", 5, 2.0, 2.0)
     assert a.id == FrameSource("u", 5).id
     assert a.id != FrameSource("u", 6).id
+
+
+def test_display_effects_change_pixels_but_not_shape() -> None:
+    from vars_gridview.services.display import (
+        correct_colour,
+        fix_fringes,
+        measure_colour,
+        parse_effects,
+        sharpen,
+    )
+
+    rng = np.random.default_rng(0)
+    # A blue-green underwater cast with weak red.
+    frame = np.dstack(
+        [
+            rng.integers(80, 160, (120, 160)),
+            rng.integers(60, 140, (120, 160)),
+            rng.integers(5, 30, (120, 160)),
+        ]
+    ).astype(np.uint8)
+    corrected = correct_colour(frame, measure_colour(frame))
+
+    assert corrected.shape == frame.shape
+    assert corrected[..., 2].mean() > frame[..., 2].mean() + 10  # red restored
+    assert fix_fringes(frame).shape == frame.shape
+    assert sharpen(frame, 2.0).shape == frame.shape
+    assert parse_effects("sharpen, colour,bogus") == ("colour", "sharpen")

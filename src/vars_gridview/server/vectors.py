@@ -307,6 +307,45 @@ class VectorService:
             for record, hits in zip(voting, results, strict=True)
         }
 
+    def arrange(
+        self, records: Sequence[LocalizationRecord], model: str, crop: CropLoader
+    ) -> dict[UUID, dict]:
+        """For each box: how atypical it is for its label, and its place in
+        a similarity order that keeps look-alikes together.
+
+        ``outlier`` is the cosine distance from the mean of the boxes with
+        the same label (None when it is the only one); ``order`` follows the
+        leaves of an average-linkage tree, so neighbours in the order look
+        alike; ``cluster`` numbers the groups that tree splits into.
+        """
+        vectors, _ = self.vectors(records, model, crop)
+        present = [r for r in records if r.association.uuid in vectors]
+        if not present:
+            return {}
+        matrix = np.stack([vectors[r.association.uuid] for r in present])
+
+        by_label: dict[str, list[int]] = {}
+        for i, r in enumerate(present):
+            by_label.setdefault(r.association.concept, []).append(i)
+        outlier: dict[int, float | None] = {}
+        for members in by_label.values():
+            if len(members) < 2:
+                outlier[members[0]] = None
+                continue
+            centre = normalize(matrix[members].mean(axis=0))
+            for i in members:
+                outlier[i] = float(1.0 - matrix[i] @ centre)
+
+        order, cluster = _similarity_order(matrix)
+        return {
+            r.association.uuid: {
+                "outlier": outlier[i],
+                "order": int(order[i]),
+                "cluster": int(cluster[i]),
+            }
+            for i, r in enumerate(present)
+        }
+
     def project(
         self, records: Sequence[LocalizationRecord], model: str, crop: CropLoader
     ) -> dict[UUID, tuple[float, float]]:
@@ -338,6 +377,37 @@ def _layout(matrix: np.ndarray) -> np.ndarray:
         centered = matrix - matrix.mean(axis=0)
         _, _, vt = np.linalg.svd(centered, full_matrices=False)
         return centered @ vt[:2].T
+
+
+# Average-linkage clustering needs n^2 memory; beyond this, order by the
+# leaves of a tree over a sample and place the rest by nearest sample.
+MAX_TREE = 4000
+CLUSTER_DISTANCE = 0.35
+
+
+def _similarity_order(matrix: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """(position of each row in a look-alikes-together order, cluster id)."""
+    from scipy.cluster.hierarchy import fcluster, leaves_list, linkage
+
+    n = len(matrix)
+    if n < 3:
+        return np.arange(n), np.zeros(n, int)
+    sample = np.arange(n)
+    if n > MAX_TREE:
+        sample = np.random.default_rng(0).choice(n, MAX_TREE, replace=False)
+    tree = linkage(matrix[sample], method="average", metric="cosine")
+    leaves = leaves_list(tree)
+    rank_of_sample = np.empty(len(sample), int)
+    rank_of_sample[leaves] = np.arange(len(sample))
+    groups = fcluster(tree, CLUSTER_DISTANCE, criterion="distance")
+    if n == len(sample):
+        return rank_of_sample, groups
+    # Everything else goes beside its nearest sampled box.
+    nearest = np.argmax(matrix @ matrix[sample].T, axis=1)
+    keys = rank_of_sample[nearest] + 0.5 * (~np.isin(np.arange(n), sample))
+    order = np.empty(n, int)
+    order[np.argsort(keys, kind="stable")] = np.arange(n)
+    return order, groups[nearest]
 
 
 def warm_up() -> None:

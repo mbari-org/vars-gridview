@@ -180,6 +180,12 @@ class MapRequest(ModelChoice):
     uuids: list[UUID] = Field(min_length=1, max_length=20000)
 
 
+class Arrangement(BaseModel):
+    outlier: float | None
+    order: int
+    cluster: int
+
+
 class Vote(BaseModel):
     name: str
     p: float
@@ -242,6 +248,7 @@ class MutationResult(BaseModel):
 
 
 __all__ = [
+    "Arrangement",
     "Box",
     "ClassifyRequest",
     "ConceptRemap",

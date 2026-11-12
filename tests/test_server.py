@@ -850,3 +850,39 @@ def test_example_search_keeps_boxes_that_span_several_rows(world) -> None:
     page = _query(client, vector={"uuids": [A], "model": "dinov3", "limit": 2})
 
     assert {loc["uuid"] for loc in page["localizations"]} == {A, B}
+
+
+def test_arrange_finds_the_odd_one_out_and_groups_look_alikes(world) -> None:
+    rows = [image_row(f"00000000-0000-0000-0000-0000000001{i:02x}") for i in range(6)]
+    world.annosaurus = FakeAnnosaurus(rows)
+    uuids = [r["association_uuid"] for r in rows]
+    # Five look-alikes and one stray, all labeled Aegina.
+    for u in uuids[:5]:
+        _point(
+            world,
+            u,
+            _unit(0, 1) + np.random.default_rng(len(u)).normal(0, 0.01, 64),
+            "Aegina",
+        )
+    _point(world, uuids[5], _unit(30), "Aegina")
+    client = _signed_in(world)
+    _query(client, limit=10)
+
+    out = _post(client, "/api/vectors/arrange", {"uuids": uuids})
+
+    outliers = {u: a["outlier"] for u, a in out.items()}
+    assert max(outliers, key=outliers.get) == uuids[5]
+    assert len({out[u]["cluster"] for u in uuids[:5]}) == 1
+    assert out[uuids[5]]["cluster"] != out[uuids[0]]["cluster"]
+
+
+def test_crops_can_be_enhanced_for_display(world) -> None:
+    client = _signed_in(world)
+    (a,) = _query(client, limit=1)["localizations"]
+
+    response = client.get(
+        f"/api/sources/{a['source_id']}/crop?x=10&y=20&w=30&h=40&max=160&fx=colour,fringes,sharpen"
+    )
+
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "image/jpeg"

@@ -7,8 +7,11 @@ thread pool; the M3 clients they call are blocking.
 from __future__ import annotations
 
 import asyncio
+import builtins
 import logging
+import threading
 import time
+from collections import OrderedDict
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, replace
@@ -16,6 +19,7 @@ from typing import Annotated
 from uuid import UUID
 
 import cv2
+import numpy as np
 import requests
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
@@ -28,6 +32,7 @@ from vars_gridview.server.history import Change
 from vars_gridview.server.registry import LocalizationRecord
 from vars_gridview.server.results import frame_boxes, run_query, run_vector_query
 from vars_gridview.server.schemas import (
+    Arrangement,
     Box,
     ClassifyRequest,
     ConceptRemap,
@@ -64,6 +69,13 @@ from vars_gridview.services.annotation_operations import (
     UnknownConceptError,
 )
 from vars_gridview.services.classify import relate
+from vars_gridview.services.display import (
+    correct_colour,
+    fix_fringes,
+    measure_colour,
+    parse_effects,
+)
+from vars_gridview.services.display import sharpen as display_sharpen
 from vars_gridview.services.image_metrics import measure
 from vars_gridview.services.skips import repair_box
 from vars_gridview.services.vectors import (
@@ -655,6 +667,13 @@ def create_app(
             str(u): Suggestion.model_validate(asdict(c)) for u, c in results.items()
         }
 
+    @api.post("/vectors/arrange")
+    def arrange(body: MapRequest, session: Session) -> dict[str, Arrangement]:
+        """Outlier scores within each label, and a look-alikes-together order."""
+        records = loaded(session, body.uuids)
+        out = _vectors(vectors.arrange, records, body.model, cropper(session))
+        return {str(u): Arrangement(**a) for u, a in out.items()}
+
     @api.post("/vectors/map")
     def embedding_map(
         body: MapRequest, session: Session
@@ -663,6 +682,23 @@ def create_app(
         records = loaded(session, body.uuids)
         layout = _vectors(vectors.project, records, body.model, cropper(session))
         return {str(u): xy for u, xy in layout.items()}
+
+    # Colour corrections by frame; measuring is ~3 ms, but a page of tiles
+    # shares frames.
+    colours: OrderedDict[str, np.ndarray] = OrderedDict()
+    colour_lock = threading.Lock()
+
+    def colour_of(source_id: str, image) -> np.ndarray:
+        with colour_lock:
+            if source_id in colours:
+                colours.move_to_end(source_id)
+                return colours[source_id]
+        params = measure_colour(image)
+        with colour_lock:
+            colours[source_id] = params
+            while len(colours) > 5000:
+                colours.popitem(last=False)
+        return params
 
     def jpeg(data: bytes) -> Response:
         return Response(
@@ -674,17 +710,20 @@ def create_app(
         source_id: str,
         session: Session,
         max: Annotated[int | None, Query(ge=64, le=4096)] = None,
+        fx: str | None = None,
     ) -> Response:
         """The whole frame; *max* downsizes it (frame thumbnails).
 
         Headers give its size in box coordinates, so boxes can be drawn on
-        a downsized copy.
+        a downsized copy. *fx* ``colour`` colour-corrects it (display only).
         """
 
         def render() -> tuple[bytes, float, float]:
             source, image = load_frame(session, source_id)
             width = image.shape[1] * source.scale_x
             height = image.shape[0] * source.scale_y
+            if "colour" in parse_effects(fx):
+                image = correct_colour(image, colour_of(source.id, image))
             if max is not None and (image.shape[0] > max or image.shape[1] > max):
                 image = crop_frame(
                     image, source, 0, 0, round(width), round(height), max
@@ -706,12 +745,34 @@ def create_app(
         w: Annotated[int, Query(gt=0)],
         h: Annotated[int, Query(gt=0)],
         max: Annotated[int, Query(ge=16, le=1024)] = 320,
+        fx: str | None = None,
     ) -> Response:
+        """A box's crop; *fx* adds display-only ``colour``, ``fringes``,
+        ``sharpen`` (see services.display)."""
+        effects = parse_effects(fx)
+
         def render() -> bytes:
             source, image = load_frame(session, source_id)
             roi = crop_frame(image, source, x, y, w, h, max)
             if roi is None:
                 raise HTTPException(422, "Box is outside the frame")
+            if "colour" in effects:
+                # Measured on the whole frame, so the crop keeps its colour
+                # relative to its surroundings.
+                roi = correct_colour(roi, colour_of(source.id, image))
+            if "fringes" in effects:
+                roi = fix_fringes(roi)
+            if "sharpen" in effects:
+                # Sharpen at the size it is shown: tiles enlarge small crops.
+                side = builtins.max(roi.shape[:2])
+                if side < max:
+                    factor = max / side
+                    roi = cv2.resize(
+                        roi, None, fx=factor, fy=factor, interpolation=cv2.INTER_CUBIC
+                    )
+                    roi = display_sharpen(roi, factor)
+                else:
+                    roi = display_sharpen(roi, 1.0)
             return encode_jpeg(roi)
 
         return jpeg(await run_images(render))
