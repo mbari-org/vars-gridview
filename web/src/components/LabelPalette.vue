@@ -6,11 +6,13 @@ import { rankMatches } from "@/lib/fuzzy";
 import { labelOf } from "@/lib/labels";
 import { load, save } from "@/lib/storage";
 import { useEdits } from "@/stores/edits";
+import { usePrefs } from "@/stores/prefs";
 import { useReference } from "@/stores/reference";
 import { useResults } from "@/stores/results";
 import { useSelection } from "@/stores/selection";
 
 const edits = useEdits();
+const { prefs } = usePrefs();
 const reference = useReference();
 const selection = useSelection();
 const results = useResults();
@@ -68,6 +70,23 @@ function close() {
 
 /** Naming a box just drawn on the stage, rather than relabeling. */
 const creating = computed(() => (edits.dialog?.kind === "create" ? edits.dialog : null));
+
+/** Favorites are concept + part; the palette's part field decides which. */
+function favoriteIndex(concept: string) {
+  return prefs.favorites.findIndex((f) => f.concept === concept && (f.part ?? null) === (part.value ?? null));
+}
+const isFavorite = (concept: string) => favoriteIndex(concept) >= 0;
+function favoriteKey(concept: string) {
+  const i = favoriteIndex(concept);
+  return i >= 0 && i < 9 ? String(i + 1) : "";
+}
+function toggleFavorite(concept: string) {
+  const i = favoriteIndex(concept);
+  prefs.favorites =
+    i >= 0
+      ? prefs.favorites.filter((_, j) => j !== i)
+      : [...prefs.favorites, { concept, part: part.value ?? null }];
+}
 
 function apply(concept: string | null) {
   if (!concept && !part.value) return;
@@ -179,6 +198,15 @@ function onKey(event: KeyboardEvent) {
           />
           <span class="name">{{ option }}</span>
           <span v-if="field === 'concept' && part" class="faint">{{ labelOf({ concept: option, part }) }}</span>
+          <button
+            v-if="field === 'concept'"
+            class="star"
+            :class="{ on: isFavorite(option) }"
+            :title="isFavorite(option) ? 'Remove from favorites' : 'Add to favorites (apply with 1-9)'"
+            @mousedown.prevent.stop="toggleFavorite(option)"
+          >
+            &#9733;<span v-if="favoriteKey(option)" class="key">{{ favoriteKey(option) }}</span>
+          </button>
         </li>
         <li v-if="!options.length && (text || partText)" class="none faint">No matches</li>
         <li v-if="!reference.concepts && !error" class="none faint">
@@ -318,5 +346,27 @@ function onKey(event: KeyboardEvent) {
   margin: 0;
   padding: 8px 14px 0;
   color: var(--danger);
+}
+.star {
+  margin-left: auto;
+  padding: 0 4px;
+  border: 0;
+  background: none;
+  color: var(--text-faint);
+  font-size: 14px;
+  cursor: pointer;
+  opacity: 0;
+}
+li:hover .star,
+li.active .star,
+.star.on {
+  opacity: 1;
+}
+.star.on {
+  color: var(--warn);
+}
+.star .key {
+  margin-left: 2px;
+  font: 10px var(--mono);
 }
 </style>

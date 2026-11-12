@@ -6,11 +6,14 @@ import Inspector from "@/components/Inspector.vue";
 import LabelPalette from "@/components/LabelPalette.vue";
 import QueryPanel from "@/components/QueryPanel.vue";
 import ShortcutsDialog from "@/components/ShortcutsDialog.vue";
+import ContextMenu from "@/components/ContextMenu.vue";
+import SettingsDialog from "@/components/SettingsDialog.vue";
 import SkippedDialog from "@/components/SkippedDialog.vue";
 import Toasts from "@/components/Toasts.vue";
 import TopBar from "@/components/TopBar.vue";
 import { isTyping, primaryModifier } from "@/lib/keys";
 import { useAnalysis } from "@/stores/analysis";
+import { usePrefs } from "@/stores/prefs";
 import { useEdits } from "@/stores/edits";
 import { useQuery } from "@/stores/query";
 import { useResults } from "@/stores/results";
@@ -23,6 +26,7 @@ const selection = useSelection();
 const results = useResults();
 const query = useQuery();
 const analysis = useAnalysis();
+const { prefs } = usePrefs();
 
 const selectedLocs = () => selection.ordered.map((u) => results.items[u]).filter(Boolean);
 
@@ -40,6 +44,11 @@ function onKey(event: KeyboardEvent) {
     // Leaving a field applies what was typed in it (the description).
     (document.activeElement as HTMLElement | null)?.blur?.();
     query.run();
+    return;
+  }
+  if (mod && event.key === ",") {
+    event.preventDefault();
+    edits.dialog = { kind: "settings" };
     return;
   }
   if (edits.dialog && event.key === "Escape") {
@@ -93,6 +102,12 @@ function onKey(event: KeyboardEvent) {
         return true;
       case "c":
         return has && (analysis.classify(selection.ordered), true);
+      case "1": case "2": case "3": case "4": case "5": case "6": case "7": case "8": case "9": {
+        const favorite = prefs.favorites[Number(letter) - 1];
+        if (!has || !favorite) return false;
+        edits.label(favorite.concept, favorite.part);
+        return true;
+      }
       case "j":
         return selection.stepFrame(1), true;
       case "k":
@@ -141,6 +156,8 @@ onBeforeUnmount(() => {
     <DeleteDialog v-if="edits.dialog?.kind === 'delete'" />
     <ShortcutsDialog v-if="edits.dialog?.kind === 'shortcuts'" />
     <SkippedDialog v-if="edits.dialog?.kind === 'skipped'" />
+    <SettingsDialog v-if="edits.dialog?.kind === 'settings'" />
+    <ContextMenu />
     <Toasts />
   </div>
 </template>

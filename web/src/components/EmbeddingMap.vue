@@ -8,6 +8,7 @@ import { primaryModifier } from "@/lib/keys";
 import { labelOf, plural } from "@/lib/labels";
 import { useAnalysis } from "@/stores/analysis";
 import { useEdits } from "@/stores/edits";
+import { useMenu } from "@/stores/menu";
 import { usePrefs } from "@/stores/prefs";
 import { useSelection } from "@/stores/selection";
 import { useView } from "@/stores/view";
@@ -22,6 +23,7 @@ const analysis = useAnalysis();
 const selection = useSelection();
 const edits = useEdits();
 const { prefs } = usePrefs();
+const menu = useMenu();
 
 const SIZE = 1000;
 const svg = ref<SVGSVGElement>();
@@ -142,6 +144,11 @@ function onPoint(event: MouseEvent, uuid: string) {
   selection.click(uuid, mod === "range-add" ? "toggle" : mod);
 }
 
+function onPointMenu(event: MouseEvent, uuid: string) {
+  if (!selection.selected.has(uuid)) selection.click(uuid);
+  menu.open(event);
+}
+
 function onHover(event: MouseEvent, loc: Localization) {
   const r = svg.value!.getBoundingClientRect();
   hover.value = { loc, x: event.clientX - r.left, y: event.clientY - r.top };
@@ -188,6 +195,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKey));
           @pointerdown.stop
           @click="onPoint($event, p.loc.uuid)"
           @dblclick="edits.dialog = { kind: 'label' }"
+          @contextmenu.prevent="onPointMenu($event, p.loc.uuid)"
           @mouseenter="onHover($event, p.loc)"
           @mouseleave="hover = null"
         />

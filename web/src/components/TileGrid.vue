@@ -24,6 +24,7 @@ const emit = defineEmits<{
   /** A click or arrow key; "focus" moves focus without selecting. */
   activate: [key: string, modifier: Modifier | "focus"];
   open: [key: string];
+  menu: [key: string, event: MouseEvent];
 }>();
 
 const edits = useEdits();
@@ -145,6 +146,7 @@ function onKey(event: KeyboardEvent) {
         @mousedown.prevent="releaseFocus"
         @click="emit('activate', item.key, modifierOf($event))"
         @dblclick="emit('open', item.key)"
+        @contextmenu.prevent="emit('menu', item.key, $event)"
       >
         <slot :item-key="item.key" :width="layout.tile" :height="layout.tileHeight" />
       </div>

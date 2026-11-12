@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import Icon from "@/components/Icon.vue";
+import { conceptColor } from "@/lib/color";
 import { useAnalysis } from "@/stores/analysis";
+import { usePrefs } from "@/stores/prefs";
 import { useEdits } from "@/stores/edits";
 import { useQuery } from "@/stores/query";
 import { useView } from "@/stores/view";
@@ -11,6 +13,7 @@ import { useSelection } from "@/stores/selection";
 const selection = useSelection();
 const edits = useEdits();
 const results = useResults();
+const { prefs } = usePrefs();
 const analysis = useAnalysis();
 const query = useQuery();
 const view = useView();
@@ -48,6 +51,20 @@ const allTraining = computed(() =>
 </script>
 
 <template>
+  <Transition name="rise">
+    <div v-if="selection.count && prefs.favorites.length" class="favorites" aria-label="Favorite labels">
+      <button
+        v-for="(f, i) in prefs.favorites.slice(0, 9)"
+        :key="i"
+        :title="`Label ${f.concept}${f.part && f.part !== 'self' ? ' ' + f.part : ''} (${i + 1})`"
+        @click="edits.label(f.concept, f.part)"
+      >
+        <kbd>{{ i + 1 }}</kbd>
+        <span class="dot" :style="{ background: conceptColor(f.concept) }" />
+        {{ f.concept }}<span v-if="f.part && f.part !== 'self'" class="faint"> {{ f.part }}</span>
+      </button>
+    </div>
+  </Transition>
   <Transition name="rise">
     <div v-if="selection.count" class="bar" role="toolbar" aria-label="Selection actions">
       <span class="count">
@@ -182,6 +199,39 @@ const allTraining = computed(() =>
 }
 .close {
   margin-left: 4px;
+}
+.favorites {
+  position: absolute;
+  z-index: 29;
+  bottom: 68px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px;
+  max-width: calc(100% - 24px);
+}
+.favorites button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px 3px 4px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: rgba(16, 24, 30, 0.94);
+  color: var(--text);
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.favorites button:hover {
+  border-color: var(--accent);
+}
+.favorites .dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
 }
 .menu-anchor {
   position: relative;

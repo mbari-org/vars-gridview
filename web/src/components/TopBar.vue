@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from "vue";
+import { nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 import Icon from "@/components/Icon.vue";
 import Logo from "@/components/Logo.vue";
 import { MOD } from "@/lib/keys";
@@ -16,6 +16,22 @@ const view = useView();
 const edits = useEdits();
 
 const menuOpen = ref(false);
+const jumping = ref(false);
+const target = ref(1);
+const pageInput = ref<HTMLInputElement>();
+
+async function startJump() {
+  target.value = results.page;
+  jumping.value = true;
+  await nextTick();
+  pageInput.value?.select();
+}
+
+function jump() {
+  const page = Math.round(Number(target.value));
+  jumping.value = false;
+  if (page >= 1 && page !== results.page) results.goTo(page);
+}
 const menu = ref<HTMLElement>();
 const POLICIES: { id: DanglingPolicy; label: string }[] = [
   { id: "ask", label: "Ask" },
@@ -56,9 +72,10 @@ onBeforeUnmount(() => document.removeEventListener("mousedown", closeOutside));
     <div class="paging">
       <Icon v-if="results.loading" name="spinner" class="dim" />
       <template v-if="results.hasQueried">
-        <span class="count">
+        <span class="count" :title="`${view.frames.length.toLocaleString()} frames shown on this page`">
           <strong>{{ results.total.toLocaleString() }}</strong>
           <span class="dim"> boxes</span>
+          <span class="faint frames"> · {{ view.frames.length.toLocaleString() }} frames</span>
         </span>
         <div v-if="results.pages > 1" class="pager">
           <button
@@ -69,7 +86,21 @@ onBeforeUnmount(() => document.removeEventListener("mousedown", closeOutside));
           >
             <Icon name="left" />
           </button>
-          <span class="mono">{{ results.page }} / {{ results.pages }}</span>
+          <input
+            v-if="jumping"
+            ref="pageInput"
+            v-model.number="target"
+            class="jump mono"
+            type="number"
+            min="1"
+            :max="results.pages"
+            @keydown.enter.prevent="jump"
+            @keydown.esc.prevent="jumping = false"
+            @blur="jumping = false"
+          />
+          <button v-else class="page mono" title="Go to page..." @click="startJump">
+            {{ results.page }} / {{ results.pages }}
+          </button>
           <button
             class="btn ghost icon"
             :disabled="results.page >= results.pages || results.loading"
@@ -136,6 +167,9 @@ onBeforeUnmount(() => document.removeEventListener("mousedown", closeOutside));
                 {{ p.label }}
               </button>
             </div>
+            <button class="btn ghost item" @click="menuOpen = false; edits.dialog = { kind: 'settings' }">
+              <Icon name="sliders" /> Settings <kbd class="push">{{ MOD }}+,</kbd>
+            </button>
             <hr />
             <button class="btn ghost item" @click="session.signOut()">
               <Icon name="logout" /> Sign out
@@ -207,6 +241,31 @@ onBeforeUnmount(() => document.removeEventListener("mousedown", closeOutside));
   align-items: center;
   gap: 10px;
   flex: none;
+}
+.page {
+  padding: 2px 6px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--text-dim);
+  cursor: pointer;
+}
+.page:hover {
+  background: var(--bg-raised);
+  color: var(--text);
+}
+.jump {
+  width: 64px;
+  padding: 1px 4px;
+  border: 1px solid var(--accent);
+  border-radius: 4px;
+  background: var(--bg-input);
+  color: var(--text);
+}
+@media (max-width: 1100px) {
+  .frames {
+    display: none;
+  }
 }
 .pager {
   display: flex;
@@ -297,6 +356,9 @@ onBeforeUnmount(() => document.removeEventListener("mousedown", closeOutside));
 }
 .item {
   justify-content: flex-start;
+}
+.push {
+  margin-left: auto;
 }
 .pop-enter-active,
 .pop-leave-active {

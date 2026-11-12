@@ -11,6 +11,8 @@ import { plural } from "@/lib/labels";
 import { SORT_OPTIONS, type Tri } from "@/lib/view";
 import EmbeddingMap from "@/components/EmbeddingMap.vue";
 import { useAnalysis } from "@/stores/analysis";
+import { useMenu } from "@/stores/menu";
+import { usePrefs } from "@/stores/prefs";
 import { useEdits } from "@/stores/edits";
 import { useQuery } from "@/stores/query";
 import { useResults } from "@/stores/results";
@@ -23,6 +25,8 @@ const query = useQuery();
 const edits = useEdits();
 const selection = useSelection();
 const analysis = useAnalysis();
+const { prefs } = usePrefs();
+const menu = useMenu();
 
 const showScores = computed(() => view.sortId === "similarity");
 const frameKeys = computed(() => view.frames.map((f) => f.sourceId));
@@ -31,6 +35,18 @@ const framesById = computed(() => new Map(view.frames.map((f) => [f.sourceId, f]
 function onBox(uuid: string, modifier: Modifier | "focus") {
   if (modifier === "focus") selection.focusOnly(uuid);
   else selection.click(uuid, modifier);
+}
+
+/** Right-click: act on the selection, selecting the target first if needed. */
+function onBoxMenu(uuid: string, event: MouseEvent) {
+  if (!selection.selected.has(uuid)) selection.click(uuid);
+  menu.open(event);
+}
+
+function onFrameMenu(sourceId: string, event: MouseEvent) {
+  const boxes = framesById.value.get(sourceId)?.boxes ?? [];
+  if (!boxes.every((b) => selection.selected.has(b.uuid))) selection.clickFrame(sourceId);
+  menu.open(event);
 }
 
 function onFrame(sourceId: string, modifier: Modifier | "focus") {
@@ -81,7 +97,7 @@ function onSortChange() {
 </script>
 
 <template>
-  <main class="gallery">
+  <main class="gallery" :style="{ '--tile-label': `${prefs.labelSize}px` }">
     <div class="toolbar">
       <div class="filters">
         <div class="segmented tri" role="group" aria-label="Verified">
@@ -209,6 +225,7 @@ function onSortChange() {
         :focus-key="selection.focus"
         @activate="onBox"
         @open="edits.dialog = { kind: 'label' }"
+        @menu="onBoxMenu"
       >
         <template #default="{ itemKey, width }">
           <Tile
@@ -230,6 +247,7 @@ function onSortChange() {
         :focus-key="selection.focused?.source_id ?? null"
         @activate="onFrame"
         @open="edits.dialog = { kind: 'label' }"
+        @menu="onFrameMenu"
       >
         <template #default="{ itemKey, width }">
           <FrameTile

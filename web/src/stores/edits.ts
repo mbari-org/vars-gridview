@@ -17,6 +17,7 @@ export type Dialog =
   | { kind: "shortcuts" }
   | { kind: "skipped" }
   | { kind: "create"; sourceId: string; box: Box }
+  | { kind: "settings" }
   | null;
 
 /** What to do with observations a delete leaves without boxes. */

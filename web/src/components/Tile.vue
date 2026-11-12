@@ -127,7 +127,7 @@ img {
   gap: 6px;
   padding: 16px 8px 6px;
   background: linear-gradient(transparent, rgba(4, 8, 10, 0.88) 60%);
-  font-size: 12px;
+  font-size: var(--tile-label, 12px);
   font-weight: 550;
 }
 .dot {

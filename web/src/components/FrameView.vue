@@ -26,6 +26,7 @@ import { labelOf, plural } from "@/lib/labels";
 import type { Modifier } from "@/lib/selection";
 import { load, save } from "@/lib/storage";
 import { useEdits } from "@/stores/edits";
+import { useMenu } from "@/stores/menu";
 import { useResults } from "@/stores/results";
 import { useSelection } from "@/stores/selection";
 import { useStage } from "@/stores/stage";
@@ -50,6 +51,7 @@ const results = useResults();
 const selection = useSelection();
 const stage = useStage();
 const gallery = useView();
+const menu = useMenu();
 const svg = ref<SVGSVGElement>();
 const status = ref<"loading" | "ready" | "error">("loading");
 const frame = ref({ w: 0, h: 0 }); // in box (source) pixels
@@ -301,6 +303,16 @@ function modifierOf(event: PointerEvent): Modifier {
   return "none";
 }
 
+/** Right-click a box: its actions (it joins the selection if it wasn't in it). */
+function onMenu(event: MouseEvent) {
+  if (stage.drawing || status.value !== "ready") return;
+  const at = toFrame(event as PointerEvent);
+  const hit = boxesAt(at, props.boxes)[0];
+  if (!hit) return;
+  if (!selection.selected.has(hit.uuid)) selection.pick(hit.uuid);
+  menu.open(event);
+}
+
 /** A resize handle of the focused box. */
 function startResize(event: PointerEvent, handle: Handle) {
   if (event.button !== 0 || stage.drawing || !props.active || !box.value) return;
@@ -394,6 +406,7 @@ const labelSize = computed(() => 12 * unit.value);
       @pointermove="onMove"
       @pointerup="onUp"
       @pointercancel="onUp"
+      @contextmenu.prevent="onMenu"
     >
       <image
         :key="src"
