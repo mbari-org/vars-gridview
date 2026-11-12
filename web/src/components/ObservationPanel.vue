@@ -64,12 +64,19 @@ const of = (kind: ShownAssociation["kind"]) => shown.value.filter((a) => a.kind 
 const number = computed(() => identity.of(props.loc) ?? of("identity")[0]?.value ?? null);
 const certainty = computed(() => of("certainty")[0]?.value ?? null);
 
-/** Other boxes on this page that are the same individual. */
+/**
+ * Other boxes on this page that are the same individual. Real dives reuse
+ * a number across concepts (VARS annotation offers old numbers per
+ * concept), so the concept must match too.
+ */
 const sightings = computed(() => {
   const n = number.value;
   if (!n) return [];
   return results.list.filter(
-    (l) => l.video_sequence_name === props.loc.video_sequence_name && identity.of(l) === n,
+    (l) =>
+      l.video_sequence_name === props.loc.video_sequence_name &&
+      l.concept === props.loc.concept &&
+      identity.of(l) === n,
   );
 });
 
