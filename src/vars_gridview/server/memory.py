@@ -331,20 +331,20 @@ class InMemoryAnnosaurus:
         return MemoryResponse(None, 204)
 
     def create_annotations(self, annotations: list[dict]) -> MemoryResponse:
+        """Like Annosaurus: UUIDs sent are ignored (new ones are generated),
+        and the reply lists every observation on the moments touched."""
         for annotation in annotations:
             key = str(annotation.get("observation_uuid", ""))
             if blocked := self._before_write("create_annotation", key, annotation):
                 return blocked
-        created = []
+        touched: list[str] = []
         with self._lock:
             for annotation in annotations:
                 moment = str(annotation.get("imaged_moment_uuid") or uuid_lib.uuid4())
                 if moment not in self.moments:
                     return MemoryResponse({"message": "Unknown imaged moment"}, 400)
                 self.deleted_moments.discard(moment)
-                observation = str(
-                    annotation.get("observation_uuid") or uuid_lib.uuid4()
-                )
+                observation = str(uuid_lib.uuid4())
                 self.observations[observation] = {
                     "imaged_moment_uuid": moment,
                     "concept": annotation["concept"],
@@ -355,22 +355,28 @@ class InMemoryAnnosaurus:
                     or _now(),
                 }
                 for association in annotation.get("associations", []):
-                    key = str(association.get("uuid") or uuid_lib.uuid4())
-                    self.associations[key] = {
+                    self.associations[str(uuid_lib.uuid4())] = {
                         "observation_uuid": observation,
                         "link_name": association["link_name"],
                         "to_concept": association.get("to_concept") or "self",
                         "link_value": association.get("link_value", ""),
                         "mime_type": association.get("mime_type"),
                     }
-                body = self._observation_json(observation)
-                created.append(
-                    {
-                        "observation_uuid": observation,
-                        "imaged_moment_uuid": moment,
-                        **{k: v for k, v in body.items() if k != "uuid"},
-                    }
-                )
+                if moment not in touched:
+                    touched.append(moment)
+            created = [
+                {
+                    "observation_uuid": key,
+                    **{
+                        k: v
+                        for k, v in self._observation_json(key).items()
+                        if k != "uuid"
+                    },
+                }
+                for moment in touched
+                for key, o in self.observations.items()
+                if o["imaged_moment_uuid"] == moment
+            ]
         return MemoryResponse(created)
 
     # Helpers for tests and the demo

@@ -217,11 +217,12 @@ def test_delete_is_one_request_and_undelete_restores_the_box() -> None:
     assert new.observation.uuid == UUID(obs)
 
 
-def test_undelete_brings_a_whole_observation_back_with_its_uuids() -> None:
+def test_undelete_brings_a_whole_observation_back_as_it_was() -> None:
     annosaurus = FakeAnnosaurus()
     obs = "00000000-0000-0000-0000-0000000000f1"
     a = make_association(A, observation_uuid=obs)
-    annosaurus.track(a)
+    neighbor = make_association(B, observation_uuid=str(UUID(int=0xF2)))
+    annosaurus.track(a, neighbor)  # the moment holds another observation too
     annosaurus.observations[obs]["observation_timestamp"] = "2023-03-03T03:03:03Z"
     ops = _ops(annosaurus)
 
@@ -230,12 +231,18 @@ def test_undelete_brings_a_whole_observation_back_with_its_uuids() -> None:
 
     restored = ops.undelete(deleted.deletion)
 
+    # Annosaurus assigns new UUIDs; everything else comes back.
     assert restored.failures == {}
-    assert restored.restored[UUID(A)].uuid == UUID(A)
-    assert (
-        annosaurus.observations[obs]["observation_timestamp"] == "2023-03-03T03:03:03Z"
-    )
-    assert annosaurus.concept_of(A) == "Aegina"
+    new = restored.restored[UUID(A)]
+    observation = annosaurus.observations[str(new.observation.uuid)]
+    assert observation["observation_timestamp"] == "2023-03-03T03:03:03Z"
+    assert observation["concept"] == "Aegina"
+    assert annosaurus.box(str(new.uuid)) == {
+        "x": 10,
+        "y": 20,
+        "width": 30,
+        "height": 40,
+    }
 
 
 def test_failed_bulk_delete_fails_every_box_in_it() -> None:
@@ -248,3 +255,24 @@ def test_failed_bulk_delete_fails_every_box_in_it() -> None:
 
     assert set(result.failures) == {UUID(A), UUID(B)}
     assert A in annosaurus.associations and not a.deleted
+
+
+def test_create_finds_its_box_among_the_moments_other_observations() -> None:
+    annosaurus = FakeAnnosaurus()
+    a = make_association(A)
+    annosaurus.track(a)
+    ops = _ops(annosaurus)
+
+    new = ops.create(
+        imaged_moment_uuid=a.observation.imaged_moment_uuid,
+        video_reference_uuid=None,
+        recorded_timestamp=None,
+        elapsed_time_millis=None,
+        concept="Nanomia",
+        part=None,
+        box={"x": 1, "y": 2, "width": 3, "height": 4},
+    )
+
+    assert str(new.uuid) in annosaurus.associations
+    assert new.concept == "Nanomia" and new.verifier == "me"
+    assert annosaurus.concept_of(str(new.uuid)) == "Nanomia"

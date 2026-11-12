@@ -509,7 +509,7 @@ def test_deleted_box_comes_back_on_undo_and_goes_again_on_redo(world) -> None:
     assert new not in world.annosaurus.associations
 
 
-def test_undo_of_a_whole_observation_delete_keeps_its_uuids(world) -> None:
+def test_undo_of_a_whole_observation_delete_brings_it_back(world) -> None:
     client = _signed_in(world)
     _query(client, limit=10)
 
@@ -522,8 +522,10 @@ def test_undo_of_a_whole_observation_delete_keeps_its_uuids(world) -> None:
 
     undone = _post(client, f"/api/history/{done['change']}/undo")
 
-    assert undone["restored"][0]["localization"]["uuid"] == C
-    assert C in world.annosaurus.associations
+    (back,) = undone["restored"]
+    assert back["previous_uuid"] == C
+    assert back["localization"]["concept"] == "Aegina"
+    assert back["localization"]["uuid"] in world.annosaurus.associations
 
 
 def test_skipped_boxes_come_with_reasons_and_safe_fixes(world) -> None:
@@ -642,9 +644,12 @@ def test_drawn_box_becomes_a_new_observation_and_undoes(world) -> None:
     assert undone["deleted"] == [new["uuid"]]
     assert new["observation_uuid"] not in world.annosaurus.observations
 
+    # Annosaurus gives recreated records new UUIDs.
     redone = _post(client, f"/api/history/{done['change']}/redo")
-    assert redone["restored"][0]["localization"]["uuid"] == new["uuid"]
-    assert new["uuid"] in world.annosaurus.associations
+    (back,) = redone["restored"]
+    assert back["previous_uuid"] == new["uuid"]
+    assert back["localization"]["box"] == new["box"]
+    assert back["localization"]["uuid"] in world.annosaurus.associations
 
 
 def test_drawing_needs_a_known_concept(world) -> None:

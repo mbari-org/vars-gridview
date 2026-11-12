@@ -275,17 +275,16 @@ class AnnotationOperations:
             "verifier": self.observer,
         }
         BoundingBoxAssociation.validate_data(data)
+        # Placeholders until Annosaurus, which makes its own, replies.
         observation_uuid, association_uuid = uuid4(), uuid4()
         now = datetime.now(UTC).isoformat().replace("+00:00", "Z")
         payload = {
-            "observation_uuid": str(observation_uuid),
             "imaged_moment_uuid": str(imaged_moment_uuid),
             "concept": concept,
             "observer": self.observer,
             "observation_timestamp": now,
             "associations": [
                 {
-                    "uuid": str(association_uuid),
                     "link_name": BOX_LINK_NAME,
                     "to_concept": part or "self",
                     "link_value": json.dumps(data),
@@ -303,7 +302,13 @@ class AnnotationOperations:
         }
         payload |= {k: v for k, v in optional.items() if v is not None}
         created = self._annotations.create_annotations([payload])
-        remote = _created_observation(created, observation_uuid)
+        remote = _find_created(
+            created,
+            concept=concept,
+            observer=self.observer,
+            timestamp=now,
+            boxes=[data],
+        )
         stub = BoundingBoxAssociation(
             association_uuid,
             data,
@@ -471,7 +476,14 @@ class AnnotationOperations:
                 for assoc in members:
                     result.failures[assoc.uuid] = f"Could not restore: {outcome}"
                 continue
-            remote = _created_observation(outcome, observation_uuid)
+            gone = deletion.observations[observation_uuid].observation
+            remote = _find_created(
+                outcome,
+                concept=gone.get("concept", ""),
+                observer=gone.get("observer"),
+                timestamp=gone.get("observation_timestamp"),
+                boxes=_box_data(gone),
+            )
             for assoc in members:
                 match = _match_box(remote, assoc) if remote else None
                 if match is None:
@@ -688,10 +700,12 @@ _MOMENT_FIELDS = (
 
 
 def _annotation_payload(observation: dict, moment: dict) -> dict:
-    """Annosaurus bulk-create body that recreates *observation* as it was."""
+    """Annosaurus bulk-create body that recreates *observation* as it was.
+
+    Annosaurus assigns new UUIDs on create, so none are sent.
+    """
     payload = {k: observation[k] for k in _OBSERVATION_FIELDS if observation.get(k)}
     payload |= {k: moment[k] for k in _MOMENT_FIELDS if moment.get(k) is not None}
-    payload["observation_uuid"] = observation["uuid"]
     payload["imaged_moment_uuid"] = moment.get("uuid") or observation.get(
         "imaged_moment_uuid"
     )
@@ -700,7 +714,7 @@ def _annotation_payload(observation: dict, moment: dict) -> dict:
     payload["associations"] = [
         {
             k: a[k]
-            for k in ("uuid", "link_name", "to_concept", "link_value", "mime_type")
+            for k in ("link_name", "to_concept", "link_value", "mime_type")
             if a.get(k) is not None
         }
         for a in observation.get("associations", [])
@@ -713,15 +727,64 @@ def _annotation_payload(observation: dict, moment: dict) -> dict:
     return payload
 
 
-def _created_observation(created: list[dict], observation_uuid: UUID) -> dict | None:
-    """Pick the recreated observation out of a bulk-create response."""
+def _find_created(
+    created: list[dict],
+    *,
+    concept: str,
+    observer: str | None,
+    timestamp: str | None,
+    boxes: list[dict],
+) -> dict | None:
+    """Find a just-created observation in a bulk-create reply.
+
+    Annosaurus generates its own UUIDs (any sent are dropped) and replies
+    with every observation on the imaged moment, so the new one is found by
+    what it holds: concept, observer, boxes and, when there are look-alikes,
+    its observation time.
+    """
+    matches = []
     for annotation in created or []:
-        if str(annotation.get("observation_uuid", "")).lower() == str(observation_uuid):
-            return {**annotation, "uuid": annotation["observation_uuid"]}
-    if created and len(created) == 1:
-        only = created[0]
-        return {**only, "uuid": only.get("observation_uuid")}
-    return None
+        if annotation.get("concept") != concept:
+            continue
+        if (annotation.get("observer") or "") != (observer or ""):
+            continue
+        have = _box_data(annotation)
+        if all(box in have for box in boxes):
+            matches.append(annotation)
+    if timestamp and len(matches) > 1:
+        same = [
+            a
+            for a in matches
+            if _same_instant(a.get("observation_timestamp"), timestamp)
+        ]
+        matches = same or matches
+    if not matches:
+        return None
+    found = matches[-1]
+    return {**found, "uuid": found.get("observation_uuid")}
+
+
+def _box_data(observation: dict) -> list[dict]:
+    data = []
+    for association in observation.get("associations") or []:
+        if association.get("link_name") != BOX_LINK_NAME:
+            continue
+        try:
+            data.append(json.loads(association.get("link_value") or "{}"))
+        except ValueError:
+            continue
+    return data
+
+
+def _same_instant(a: str | None, b: str | None) -> bool:
+    """Equal to the second; Annosaurus may store less precision than sent."""
+    try:
+        first, second = (
+            datetime.fromisoformat(str(v).replace("Z", "+00:00")) for v in (a, b)
+        )
+    except (TypeError, ValueError):
+        return False
+    return abs((first - second).total_seconds()) < 1
 
 
 def _match_box(observation: dict, assoc: BoundingBoxAssociation) -> dict | None:
