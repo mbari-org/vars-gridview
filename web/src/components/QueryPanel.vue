@@ -10,9 +10,24 @@ import { cropUrl } from "@/api/client";
 import { conceptColor } from "@/lib/color";
 import { describeVector, useQuery } from "@/stores/query";
 import { usePrefs } from "@/stores/prefs";
+import { useView } from "@/stores/view";
 import { useResults } from "@/stores/results";
 
 const query = useQuery();
+const view = useView();
+const showAll = ref(false);
+
+/** Concepts on the loaded page, most boxes first, with how many are verified. */
+const breakdown = computed(() => {
+  const rows = new Map<string, { concept: string; n: number; verified: number }>();
+  for (const loc of results.list) {
+    const row = rows.get(loc.concept) ?? { concept: loc.concept, n: 0, verified: 0 };
+    row.n++;
+    if (loc.verifier) row.verified++;
+    rows.set(loc.concept, row);
+  }
+  return [...rows.values()].sort((a, b) => b.n - a.n);
+});
 const { prefs } = usePrefs();
 
 /** The description being typed, applied to the query on Enter or run. */
@@ -189,6 +204,27 @@ const noConstraints = computed(
       </div>
     </section>
 
+    <section v-if="breakdown.length" class="breakdown">
+      <span class="eyebrow">On this page</span>
+      <ul>
+        <li v-for="row in breakdown.slice(0, showAll ? 200 : 10)" :key="row.concept">
+          <button
+            :class="{ on: view.text === row.concept }"
+            :title="`${row.verified} of ${row.n} verified. Click to show only these.`"
+            @click="view.text = view.text === row.concept ? '' : row.concept"
+          >
+            <span class="dot" :style="{ background: conceptColor(row.concept) }" />
+            <span class="name">{{ row.concept }}</span>
+            <span class="bar"><span :style="{ width: `${(100 * row.verified) / row.n}%` }" /></span>
+            <span class="n">{{ row.n }}</span>
+          </button>
+        </li>
+      </ul>
+      <button v-if="breakdown.length > 10" class="btn ghost sm" @click="showAll = !showAll">
+        {{ showAll ? "Fewer" : `All ${breakdown.length} concepts` }}
+      </button>
+    </section>
+
     <section v-if="query.history.length" class="history">
       <span class="eyebrow">Recent</span>
       <ul>
@@ -208,6 +244,59 @@ const noConstraints = computed(
 </template>
 
 <style scoped>
+.breakdown ul {
+  margin: 6px 0 4px;
+  padding: 0;
+  list-style: none;
+}
+.breakdown li button {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) 44px 34px;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 3px 6px;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  color: var(--text);
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+.breakdown li button:hover,
+.breakdown li button.on {
+  background: var(--bg-raised);
+}
+.breakdown li button.on {
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.breakdown .dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+.breakdown .name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.breakdown .bar {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--line);
+}
+.breakdown .bar span {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--verified);
+}
+.breakdown .n {
+  color: var(--text-dim);
+  font: 11.5px var(--mono);
+  text-align: right;
+}
 .semantic .title {
   display: flex;
   align-items: center;

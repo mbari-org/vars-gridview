@@ -819,3 +819,18 @@ def test_metrics_measure_each_loaded_box(world) -> None:
 
     assert set(out) == {A, B}
     assert out[A]["intensity_mean"] == pytest.approx(127)
+
+
+def test_page_can_be_ranked_by_a_description(world) -> None:
+    _point(world, A, _unit(0), "Aegina")
+    _point(world, B, _unit(9), "Nanomia")
+    client = _signed_in(world)
+    _query(client, limit=10)
+
+    scores = _post(
+        client,
+        "/api/vectors/similarity",
+        {"uuids": [A, B], "text": "an aegina", "model": "siglip2"},
+    )
+
+    assert scores[A] > scores[B]

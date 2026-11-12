@@ -5,6 +5,7 @@ import FrameTile from "@/components/FrameTile.vue";
 import SelectionBar from "@/components/SelectionBar.vue";
 import Tile from "@/components/Tile.vue";
 import TileGrid from "@/components/TileGrid.vue";
+import type { Localization } from "@/api/types";
 import type { Modifier } from "@/lib/selection";
 import { MOD } from "@/lib/keys";
 import { plural } from "@/lib/labels";
@@ -37,6 +38,57 @@ const suggestedRelabels = computed(() => {
   }
   return { assignments, count: Object.keys(assignments).length };
 });
+
+/** Use the typed words to rank the page by meaning, not to filter it. */
+async function rankByMeaning() {
+  const text = view.text;
+  if (await analysis.rankByText(text)) {
+    view.text = "";
+    view.sortId = "similarity";
+    view.descending = true;
+  }
+}
+
+const EXPORT_COLUMNS: [string, (l: Localization) => unknown][] = [
+  ["association_uuid", (l) => l.uuid],
+  ["observation_uuid", (l) => l.observation_uuid],
+  ["imaged_moment_uuid", (l) => l.imaged_moment_uuid],
+  ["image_reference_uuid", (l) => l.image_reference_uuid],
+  ["concept", (l) => l.concept],
+  ["part", (l) => l.part],
+  ["observer", (l) => l.observer],
+  ["verifier", (l) => l.verifier],
+  ["training", (l) => l.training],
+  ["x", (l) => l.box.x],
+  ["y", (l) => l.box.y],
+  ["width", (l) => l.box.width],
+  ["height", (l) => l.box.height],
+  ["confidence", (l) => l.confidence],
+  ["generator", (l) => l.generator],
+  ["recorded_timestamp", (l) => l.recorded_timestamp],
+  ["video_sequence_name", (l) => l.video_sequence_name],
+  ["elapsed_time_millis", (l) => l.elapsed_time_millis],
+  ["depth_meters", (l) => l.ancillary.depth_meters],
+  ["score", (l) => analysis.scoreOf(l)],
+  ["suggested", (l) => analysis.suggestions[l.uuid]?.suggestion?.name],
+  ["suggested_p", (l) => analysis.suggestions[l.uuid]?.suggestion?.p],
+  ["agreement", (l) => analysis.agreement(l)],
+  ["doubtful", (l) => (analysis.suggestions[l.uuid] ? analysis.doubtful.has(l.uuid) : null)],
+  ["media_url", (l) => l.media_url],
+];
+
+/** Download the shown boxes, in the shown order, with any analysis. */
+function exportShown() {
+  const clean = (v: unknown) => (v == null ? "" : String(v).replace(/[\t\n\r]+/g, " "));
+  const lines = [
+    EXPORT_COLUMNS.map(([name]) => name).join("\t"),
+    ...view.visible.map((l) => EXPORT_COLUMNS.map(([, get]) => clean(get(l))).join("\t")),
+  ];
+  const url = URL.createObjectURL(new Blob([lines.join("\n") + "\n"], { type: "text/tab-separated-values" }));
+  const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
+  Object.assign(document.createElement("a"), { href: url, download: `gridview-${stamp}.tsv` }).click();
+  URL.revokeObjectURL(url);
+}
 
 function selectExtras() {
   selection.clear();
@@ -180,15 +232,33 @@ function onSortChange() {
         </template>
         <template v-else>Check labels</template>
       </button>
+      <button
+        class="btn sm ghost"
+        :disabled="!view.visible.length"
+        title="Download the shown boxes as a table, with scores and suggestions (TSV)"
+        @click="exportShown"
+      >
+        <Icon name="down" :size="14" /> Export
+      </button>
       <label class="search">
         <Icon name="search" class="faint" />
         <input
           id="gallery-search"
           v-model="view.text"
           placeholder="Filter loaded boxes"
+          title="Filters by label, people, generator or UUID. Shift+Enter ranks by meaning instead."
           @keydown.esc="view.text = ''; ($event.target as HTMLInputElement).blur()"
+          @keydown.enter.shift.prevent="rankByMeaning"
         />
-        <kbd v-if="!view.text">/</kbd>
+        <button
+          v-if="view.text"
+          class="meaning"
+          title="Rank this page by how well boxes match the words, by meaning (Shift+Enter)"
+          @click="rankByMeaning"
+        >
+          <Icon :name="analysis.scoring ? 'spinner' : 'sparkle'" :size="14" />
+        </button>
+        <kbd v-else>/</kbd>
       </label>
       <div class="sort">
         <Icon :name="analysis.measuring || analysis.scoring ? 'spinner' : 'sort'" class="faint" />
@@ -411,6 +481,19 @@ function onSortChange() {
 }
 .search:focus-within {
   border-color: var(--accent);
+}
+.meaning {
+  display: grid;
+  place-items: center;
+  padding: 2px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--accent);
+  cursor: pointer;
+}
+.meaning:hover {
+  background: var(--accent-soft);
 }
 .search input {
   flex: 1;

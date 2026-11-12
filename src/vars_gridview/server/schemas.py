@@ -163,8 +163,11 @@ class ModelChoice(BaseModel):
 
 
 class SimilarityRequest(ModelChoice):
+    """Score boxes against example boxes, or against a description."""
+
     uuids: list[UUID] = Field(min_length=1)
-    anchors: list[UUID] = Field(min_length=1, max_length=500)
+    anchors: list[UUID] = Field(default_factory=list, max_length=500)
+    text: str | None = Field(default=None, max_length=500)
 
 
 class ClassifyRequest(ModelChoice):

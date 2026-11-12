@@ -213,17 +213,21 @@ class VectorService:
         anchors: Sequence[LocalizationRecord],
         model: str,
         crop: CropLoader,
+        text: str | None = None,
     ) -> dict[UUID, float]:
-        """Each box's cosine similarity to the closest anchor."""
+        """Each box's cosine similarity to the closest anchor, or to *text*."""
         vectors, _ = self.vectors([*records, *anchors], model, crop)
-        anchor_vectors = [
-            vectors[a.association.uuid]
-            for a in anchors
-            if a.association.uuid in vectors
-        ]
-        if not anchor_vectors:
-            raise VectorServiceError("No embedding for the chosen boxes")
-        anchor_matrix = np.stack(anchor_vectors)
+        if text:
+            anchor_matrix = self.text_vector(text, model)[None, :]
+        else:
+            anchor_vectors = [
+                vectors[a.association.uuid]
+                for a in anchors
+                if a.association.uuid in vectors
+            ]
+            if not anchor_vectors:
+                raise VectorServiceError("No embedding for the chosen boxes")
+            anchor_matrix = np.stack(anchor_vectors)
         out = {}
         for record in records:
             vector = vectors.get(record.association.uuid)

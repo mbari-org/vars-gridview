@@ -77,6 +77,22 @@ export const useAnalysis = defineStore("analysis", () => {
     }
   }
 
+  /** Score every loaded box by how well it matches a description. */
+  async function rankByText(text: string) {
+    if (!text.trim() || scoring.value) return false;
+    scoring.value = true;
+    try {
+      scores.value = await api.similarity(results.order, [], prefs.searchModel, text.trim());
+      scoreSource.value = `Match to "${text.trim()}"`;
+      return true;
+    } catch (error) {
+      toasts.push("error", "Ranking by description failed", (error as Error).message);
+      return false;
+    } finally {
+      scoring.value = false;
+    }
+  }
+
   /** Ask each box's neighbours across VARS what it is. */
   async function classify(uuids: string[]) {
     if (!uuids.length || classifying.value) return;
@@ -178,7 +194,7 @@ export const useAnalysis = defineStore("analysis", () => {
   return {
     status, scores, scoreSource, suggestions, classifying, layout, mapping, scoring,
     metrics, measuring, doubtful, checked,
-    loadStatus, scoreOf, scoreSimilarity, classify, agreement, doubts, buildMap, clearScores,
+    loadStatus, scoreOf, scoreSimilarity, rankByText, classify, agreement, doubts, buildMap, clearScores,
     measure, metricOf,
   };
 });

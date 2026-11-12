@@ -601,11 +601,18 @@ def create_app(
 
     @api.post("/vectors/similarity")
     def similarity(body: SimilarityRequest, session: Session) -> dict[str, float]:
-        """Each box's similarity to the closest of the anchor boxes."""
+        """Each box's similarity to the closest example box, or to a description."""
+        if not body.anchors and not body.text:
+            raise HTTPException(422, "Give example boxes or a description")
         records = loaded(session, body.uuids)
-        anchors = loaded(session, body.anchors)
+        anchors = loaded(session, body.anchors) if body.anchors else []
         scores = _vectors(
-            vectors.similarity, records, anchors, body.model, cropper(session)
+            vectors.similarity,
+            records,
+            anchors,
+            body.model,
+            cropper(session),
+            body.text,
         )
         return {str(u): s for u, s in scores.items()}
 

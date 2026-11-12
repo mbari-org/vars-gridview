@@ -103,8 +103,13 @@ export const api = {
   metrics: (uuids: string[]) =>
     request<Record<string, Record<string, number>>>("POST", "/metrics", { uuids }),
   vectorStatus: () => request<VectorStatus>("GET", "/vectors/status"),
-  similarity: (uuids: string[], anchors: string[], model: string) =>
-    request<Record<string, number>>("POST", "/vectors/similarity", { uuids, anchors, model }),
+  similarity: (uuids: string[], anchors: string[], model: string, text?: string) =>
+    request<Record<string, number>>("POST", "/vectors/similarity", {
+      uuids,
+      anchors,
+      model,
+      text: text ?? null,
+    }),
   classify: (uuids: string[], model: string, k: number, threshold: number) =>
     request<Record<string, Suggestion>>("POST", "/vectors/classify", { uuids, model, k, threshold }),
   embeddingMap: (uuids: string[], model: string) =>
