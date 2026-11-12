@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import FilterEditor from "@/components/FilterEditor.vue";
 import Icon from "@/components/Icon.vue";
 import { newId } from "@/lib/browser";
@@ -11,9 +11,8 @@ import { conceptColor } from "@/lib/color";
 import { describeVector, useQuery } from "@/stores/query";
 import { usePrefs } from "@/stores/prefs";
 import { useView } from "@/stores/view";
-import { useToasts } from "@/stores/toasts";
-import { parseBoxList } from "@/lib/boxlist";
-import { plural } from "@/lib/labels";
+import QueryLibrary from "@/components/QueryLibrary.vue";
+import { draggingOut, openDrop, openFiles, QUERY_MIME } from "@/composables/queryFiles";
 import { useResults } from "@/stores/results";
 
 const query = useQuery();
@@ -23,18 +22,54 @@ const fileInput = ref<HTMLInputElement>();
 
 async function openFile(event: Event) {
   const input = event.target as HTMLInputElement;
-  const file = input.files?.[0];
+  const files = [...(input.files ?? [])];
   input.value = "";
-  if (!file) return;
-  const list = parseBoxList(await file.text(), file.name);
-  if (!list.boxes.length) {
-    useToasts().push("error", `No box UUIDs in ${file.name}`, "Expected an association_uuid (or uuid) column.");
-    return;
-  }
-  if (list.rejected) {
-    useToasts().push("info", `${plural(list.rejected, "line")} in ${file.name} named no box`);
-  }
-  query.openList(list);
+  if (files.length) await openFiles(files);
+}
+
+// Drop query files, box lists or saved queries anywhere on the panel.
+const dropping = ref<{ left: string; top: string; width: string; height: string } | null>(null);
+let depth = 0;
+// Not the library's own drags: those reorder, or leave for the desktop.
+const accepts = (e: DragEvent) =>
+  !draggingOut.value && [...(e.dataTransfer?.types ?? [])].some((t) => t === "Files" || t === QUERY_MIME);
+// A drag can end outside the panel (or be dropped on a child that stops
+// it) without a final dragleave; always clear the overlay.
+function endDrag() {
+  depth = 0;
+  dropping.value = null;
+}
+onMounted(() => {
+  window.addEventListener("dragend", endDrag);
+  window.addEventListener("drop", endDrag);
+});
+onBeforeUnmount(() => {
+  window.removeEventListener("dragend", endDrag);
+  window.removeEventListener("drop", endDrag);
+});
+
+function onDragEnter(e: DragEvent) {
+  if (!accepts(e)) return;
+  depth++;
+  // Fixed over the panel's visible part; the panel itself scrolls.
+  const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+  dropping.value = { left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px` };
+}
+function onDragLeave() {
+  depth = Math.max(0, depth - 1);
+  if (!depth) dropping.value = null;
+}
+function onDragOver(e: DragEvent) {
+  if (!accepts(e)) return;
+  e.preventDefault();
+  if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
+}
+async function onDrop(e: DragEvent) {
+  depth = 0;
+  dropping.value = null;
+  if (!e.dataTransfer || !accepts(e)) return;
+  e.preventDefault();
+  await openDrop(e.dataTransfer);
 }
 
 /** Concepts on the loaded page, most boxes first, with how many are verified. */
@@ -109,21 +144,24 @@ function addFilter(filter: QueryFilter) {
   editing.value = null;
 }
 
-function ago(iso: string): string {
-  const minutes = Math.round((Date.now() - new Date(iso).getTime()) / 60000);
-  if (minutes < 1) return "just now";
-  if (minutes < 60) return `${minutes}m ago`;
-  const hours = Math.round(minutes / 60);
-  return hours < 24 ? `${hours}h ago` : `${Math.round(hours / 24)}d ago`;
-}
-
 const noConstraints = computed(
   () => !query.filters.flatMap(toConstraints).length && !query.vector,
 );
 </script>
 
 <template>
-  <aside class="panel">
+  <aside
+    class="panel"
+    @dragenter="onDragEnter"
+    @dragleave="onDragLeave"
+    @dragover="onDragOver"
+    @drop="onDrop"
+  >
+    <div v-if="dropping" class="dropzone" :style="dropping">
+      <Icon name="upload" :size="22" />
+      <strong>Drop to open</strong>
+      <span class="faint">A saved query, a .json query file, or a CSV of boxes</span>
+    </div>
     <section class="semantic">
       <div class="title">
         <span class="eyebrow">Describe</span>
@@ -134,9 +172,9 @@ const noConstraints = computed(
       <div v-if="query.vector?.examples?.length" class="examples">
         <div class="thumbs">
           <img
-            v-for="e in query.vector.examples.slice(0, 6)"
+            v-for="e in query.vector.examples.filter((x) => x.source_id && x.box).slice(0, 6)"
             :key="e.uuid"
-            :src="cropUrl(e.source_id, e.box, 160)"
+            :src="cropUrl(e.source_id!, e.box!, 160)"
             :style="{ borderColor: conceptColor(e.concept) }"
             alt=""
           />
@@ -151,7 +189,7 @@ const noConstraints = computed(
         <input
           v-model="description"
           :placeholder="TEXT_MODELS.find((m) => m.key === prefs.searchModel)?.hint"
-          @keydown.enter.prevent="searchByDescription"
+          @keydown.enter.exact.prevent="searchByDescription"
           @blur="applyDescription"
         />
         <button v-if="description" class="btn ghost icon sm" title="Clear" @click="description = ''; applyDescription()">
@@ -249,6 +287,8 @@ const noConstraints = computed(
       </div>
     </section>
 
+    <QueryLibrary />
+
     <section v-if="breakdown.length" class="breakdown">
       <span class="eyebrow">On this page</span>
       <ul>
@@ -270,21 +310,6 @@ const noConstraints = computed(
       </button>
     </section>
 
-    <section v-if="query.history.length" class="history">
-      <span class="eyebrow">Recent</span>
-      <ul>
-        <li v-for="(saved, i) in query.history" :key="i">
-          <button :title="saved.filters.map(describe).join('\n')" @click="query.restore(saved)">
-            <Icon name="history" :size="14" class="faint" />
-            <span class="text">{{
-              [...(saved.vector ? [describeVector(saved.vector)] : []), ...saved.filters.map(describe)].join(" · ") ||
-              "No filters"
-            }}</span>
-            <span class="faint when">{{ ago(saved.ranAt) }}</span>
-          </button>
-        </li>
-      </ul>
-    </section>
   </aside>
 </template>
 
@@ -557,36 +582,20 @@ section {
 .go kbd {
   margin-left: auto;
 }
-.history ul {
+.dropzone {
+  position: fixed;
+  z-index: 30;
   display: flex;
   flex-direction: column;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-.history button {
-  display: flex;
   align-items: center;
-  gap: 8px;
-  width: 100%;
-  padding: 6px 6px;
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  text-align: left;
-  cursor: pointer;
-}
-.history button:hover {
-  background: var(--bg-hover);
-}
-.history .text {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.when {
-  font-size: 11.5px;
+  justify-content: center;
+  gap: 6px;
+  padding: 16px;
+  border: 2px dashed var(--accent);
+  border-radius: 12px;
+  background: rgba(10, 18, 24, 0.88);
+  color: var(--accent-strong);
+  text-align: center;
+  pointer-events: none;
 }
 </style>

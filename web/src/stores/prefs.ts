@@ -1,5 +1,6 @@
 import { defineStore } from "pinia";
 import { computed, ref, watch } from "vue";
+import { api } from "@/api/client";
 import { load, save } from "@/lib/storage";
 import { useSession } from "@/stores/session";
 
@@ -32,24 +33,76 @@ const DEFAULTS = {
   fxColour: false,
   fxFringes: false,
   fxSharpen: false,
+  /** Whether deleting a box's last box also deletes its observation. */
+  danglingPolicy: "ask" as "ask" | "delete" | "keep",
 };
 
 export type Prefs = typeof DEFAULTS;
 
-/** Per-user preferences, kept in this browser. */
+/**
+ * Per-user preferences. The server keeps them so they follow the user to
+ * any browser; this browser keeps a copy so the app starts with them.
+ */
 export const usePrefs = defineStore("prefs", () => {
   const session = useSession();
   const key = () => `${session.username || "anon"}:prefs`;
   const prefs = ref<Prefs>({ ...DEFAULTS });
+  /** What the server has, as JSON, so unchanged prefs aren't sent back. */
+  let synced = "";
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  function fromBrowser(): Partial<Prefs> {
+    const stored = load<Partial<Prefs>>(key(), {});
+    // Kept on its own before it was a preference.
+    const policy = load<Prefs["danglingPolicy"] | null>("danglingPolicy", null);
+    return policy && !stored.danglingPolicy ? { ...stored, danglingPolicy: policy } : stored;
+  }
+
+  async function fromServer() {
+    const local = fromBrowser();
+    try {
+      const remote = (await api.prefs()) as Partial<Prefs>;
+      if (Object.keys(remote).length) {
+        prefs.value = { ...DEFAULTS, ...remote };
+        synced = JSON.stringify(prefs.value);
+      } else if (Object.keys(local).length) {
+        // First sign-in since prefs moved to the server: bring this browser's.
+        await push();
+      }
+    } catch {
+      // Offline or an old server: this browser's copy will do.
+    }
+  }
+
+  async function push() {
+    const json = JSON.stringify(prefs.value);
+    if (json === synced || session.status !== "signed-in") return;
+    try {
+      await api.setPrefs(JSON.parse(json));
+      synced = json;
+    } catch {
+      // Tried again on the next change.
+    }
+  }
 
   watch(
-    () => session.username,
-    () => {
-      prefs.value = { ...DEFAULTS, ...load<Partial<Prefs>>(key(), {}) };
+    () => [session.status, session.username] as const,
+    ([status]) => {
+      prefs.value = { ...DEFAULTS, ...fromBrowser() };
+      synced = "";
+      if (status === "signed-in") fromServer();
     },
     { immediate: true },
   );
-  watch(prefs, (v) => save(key(), v), { deep: true });
+  watch(
+    prefs,
+    (v) => {
+      save(key(), v);
+      clearTimeout(timer);
+      timer = setTimeout(push, 600);
+    },
+    { deep: true },
+  );
 
   /** The fx parameter for crop and frame URLs. */
   const cropFx = computed(() =>

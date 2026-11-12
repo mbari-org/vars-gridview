@@ -5,12 +5,15 @@ import type {
   Localization,
   MutationResult,
   ObservationInfo,
+  QueryLibraryInfo,
   QueryPage,
   RepairResult,
+  StoredQuery,
   Suggestion,
   VectorQuery,
   VectorStatus,
 } from "@/api/types";
+import type { NamedBody, QueryBody } from "@/lib/querydoc";
 
 export class ApiError extends Error {
   constructor(
@@ -164,6 +167,18 @@ export const api = {
     request<MutationResult>("POST", "/localizations", { source_id: sourceId, box, concept, part }),
   repairSkipped: (uuids: string[]) =>
     request<RepairResult>("POST", "/skipped/repair", { uuids }),
+  library: () => request<QueryLibraryInfo>("GET", "/me/queries"),
+  saveQuery: (q: NamedBody) => request<StoredQuery>("POST", "/me/queries", q),
+  importQueries: (queries: NamedBody[]) => request<StoredQuery[]>("POST", "/me/queries/import", { queries }),
+  updateQuery: (id: string, patch: Partial<NamedBody>) =>
+    request<StoredQuery>("PATCH", `/me/queries/${encodeURIComponent(id)}`, patch),
+  deleteQuery: (id: string) => request<void>("DELETE", `/me/queries/${encodeURIComponent(id)}`),
+  orderQueries: (ids: string[]) => request<void>("POST", "/me/queries/order", { ids }),
+  recordRun: (body: QueryBody) => request<StoredQuery>("POST", "/me/queries/runs", body),
+  clearRecent: () => request<void>("DELETE", "/me/queries/recent"),
+  prefs: () => request<Record<string, unknown>>("GET", "/me/prefs"),
+  setPrefs: (values: Record<string, unknown>) => request<Record<string, unknown>>("PATCH", "/me/prefs", { values }),
+
   undo: (change: string) =>
     request<MutationResult>("POST", `/history/${encodeURIComponent(change)}/undo`),
   redo: (change: string) =>

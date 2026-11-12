@@ -38,6 +38,7 @@ const groups: [string, [string, string][]][] = [
   ]],
   ["Navigating", [
     [`${MOD}+Enter`, "Run query"],
+    [`${MOD}+S`, "Save the query"],
     ["[ / ]", "Previous / next page"],
     ["/", "Filter loaded boxes"],
     ["\\", "Toggle query panel"],

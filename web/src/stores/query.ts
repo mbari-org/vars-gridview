@@ -1,48 +1,23 @@
 import { defineStore } from "pinia";
 import { computed, ref, watch } from "vue";
-import type { Box, Localization, VectorQuery } from "@/api/types";
+import type { Localization, VectorQuery } from "@/api/types";
 import type { BoxList } from "@/lib/boxlist";
-import { describe, toConstraints, type QueryFilter } from "@/lib/filters";
+import { api } from "@/api/client";
+import { describe, filterDef, toConstraints, type QueryFilter } from "@/lib/filters";
 import { newId } from "@/lib/browser";
-import { plural } from "@/lib/labels";
+import { describeVector, fromBody, sameQuery, toBody, type QueryBody, type VectorClause } from "@/lib/querydoc";
 import { load, save } from "@/lib/storage";
+import { useLibrary } from "@/stores/library";
 import { usePrefs } from "@/stores/prefs";
 import { useSession } from "@/stores/session";
 import { useResults } from "@/stores/results";
 import { useSelection } from "@/stores/selection";
 import { useToasts } from "@/stores/toasts";
 
-/** Example boxes for a "find similar" search, kept to show what was asked. */
-export interface Example {
-  uuid: string;
-  source_id: string;
-  box: Box;
-  concept: string;
-}
+export type { Example, VectorClause } from "@/lib/querydoc";
+export { describeVector } from "@/lib/querydoc";
 
-/** Find by meaning: a description, or boxes like some examples. */
-export interface VectorClause {
-  model: string;
-  text?: string;
-  examples?: Example[];
-}
-
-export interface SavedQuery {
-  filters: QueryFilter[];
-  pageSize: number;
-  ranAt: string;
-  /** Descriptions are kept; example searches can't outlive their page. */
-  vector?: VectorClause | null;
-}
-
-export function describeVector(v: VectorClause): string {
-  return v.text ? `"${v.text}"` : `Like ${plural(v.examples?.length ?? 0, "box", "boxes")}`;
-}
-
-// Plain copy; structuredClone rejects reactive proxies.
-const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value));
-
-/** The query being built, and recently run ones. */
+/** The query being built; saved and recent ones are in the library store. */
 export const useQuery = defineStore("query", () => {
   const results = useResults();
   const session = useSession();
@@ -53,23 +28,23 @@ export const useQuery = defineStore("query", () => {
   /** A list of boxes opened from a file: its order and per-box notes. */
   const list = ref<{ name: string; order: Record<string, number>; notes: Record<string, string> } | null>(null);
   const pageSize = ref<number>(2000);
-  const history = ref<SavedQuery[]>([]);
+  /** The saved query the builder was opened from, while it still matches. */
+  const origin = ref<string | null>(null);
 
   watch(
     () => session.username,
     () => {
       filters.value = load(key("filters"), []);
       pageSize.value = load(key("pageSize"), 2000);
-      history.value = load(key("history"), []);
+      origin.value = null;
       const saved = load<VectorClause | null>(key("vector"), null);
-      vector.value = saved?.text ? saved : null;
+      vector.value = saved?.text || saved?.examples?.length ? saved : null;
     },
     { immediate: true },
   );
   watch(filters, (v) => save(key("filters"), v), { deep: true });
   watch(pageSize, (v) => save(key("pageSize"), v));
-  watch(history, (v) => save(key("history"), v), { deep: true });
-  watch(vector, (v) => save(key("vector"), v?.text ? v : null), { deep: true });
+  watch(vector, (v) => save(key("vector"), v), { deep: true });
 
   const summary = computed(() => [
     ...(vector.value ? [describeVector(vector.value)] : []),
@@ -84,10 +59,34 @@ export const useQuery = defineStore("query", () => {
     filters.value = filters.value.filter((f) => f.id !== id);
   }
 
-  function restore(saved: SavedQuery) {
-    filters.value = clone(saved.filters);
-    pageSize.value = saved.pageSize;
-    vector.value = saved.vector ? clone(saved.vector) : null;
+  /** The query being built, as the server and files keep it. */
+  const body = computed<QueryBody>(() => toBody(filters.value, vector.value, pageSize.value));
+  const originQuery = computed(() => useLibrary().saved.find((q) => q.id === origin.value) ?? null);
+  /** The builder has drifted from the saved query it was opened from. */
+  const modified = computed(() => !!originQuery.value && !sameQuery(originQuery.value.body, body.value));
+
+  /**
+   * Open a stored query in the builder. Concept trees are expanded again,
+   * so new descendants in the knowledge base are included.
+   */
+  async function restore(stored: QueryBody, from: string | null = null) {
+    const state = fromBody(stored);
+    await Promise.all(
+      state.filters
+        .filter((f) => filterDef(f.kind).expandsDescendants && f.values[0])
+        .map(async (f) => {
+          try {
+            f.expanded = await api.descendants(f.values[0]);
+          } catch {
+            useToasts().push("error", `Could not expand ${f.values[0]}`, "Only the concept itself will be searched.");
+          }
+        }),
+    );
+    filters.value = state.filters;
+    vector.value = state.vector;
+    pageSize.value = state.pageSize;
+    list.value = null;
+    origin.value = from;
   }
 
   function payload(): VectorQuery | null {
@@ -108,6 +107,7 @@ export const useQuery = defineStore("query", () => {
   function findSimilar(examples: Localization[], sameLabel = false) {
     if (!examples.length) return;
     const concepts = [...new Set(examples.map((e) => e.concept))];
+    origin.value = null;
     filters.value = sameLabel
       ? [{ id: newId(), kind: "concept", values: concepts }]
       : [];
@@ -132,6 +132,7 @@ export const useQuery = defineStore("query", () => {
       notes: Object.fromEntries(boxes.boxes.filter((b) => b.note).map((b) => [b.uuid, b.note!])),
     };
     vector.value = null;
+    origin.value = null;
     filters.value = [{ id: newId(), kind: "association_uuid", values: boxes.boxes.map((b) => b.uuid) }];
     pageSize.value = Math.max(pageSize.value, Math.min(boxes.boxes.length * 2, 20000));
     return run(true);
@@ -148,15 +149,12 @@ export const useQuery = defineStore("query", () => {
       return;
     }
     useSelection().reset();
-    const kept = vector.value?.text ? clone(vector.value) : null;
-    const id = (h: { filters: QueryFilter[]; vector?: VectorClause | null }) =>
-      JSON.stringify([h.filters.map(({ id: _id, ...f }) => f), h.vector?.text ?? null]);
-    const entry = { filters: clone(filters.value), pageSize: size, ranAt: new Date().toISOString(), vector: kept };
-    history.value = [entry, ...history.value.filter((h) => id(h) !== id(entry))].slice(0, 12);
+    // A list opened from a file is the file's; it isn't a query to repeat.
+    if (!list.value) useLibrary().recordRun(body.value);
   }
 
   return {
-    filters, vector, list, pageSize, history, summary,
+    filters, vector, list, pageSize, summary, body, origin, originQuery, modified,
     add, remove, restore, run, findSimilar, openList,
   };
 });

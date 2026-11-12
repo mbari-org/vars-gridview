@@ -1,3 +1,5 @@
+import type { QueryBody } from "@/lib/querydoc";
+
 // Mirrors src/vars_gridview/server/schemas.py; keep the two in sync.
 
 export interface Box {
@@ -179,4 +181,21 @@ export interface DiveIdentities {
   by_observation: Record<string, string>;
   numbers: { value: string; concepts: Record<string, number> }[];
   next: number;
+}
+
+export interface StoredQuery {
+  id: string;
+  kind: "saved" | "recent";
+  name: string;
+  description: string;
+  body: QueryBody;
+  created_at: string;
+  updated_at: string;
+  last_run_at: string | null;
+  run_count: number;
+}
+
+export interface QueryLibraryInfo {
+  saved: StoredQuery[];
+  recent: StoredQuery[];
 }

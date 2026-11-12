@@ -74,10 +74,10 @@ Checks: `uv run pytest`, `uv run ruff check`, and in `web/`: `npm test` and `npm
 
 ```bash
 docker build -t vars-gridview .
-docker run -p 8000:8000 vars-gridview
+docker run -p 8000:8000 -v gridview-data:/data vars-gridview
 ```
 
-Put it behind HTTPS. Sessions live in memory, so run a single process; restarting signs everyone out. Settings come from the environment:
+Put it behind HTTPS. Sessions live in memory, so run a single process; restarting signs everyone out. Each user's saved queries, recent queries and preferences are kept in a small SQLite file (in `/data` in the image), so they follow the user to any browser. Settings come from the environment:
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
@@ -88,6 +88,11 @@ Put it behind HTTPS. Sessions live in memory, so run a single process; restartin
 | `GRIDVIEW_MAX_PAGE_SIZE` | `20000` | Largest page a client may request |
 | `GRIDVIEW_IMAGE_WORKERS` | `16` | Threads fetching and cropping frames for all users |
 | `GRIDVIEW_STATIC_DIR` | packaged build | Serve a different web build |
+| `GRIDVIEW_DB_PATH` | `~/.local/share/vars-gridview/gridview.db` | SQLite file of users' saved queries and preferences (`:memory:` keeps nothing; the demo uses `demo.db` beside the default) |
+
+### Saved queries
+
+The query panel keeps **Saved** and **Recent** queries per user, on the server. Save the query being built with the bookmark button or Ctrl+S; click a saved query to open it, double-click to run it, and drag to reorder. A query opened from the library and then changed offers **Update** or **Save as new**. Queries are plain JSON (`"format": "vars-gridview/query"`): export one or all, drag one onto the desktop (Chrome), drop `.json` files (or CSV box lists) anywhere on the query panel to open them, or copy a link (`#q=...`) that opens the query for whoever follows it. Concept-and-descendants filters are stored as the concept and expanded again when opened, so they pick up new knowledge-base concepts.
 
 Not in the web version: controlling Sharktopoda (a local video player). Boxes link to their video at the moment instead, and can play it inline.
 

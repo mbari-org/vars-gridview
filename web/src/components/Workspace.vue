@@ -17,6 +17,8 @@ import { useAnalysis } from "@/stores/analysis";
 import { usePrefs } from "@/stores/prefs";
 import { useEdits } from "@/stores/edits";
 import { useQuery } from "@/stores/query";
+import { useLibrary } from "@/stores/library";
+import { openLinkedQuery } from "@/composables/queryFiles";
 import { useResults } from "@/stores/results";
 import { useSelection } from "@/stores/selection";
 import { useView } from "@/stores/view";
@@ -45,6 +47,12 @@ function onKey(event: KeyboardEvent) {
     // Leaving a field applies what was typed in it (the description).
     (document.activeElement as HTMLElement | null)?.blur?.();
     query.run();
+    return;
+  }
+  if (mod && event.key.toLowerCase() === "s" && !edits.dialog) {
+    event.preventDefault();
+    view.queryOpen = true;
+    library.saveRequests++;
     return;
   }
   if (mod && event.key === ",") {
@@ -135,12 +143,17 @@ function onBeforeUnload(event: BeforeUnloadEvent) {
   if (edits.saving) event.preventDefault();
 }
 
+const library = useLibrary();
+
 onMounted(() => {
   window.addEventListener("keydown", onKey);
+  window.addEventListener("hashchange", openLinkedQuery);
+  openLinkedQuery();
   window.addEventListener("beforeunload", onBeforeUnload);
 });
 onBeforeUnmount(() => {
   window.removeEventListener("keydown", onKey);
+  window.removeEventListener("hashchange", openLinkedQuery);
   window.removeEventListener("beforeunload", onBeforeUnload);
 });
 </script>

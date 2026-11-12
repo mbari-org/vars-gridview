@@ -20,8 +20,11 @@ COPY src/ src/
 COPY --from=web /app/src/vars_gridview/server/static src/vars_gridview/server/static
 RUN uv pip install --system --no-cache .
 
-RUN useradd --system --create-home --uid 10001 gridview
+RUN useradd --system --create-home --uid 10001 gridview \
+    && mkdir /data && chown gridview /data
 USER gridview
-ENV GRIDVIEW_SECURE_COOKIES=1
+ENV GRIDVIEW_SECURE_COOKIES=1 GRIDVIEW_DB_PATH=/data/gridview.db
+# Users' saved queries and preferences; mount a volume to keep them.
+VOLUME /data
 EXPOSE 8000
 CMD ["vars-gridview-server", "--host", "0.0.0.0", "--port", "8000"]

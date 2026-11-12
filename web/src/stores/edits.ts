@@ -1,12 +1,12 @@
 import { defineStore } from "pinia";
-import { computed, ref, shallowRef, watch } from "vue";
+import { computed, ref, shallowRef } from "vue";
 import { api, ApiError } from "@/api/client";
 import type { Box, Localization, MutationResult } from "@/api/types";
 import { newId } from "@/lib/browser";
 import { MOD } from "@/lib/keys";
 import { labelOf, plural } from "@/lib/labels";
 import * as P from "@/lib/predict";
-import { load, save } from "@/lib/storage";
+import { usePrefs } from "@/stores/prefs";
 import { type Removed, useResults } from "@/stores/results";
 import { useSelection } from "@/stores/selection";
 import { useIdentity } from "@/stores/identity";
@@ -70,8 +70,11 @@ export const useEdits = defineStore("edits", () => {
   const redoStack = shallowRef<Entry[]>([]);
   const queued = ref(0);
   const pending = shallowRef<ReadonlySet<string>>(new Set());
-  const danglingPolicy = ref<DanglingPolicy>(load("danglingPolicy", "ask"));
-  watch(danglingPolicy, (v) => save("danglingPolicy", v));
+  // A preference, so it follows the user; kept here for its callers.
+  const danglingPolicy = computed<DanglingPolicy>({
+    get: () => usePrefs().prefs.danglingPolicy,
+    set: (v) => (usePrefs().prefs.danglingPolicy = v),
+  });
 
   const saving = computed(() => queued.value > 0);
   const canUndo = computed(() => undoStack.value.length > 0);
