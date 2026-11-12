@@ -227,3 +227,19 @@ describe("box lists", () => {
     expect(parseBoxList(`${a.toUpperCase()}\n${b}\n`).boxes.map((x) => x.uuid)).toEqual([a, b]);
   });
 });
+
+describe("associations", () => {
+  it("are shown by their shape", async () => {
+    const { describeAssociation } = await import("@/lib/associations");
+    const a = (link_name: string, to_concept: string | null, link_value: string | null) =>
+      describeAssociation({ uuid: null, link_name, to_concept, link_value, mime_type: null });
+    expect(a("comment", "self", "red gut")?.kind).toBe("text");
+    expect(a("upon", "rock", "nil")).toMatchObject({ kind: "relation", target: "rock", value: null });
+    expect(a("surface-color", "self", "red")).toMatchObject({ kind: "descriptor", name: "surface color" });
+    expect(a("swimming", "nil", "nil")?.kind).toBe("behavior");
+    expect(a("population-quantity", "self", "10")?.kind).toBe("count");
+    expect(a("sampled-by", "equipment", "suction-sampler")?.kind).toBe("sample");
+    expect(a("identity-reference", "self", "7")).toMatchObject({ kind: "identity", value: "7" });
+    expect(a("alternate timecode", "self", "NULL")).toBeNull();
+  });
+});

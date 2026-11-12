@@ -197,6 +197,45 @@ class DemoAnnosaurus(InMemoryAnnosaurus):
                     }
                 )
         self._break_some()
+        self._decorate()
+
+    def _decorate(self) -> None:
+        """Associations real dives carry (surveyed), on some demo observations."""
+        extras = [
+            ("comment", "self", "red gut"),
+            ("surface-color", "self", "transparent"),
+            ("upon", "marine snow", "nil"),
+            ("swimming", "nil", "nil"),
+            ("life-stage", "self", "juvenile"),
+            ("eating", "Euphausiacea", "nil"),
+            ("sample-reference", "self", "D1544-SS3"),
+            ("identity-certainty", "self", "maybe"),
+            ("perspective", "self", "close-up"),
+        ]
+        observations = list(self.observations)
+        for i, (link, to, value) in enumerate(extras * 4):
+            observation = observations[(i * 13 + 5) % len(observations)]
+            self.associations[_id("extra", i)] = {
+                "observation_uuid": observation,
+                "link_name": link,
+                "to_concept": to,
+                "link_value": value,
+                "mime_type": "text/plain",
+            }
+        # A few animals seen on several frames already numbered.
+        by_concept: dict[tuple[str, str], list[str]] = {}
+        for key, o in self.observations.items():
+            sequence = self.moments[o["imaged_moment_uuid"]].get("video_sequence_name")
+            by_concept.setdefault((sequence, o["concept"]), []).append(key)
+        for number, (_, keys) in enumerate(sorted(by_concept.items())[:6], start=1):
+            for key in keys[:3]:
+                self.associations[_id("ident", key)] = {
+                    "observation_uuid": key,
+                    "link_name": "identity-reference",
+                    "to_concept": "self",
+                    "link_value": str(number),
+                    "mime_type": "text/plain",
+                }
 
     def _break_some(self) -> None:
         """Damage a few boxes the way real data goes wrong, to show skips."""

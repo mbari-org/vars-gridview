@@ -26,6 +26,7 @@ import { labelOf, plural } from "@/lib/labels";
 import type { Modifier } from "@/lib/selection";
 import { load, save } from "@/lib/storage";
 import { useEdits } from "@/stores/edits";
+import { useIdentity } from "@/stores/identity";
 import { useMenu } from "@/stores/menu";
 import { usePrefs } from "@/stores/prefs";
 import { useResults } from "@/stores/results";
@@ -54,6 +55,7 @@ const stage = useStage();
 const gallery = useView();
 const menu = useMenu();
 const prefsStore = usePrefs();
+const identity = useIdentity();
 const svg = ref<SVGSVGElement>();
 const status = ref<"loading" | "ready" | "error">("loading");
 const frame = ref({ w: 0, h: 0 }); // in box (source) pixels
@@ -443,7 +445,7 @@ const labelSize = computed(() => 12 * unit.value);
             :fill="conceptColor(o.concept)"
           />
           <text :x="o.box.x" :y="o.box.y - 4 * unit" :font-size="labelSize" :fill="conceptColor(o.concept)">
-            {{ labelOf(o) }}
+            {{ labelOf(o) }}{{ identity.of(o) ? ` #${identity.of(o)}` : "" }}
           </text>
         </g>
         <g v-if="active && box" class="focused" :class="{ saving, context: !results.inPage.has(active.uuid) }">
@@ -456,7 +458,7 @@ const labelSize = computed(() => 12 * unit.value);
             :stroke="conceptColor(active.concept)"
           />
           <text :x="box.x" :y="box.y - 5 * unit" :font-size="labelSize * 1.1" :fill="conceptColor(active.concept)">
-            {{ labelOf(active) }}
+            {{ labelOf(active) }}{{ identity.of(active) ? ` #${identity.of(active)}` : "" }}
           </text>
           <template v-if="!stage.drawing">
             <rect

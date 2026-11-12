@@ -109,6 +109,13 @@ const allTraining = computed(() =>
       >
         <Icon :name="analysis.classifying ? 'spinner' : 'sparkle'" /> <span class="text">Check</span> <kbd>C</kbd>
       </button>
+      <button
+        class="btn ghost"
+        title="Link as one individual: identity reference (N)"
+        @click="edits.dialog = { kind: 'identity' }"
+      >
+        <span class="hash">#</span> <span class="text">Individual</span> <kbd>N</kbd>
+      </button>
       <div ref="similarMenu" class="menu-anchor">
         <button class="btn ghost" title="Similar boxes" :class="{ on: similarOpen }" @click="similarOpen = !similarOpen">
           <Icon name="map" /> <span class="text">Similar</span> <kbd>S</kbd>
@@ -232,6 +239,11 @@ const allTraining = computed(() =>
   width: 8px;
   height: 8px;
   border-radius: 50%;
+}
+.hash {
+  width: 16px;
+  font: 700 14px var(--mono);
+  text-align: center;
 }
 .menu-anchor {
   position: relative;

@@ -19,6 +19,8 @@ const props = defineProps<{
   doubt?: string | null;
   /** A note from an opened list. */
   note?: string | null;
+  /** Identity reference: which individual this is, within its dive. */
+  identity?: string | null;
 }>();
 
 const prefsStore = usePrefs();
@@ -66,6 +68,7 @@ const tooltip = computed(() =>
       <span>No image</span>
     </div>
     <TransitionGroup tag="div" name="badge-pop" class="badges">
+      <span v-if="identity" key="i" class="badge ident" :title="`Individual #${identity} in this dive`">#{{ identity }}</span>
       <span v-if="loc.training" key="t" class="badge training" title="Marked for training"><Icon name="train" :size="12" /></span>
       <span v-if="loc.verifier" key="v" class="badge verified" :title="`Verified by ${loc.verifier}`"><Icon name="check" :size="12" /></span>
     </TransitionGroup>
@@ -176,6 +179,13 @@ img {
   height: 20px;
   border-radius: 50%;
   background: rgba(4, 8, 10, 0.78);
+}
+.badge.ident {
+  width: auto;
+  padding: 0 6px;
+  border-radius: 999px;
+  color: var(--accent-strong);
+  font: 600 11px var(--mono);
 }
 .badge.verified {
   color: var(--verified);

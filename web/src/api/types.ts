@@ -98,6 +98,8 @@ export interface MutationResult {
   restored: Restored[];
   failures: Failure[];
   concept_remapped: { requested: string; canonical: string } | null;
+  /** Identity references now on observations, after an identity change. */
+  identities?: Record<string, string | null>;
   /** Id to undo or redo this change with; null when nothing changed. */
   change: string | null;
 }
@@ -149,4 +151,32 @@ export interface VectorStatus {
     points?: number;
     vectors?: string[];
   } | null;
+}
+
+export interface AssociationInfo {
+  uuid: string | null;
+  link_name: string;
+  to_concept: string | null;
+  link_value: string | null;
+  mime_type: string | null;
+}
+
+/** An observation as VARS has it now, with its other associations. */
+export interface ObservationInfo {
+  uuid: string;
+  concept: string;
+  observer: string | null;
+  group: string | null;
+  activity: string | null;
+  observation_timestamp: string | null;
+  duration_millis: number | null;
+  associations: AssociationInfo[];
+  boxes: number;
+}
+
+export interface DiveIdentities {
+  sequence: string;
+  by_observation: Record<string, string>;
+  numbers: { value: string; concepts: Record<string, number> }[];
+  next: number;
 }

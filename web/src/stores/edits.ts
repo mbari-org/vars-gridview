@@ -9,6 +9,7 @@ import * as P from "@/lib/predict";
 import { load, save } from "@/lib/storage";
 import { type Removed, useResults } from "@/stores/results";
 import { useSelection } from "@/stores/selection";
+import { useIdentity } from "@/stores/identity";
 import { useSession } from "@/stores/session";
 import { useToasts } from "@/stores/toasts";
 
@@ -19,6 +20,7 @@ export type Dialog =
   | { kind: "skipped" }
   | { kind: "create"; sourceId: string; box: Box }
   | { kind: "settings" }
+  | { kind: "identity" }
   | null;
 
 /** What to do with observations a delete leaves without boxes. */
@@ -26,7 +28,7 @@ export type DanglingPolicy = "ask" | "keep" | "delete";
 
 /** One undoable change, as this tab sees it. */
 interface Entry {
-  kind: "edit" | "delete" | "create";
+  kind: "edit" | "delete" | "create" | "identity";
   summary: string;
   /** Server id; null until the server answers (or if nothing changed). */
   change: string | null;
@@ -36,6 +38,8 @@ interface Entry {
   /** Deletes and creates: the boxes taken away or added, and where. */
   removed: Removed[];
   resultSet: number;
+  /** Identity edits: each observation's reference before and after. */
+  identities?: { before: Record<string, string | null>; after: Record<string, string | null> };
   /** Toast offering to undo it, closed once it is undone some other way. */
   toast?: number;
 }
@@ -60,6 +64,7 @@ export const useEdits = defineStore("edits", () => {
   const selection = useSelection();
   const session = useSession();
   const toasts = useToasts();
+  const identity = useIdentity();
   const dialog = ref<Dialog>(null);
   const undoStack = shallowRef<Entry[]>([]);
   const redoStack = shallowRef<Entry[]>([]);
@@ -404,6 +409,7 @@ export const useEdits = defineStore("edits", () => {
    * takes them away.
    */
   function travel(entry: Entry, direction: "undo" | "redo") {
+    if (entry.kind === "identity") return travelIdentity(entry, direction);
     const undoing = direction === "undo";
     const effect =
       entry.kind === "edit" ? "states" : (entry.kind === "delete") === undoing ? "back" : "away";
@@ -469,6 +475,83 @@ export const useEdits = defineStore("edits", () => {
     });
   }
 
+  function travelIdentity(entry: Entry, direction: "undo" | "redo") {
+    const undoing = direction === "undo";
+    const { before, after } = entry.identities!;
+    identity.apply(undoing ? before : after);
+    return enqueue(async () => {
+      if (!entry.change) return;
+      try {
+        const result = await (undoing ? api.undo : api.redo)(entry.change);
+        identity.apply(result.identities ?? {});
+        const stack = undoing ? redoStack : undoStack;
+        stack.value = [...stack.value, entry];
+        report(result, null);
+        if (!result.failures.length) {
+          toasts.push("info", `${undoing ? "Undid" : "Redid"}: ${entry.summary}`);
+        }
+      } catch (error) {
+        identity.apply(undoing ? after : before);
+        if (!(error instanceof ApiError && [404, 409].includes(error.status))) {
+          const stack = undoing ? undoStack : redoStack;
+          stack.value = [...stack.value, entry];
+        }
+        failed(undoing ? "Undo" : "Redo", error);
+      }
+    });
+  }
+
+  // Identity
+
+  /**
+   * Mark boxes' observations as one individual: an existing number, a new
+   * one (the dive's next), or none to unlink them.
+   */
+  function setIdentity(uuids: string[], choice: { value: string | null } | { new: true }) {
+    const locs = uuids.map((u) => results.items[u]).filter(Boolean);
+    if (!locs.length) return;
+    const observations = [...new Set(locs.map((l) => l.observation_uuid))];
+    const before = Object.fromEntries(
+      observations.map((o) => [o, identity.of(locs.find((l) => l.observation_uuid === o))]),
+    );
+    const isNew = "new" in choice;
+    const value = isNew ? null : choice.value;
+    if (!isNew) identity.apply(Object.fromEntries(observations.map((o) => [o, value])));
+    const what = n(locs.length);
+    const entry: Entry = {
+      kind: "identity",
+      summary: isNew ? `Marked ${what} as a new individual` : value === null ? `Unlinked ${what}` : `Linked ${what} as #${value}`,
+      change: null,
+      before: [],
+      after: [],
+      removed: [],
+      resultSet: results.resultSet,
+      identities: { before, after: {} },
+    };
+    remember(entry);
+    const sequence = locs[0].video_sequence_name;
+    return enqueue(async () => {
+      try {
+        const result = await api.setIdentity(uuids, value, isNew);
+        const after = result.identities ?? {};
+        identity.apply(after);
+        entry.identities!.after = after;
+        entry.change = result.change;
+        const assigned = Object.values(after).find((v) => v !== null);
+        if (isNew && assigned) entry.summary = `Marked ${what} as individual #${assigned}`;
+        if (!result.change) forget(entry);
+        report(result, entry.summary, entry);
+        if (sequence) identity.load(sequence, true);
+        return result;
+      } catch (error) {
+        identity.apply(before);
+        forget(entry);
+        failed("Linking individuals", error);
+        return null;
+      }
+    });
+  }
+
   // Drawing
 
   /** Boxes drawn but not yet saved, shown on the stage meanwhile. */
@@ -513,7 +596,7 @@ export const useEdits = defineStore("edits", () => {
 
   return {
     dialog, saving, pending, danglingPolicy, canUndo, canRedo, nextUndo, nextRedo,
-    drafts, label, labelEach, verify, training, verifyAndTrain, moveBox, askDelete, confirmDelete, create,
+    drafts, label, labelEach, setIdentity, verify, training, verifyAndTrain, moveBox, askDelete, confirmDelete, create,
     undo, redo, reset,
   };
 });

@@ -7,6 +7,7 @@ import LabelPalette from "@/components/LabelPalette.vue";
 import QueryPanel from "@/components/QueryPanel.vue";
 import ShortcutsDialog from "@/components/ShortcutsDialog.vue";
 import ContextMenu from "@/components/ContextMenu.vue";
+import IdentityDialog from "@/components/IdentityDialog.vue";
 import SettingsDialog from "@/components/SettingsDialog.vue";
 import SkippedDialog from "@/components/SkippedDialog.vue";
 import Toasts from "@/components/Toasts.vue";
@@ -102,6 +103,8 @@ function onKey(event: KeyboardEvent) {
         return true;
       case "c":
         return has && (analysis.classify(selection.ordered), true);
+      case "n":
+        return has && ((edits.dialog = { kind: "identity" }), true);
       case "1": case "2": case "3": case "4": case "5": case "6": case "7": case "8": case "9": {
         const favorite = prefs.favorites[Number(letter) - 1];
         if (!has || !favorite) return false;
@@ -157,6 +160,7 @@ onBeforeUnmount(() => {
     <ShortcutsDialog v-if="edits.dialog?.kind === 'shortcuts'" />
     <SkippedDialog v-if="edits.dialog?.kind === 'skipped'" />
     <SettingsDialog v-if="edits.dialog?.kind === 'settings'" />
+    <IdentityDialog v-if="edits.dialog?.kind === 'identity'" />
     <ContextMenu />
     <Toasts />
   </div>

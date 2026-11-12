@@ -127,6 +127,9 @@ onBeforeUnmount(() => {
     <button role="menuitem" @click="run(() => edits.verifyAndTrain())">
       <Icon name="check" :size="14" /> Accept <kbd>A</kbd>
     </button>
+    <button role="menuitem" @click="run(() => (edits.dialog = { kind: 'identity' }))">
+      <span class="hash">#</span> Same individual... <kbd>N</kbd>
+    </button>
     <hr />
     <button role="menuitem" @click="run(() => analysis.classify(selection.ordered))">
       <Icon name="sparkle" :size="14" /> Check label <kbd>C</kbd>
@@ -205,6 +208,11 @@ hr {
   margin: 4px 0;
   border: 0;
   border-top: 1px solid var(--line);
+}
+.hash {
+  width: 14px;
+  font: 700 13px var(--mono);
+  text-align: center;
 }
 .danger {
   color: var(--danger);

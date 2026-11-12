@@ -1,8 +1,10 @@
 import type {
   Box,
   Constraint,
+  DiveIdentities,
   Localization,
   MutationResult,
+  ObservationInfo,
   QueryPage,
   RepairResult,
   Suggestion,
@@ -100,6 +102,11 @@ export const api = {
       signal,
     ),
 
+  observation: (uuid: string) => request<ObservationInfo>("GET", `/localizations/${uuid}/observation`),
+  identities: (sequence: string) =>
+    request<DiveIdentities>("GET", `/identities?sequence=${encodeURIComponent(sequence)}`),
+  setIdentity: (uuids: string[], value: string | null, isNew = false) =>
+    request<MutationResult>("POST", "/localizations/identity", { uuids, value, new: isNew }),
   metrics: (uuids: string[]) =>
     request<Record<string, Record<string, number>>>("POST", "/metrics", { uuids }),
   vectorStatus: () => request<VectorStatus>("GET", "/vectors/status"),

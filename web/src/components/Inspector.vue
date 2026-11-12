@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { copyText } from "@/lib/browser";
 import FrameView from "@/components/FrameView.vue";
+import ObservationPanel from "@/components/ObservationPanel.vue";
 import SuggestionPanel from "@/components/SuggestionPanel.vue";
 import Icon from "@/components/Icon.vue";
 import { conceptColor } from "@/lib/color";
@@ -294,6 +295,7 @@ function reset(axis: Axis) {
           </div>
         </section>
 
+        <ObservationPanel v-if="loc" :loc="loc" />
         <SuggestionPanel v-if="loc" :loc="loc" />
 
         <section>

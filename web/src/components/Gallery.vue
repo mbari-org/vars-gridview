@@ -13,6 +13,7 @@ import { SORT_OPTIONS, type Tri } from "@/lib/view";
 import ConfidenceFilter from "@/components/ConfidenceFilter.vue";
 import EmbeddingMap from "@/components/EmbeddingMap.vue";
 import { useAnalysis } from "@/stores/analysis";
+import { useIdentity } from "@/stores/identity";
 import { useMenu } from "@/stores/menu";
 import { usePrefs } from "@/stores/prefs";
 import { useEdits } from "@/stores/edits";
@@ -29,6 +30,7 @@ const selection = useSelection();
 const analysis = useAnalysis();
 const { prefs } = usePrefs();
 const menu = useMenu();
+const identity = useIdentity();
 
 /** Shown boxes whose neighbours suggest a different label, with it. */
 const suggestedRelabels = computed(() => {
@@ -366,6 +368,7 @@ function onSortChange() {
             :score="showScores ? analysis.scoreOf(results.items[itemKey]) : null"
             :doubt="analysis.doubtful.has(itemKey) ? analysis.suggestions[itemKey]?.suggestion?.name : null"
             :note="query.list?.notes[itemKey] ?? null"
+            :identity="identity.of(results.items[itemKey])"
           />
         </template>
       </TileGrid>
