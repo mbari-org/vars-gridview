@@ -1,34 +1,29 @@
-// Same hue as the Qt app (crc32 of the name mod 360), so colors carry over.
-
-const TABLE = (() => {
-  const table = new Uint32Array(256);
-  for (let n = 0; n < 256; n++) {
-    let c = n;
-    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
-    table[n] = c >>> 0;
-  }
-  return table;
-})();
-
-export function crc32(text: string): number {
-  let crc = 0xffffffff;
-  for (const byte of new TextEncoder().encode(text)) {
-    crc = TABLE[(crc ^ byte) & 0xff] ^ (crc >>> 8);
-  }
-  return (crc ^ 0xffffffff) >>> 0;
-}
+// Concept colours. The hue is the Qt app's (sum of the name's code points,
+// shifted, mapped the way it fed QColor.setHsl), so a concept looks the same
+// in both; lightness is tuned for the dark background.
 
 const cache = new Map<string, string>();
 
 export function conceptHue(concept: string): number {
-  return crc32(concept) % 360;
+  let sum = 0;
+  for (const ch of concept) sum += ch.codePointAt(0)!;
+  // Python: round(((sum << 5) % 360) / 360 * 255), used as degrees by Qt.
+  return roundHalfEven((((sum * 32) % 360) / 360) * 255);
+}
+
+/** Python's round(): ties go to the even neighbour. */
+function roundHalfEven(x: number): number {
+  const floor = Math.floor(x);
+  const diff = x - floor;
+  if (Math.abs(diff - 0.5) > 1e-9) return Math.round(x);
+  return floor % 2 === 0 ? floor : floor + 1;
 }
 
 /** Accent color for a concept, tuned to read on the dark background. */
 export function conceptColor(concept: string): string {
   let color = cache.get(concept);
   if (!color) {
-    color = `hsl(${conceptHue(concept)} 70% 66%)`;
+    color = `hsl(${conceptHue(concept)} 72% 66%)`;
     cache.set(concept, color);
   }
   return color;

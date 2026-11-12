@@ -1,7 +1,13 @@
 import { defineStore } from "pinia";
 import { computed, ref, shallowRef } from "vue";
 import { api } from "@/api/client";
-import type { Constraint, Localization, MutationResult, SkippedBox } from "@/api/types";
+import type {
+  Constraint,
+  Localization,
+  MutationResult,
+  SkippedBox,
+  VectorQuery,
+} from "@/api/types";
 
 /** A box taken away, and where it was (-1: on a frame, not in the page). */
 export interface Removed {
@@ -31,7 +37,9 @@ export const useResults = defineStore("results", () => {
   // into the page they were taken from.
   const resultSet = ref(0);
   let constraints: Constraint[] = [];
+  let vector: VectorQuery | null = null;
   let generation = 0;
+  let aborter: AbortController | null = null;
   // Deletes already lower `total`; add them back so the server sees the
   // total from when this page loaded.
   let removedHere = 0;
@@ -59,13 +67,22 @@ export const useResults = defineStore("results", () => {
   });
 
   /** Load a page; a newer call wins if they overlap. */
-  async function load(next: Constraint[], pageSize: number, start = 0, previousTotal?: number) {
+  async function load(
+    next: Constraint[],
+    pageSize: number,
+    start = 0,
+    previousTotal?: number,
+    nextVector: VectorQuery | null = null,
+  ) {
     const mine = ++generation;
+    aborter?.abort();
+    aborter = new AbortController();
     loading.value = true;
     error.value = null;
     try {
-      const result = await api.query(next, pageSize, start, previousTotal);
+      const result = await api.query(next, pageSize, start, previousTotal, nextVector, aborter.signal);
       if (mine !== generation) return;
+      vector = nextVector;
       const map: Record<string, Localization> = {};
       for (const loc of result.localizations) map[loc.uuid] = loc;
       items.value = map;
@@ -80,6 +97,8 @@ export const useResults = defineStore("results", () => {
       removedHere = 0;
       resultSet.value++;
     } catch (e) {
+      // A cancelled query keeps the page that was showing.
+      if (e instanceof DOMException && e.name === "AbortError") return;
       if (mine === generation) error.value = e instanceof Error ? e.message : String(e);
       throw e;
     } finally {
@@ -95,12 +114,27 @@ export const useResults = defineStore("results", () => {
     const start = Math.max(offset.value + direction * limit.value, 0);
     // Going forward, the server backs up by boxes edited out of the results.
     const previous = direction === 1 ? total.value + removedHere : undefined;
-    return load(constraints, limit.value, start, previous);
+    return load(constraints, limit.value, start, previous, vector);
+  }
+
+  /** Jump to a page (1-based). */
+  function goTo(target: number) {
+    if (loading.value || !limit.value) return Promise.resolve();
+    const start = Math.min(Math.max(target - 1, 0) * limit.value, Math.max(total.value - 1, 0));
+    return load(constraints, limit.value, start, undefined, vector);
+  }
+
+  /** Stop a running query; what was shown stays. */
+  function cancel() {
+    generation++;
+    aborter?.abort();
+    aborter = null;
+    loading.value = false;
   }
 
   /** Load the current page again (after fixing boxes, say). */
   function reload() {
-    return load(constraints, limit.value, offset.value);
+    return load(constraints, limit.value, offset.value, undefined, vector);
   }
 
   /** Forget everything loaded (sign-out, expired session). */
@@ -114,6 +148,7 @@ export const useResults = defineStore("results", () => {
     error.value = null;
     hasQueried.value = false;
     constraints = [];
+    vector = null;
     resultSet.value++;
   }
 
@@ -203,7 +238,7 @@ export const useResults = defineStore("results", () => {
 
   return {
     items, order, list, total, offset, limit, skipped, skippedBoxes, loading, error, hasQueried, resultSet,
-    inPage, page, pages, load, reload, step, apply, patch, addContext, remove, reinsert, replace,
+    inPage, page, pages, load, reload, step, goTo, cancel, apply, patch, addContext, remove, reinsert, replace,
     onSameFrame, clear,
   };
 });

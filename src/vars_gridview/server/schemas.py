@@ -92,6 +92,8 @@ class Localization(BaseModel):
     video_reference_uuid: str | None
     elapsed_time_millis: int | None
     ancillary: dict[str, Any]
+    # The still image, or the (web-playable) video the frame comes from.
+    media_url: str | None = None
     # How well it matched a description or example search, when there was one.
     score: float | None = None
 
@@ -191,6 +193,7 @@ class Suggestion(BaseModel):
     suggestion_rank: str | None
     agreement: float
     neighbors: int
+    relation: str = "none"
 
 
 class Failure(BaseModel):

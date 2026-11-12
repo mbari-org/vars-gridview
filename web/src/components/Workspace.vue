@@ -10,6 +10,7 @@ import SkippedDialog from "@/components/SkippedDialog.vue";
 import Toasts from "@/components/Toasts.vue";
 import TopBar from "@/components/TopBar.vue";
 import { isTyping, primaryModifier } from "@/lib/keys";
+import { useAnalysis } from "@/stores/analysis";
 import { useEdits } from "@/stores/edits";
 import { useQuery } from "@/stores/query";
 import { useResults } from "@/stores/results";
@@ -21,11 +22,23 @@ const edits = useEdits();
 const selection = useSelection();
 const results = useResults();
 const query = useQuery();
+const analysis = useAnalysis();
+
+const selectedLocs = () => selection.ordered.map((u) => results.items[u]).filter(Boolean);
+
+async function sortBySimilarity() {
+  if (await analysis.scoreSimilarity(selection.ordered)) {
+    view.sortId = "similarity";
+    view.descending = true;
+  }
+}
 
 function onKey(event: KeyboardEvent) {
   const mod = primaryModifier(event);
   if (mod && event.key === "Enter") {
     event.preventDefault();
+    // Leaving a field applies what was typed in it (the description).
+    (document.activeElement as HTMLElement | null)?.blur?.();
     query.run();
     return;
   }
@@ -68,8 +81,18 @@ function onKey(event: KeyboardEvent) {
       case "ArrowRight":
         if (!event.altKey) return false;
         return results.step(event.key === "ArrowLeft" ? -1 : 1), true;
-      case "g":
-        return (view.groupBy = view.groupBy === "box" ? "frame" : "box"), true;
+      case "g": {
+        const order = ["box", "frame", "map"] as const;
+        view.groupBy = order[(order.indexOf(view.groupBy) + 1) % order.length];
+        return true;
+      }
+      case "s":
+        if (!has) return false;
+        if (shift) query.findSimilar(selectedLocs());
+        else sortBySimilarity();
+        return true;
+      case "c":
+        return has && (analysis.classify(selection.ordered), true);
       case "j":
         return selection.stepFrame(1), true;
       case "k":

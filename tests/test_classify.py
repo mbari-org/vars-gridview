@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from vars_gridview.services.classify import classify
+from vars_gridview.services.classify import classify, relate
 from vars_gridview.services.vectors import Hit
 
 POEOBIUS = {
@@ -55,3 +55,28 @@ def test_a_coarser_current_label_gets_credit_for_its_rank() -> None:
 def test_no_neighbours_no_suggestion() -> None:
     result = classify([], current="Beroe")
     assert result.suggestion is None and result.neighbors == 0
+
+
+def test_kingdom_and_phylum_are_never_suggested() -> None:
+    hits = [
+        hit(0.9, "Beroe", {"kingdom": "Animalia"}),
+        hit(0.9, "Bolinopsis", {"kingdom": "Animalia"}),
+    ]
+
+    result = classify(hits, threshold=0.7)
+
+    assert result.suggestion is None
+    assert result.ranks[0].name == "Animalia"
+
+
+def test_relations_follow_the_concept_tree() -> None:
+    tree = {"Poeobius": ["Poeobius", "Poeobius meseres"], "Beroe": ["Beroe"]}
+
+    def down(name: str) -> list[str]:
+        return tree.get(name, [name])
+
+    assert relate("Poeobius meseres", "Poeobius", down) == "refines"
+    assert relate("Poeobius", "Poeobius meseres", down) == "contains"
+    assert relate("Beroe", "Beroe", down) == "same"
+    assert relate("Beroe", "Poeobius", down) == "differs"
+    assert relate(None, "Beroe", down) == "none"

@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { copyText } from "@/lib/browser";
 import FrameView from "@/components/FrameView.vue";
+import SuggestionPanel from "@/components/SuggestionPanel.vue";
 import Icon from "@/components/Icon.vue";
 import { conceptColor } from "@/lib/color";
 import { formatTimestamp, labelOf, plural } from "@/lib/labels";
@@ -22,6 +23,31 @@ const loc = computed(() => (selection.frameFocus ? null : selection.focused));
 const siblings = computed(() =>
   anchor.value ? results.onSameFrame(anchor.value.source_id) : [],
 );
+/** The box record roughly as stored in VARS (its link_value JSON). */
+const raw = computed(() => {
+  const l = loc.value;
+  if (!l) return "";
+  const data: Record<string, unknown> = { ...l.box };
+  if (l.verifier) data.verifier = l.verifier;
+  if (l.training) data.tags = ["training"];
+  if (l.confidence !== null) data.confidence = l.confidence;
+  if (l.generator) data.generator = l.generator;
+  if (l.image_reference_uuid) data.image_reference_uuid = l.image_reference_uuid;
+  return JSON.stringify({ ...data, ...l.extra }, null, 2);
+});
+
+/** Where the frame comes from: the image, or the video at this moment. */
+const media = computed(() => {
+  const l = anchor.value;
+  if (!l?.media_url) return null;
+  if (l.source_kind === "image") return { kind: "image", url: l.media_url, at: "" };
+  const s = Math.max((l.elapsed_time_millis ?? 0) / 1000, 0);
+  const at = `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+  return { kind: "video", url: `${l.media_url}#t=${s.toFixed(3)}`, at, start: s };
+});
+const playing = ref(false);
+watch(() => anchor.value?.source_id, () => (playing.value = false));
+
 const verifiedHere = computed(() => siblings.value.filter((b) => b.verifier).length);
 
 const ANCILLARY: [string, string, string?][] = [
@@ -41,11 +67,16 @@ const details = computed(() => {
   const l = anchor.value;
   if (!l) return [];
   const box = loc.value;
+  const show = (v: unknown) => (typeof v === "number" ? Number(v.toFixed(4)).toString() : String(v));
   const anc = ANCILLARY.filter(([k]) => l.ancillary[k] !== undefined).map(([k, label, unit]) => {
-    const v = l.ancillary[k];
-    const text = typeof v === "number" ? Number(v.toFixed(4)).toString() : String(v);
+    const text = show(l.ancillary[k]);
     return [label, unit ? `${text} ${unit}` : text] as [string, string];
   });
+  // Everything else VARS recorded for the moment, as it is named there.
+  const known = new Set(ANCILLARY.map(([k]) => k));
+  const rest = Object.entries(l.ancillary)
+    .filter(([k, v]) => !known.has(k) && v !== null && v !== "")
+    .map(([k, v]) => [k.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase()), show(v)] as [string, string]);
   const extra = box
     ? Object.entries(box.extra).map(
         ([k, v]) => [k, typeof v === "object" ? JSON.stringify(v) : String(v)] as [string, string],
@@ -63,6 +94,7 @@ const details = computed(() => {
     ["Recorded", formatTimestamp(l.recorded_timestamp)],
     ["Sequence", l.video_sequence_name ?? ""],
     ...anc,
+    ...rest,
     ...extra,
   ].filter(([, v]) => v !== "") as [string, string][];
 });
@@ -262,6 +294,8 @@ function reset(axis: Axis) {
           </div>
         </section>
 
+        <SuggestionPanel v-if="loc" :loc="loc" />
+
         <section>
           <span class="eyebrow">
             <Icon :name="anchor.source_kind === 'video' ? 'video' : 'image'" :size="12" />
@@ -276,6 +310,28 @@ function reset(axis: Axis) {
           </dl>
         </section>
 
+        <section v-if="media">
+          <span class="eyebrow">Media</span>
+          <div class="media">
+            <a class="btn sm ghost" :href="media.url" target="_blank" rel="noopener">
+              <Icon :name="media.kind === 'video' ? 'video' : 'image'" :size="13" />
+              {{ media.kind === "video" ? `Open video at ${media.at}` : "Open image" }}
+            </a>
+            <button v-if="media.kind === 'video'" class="btn sm ghost" @click="playing = !playing">
+              <Icon name="play" :size="12" /> {{ playing ? "Hide player" : "Play here" }}
+            </button>
+          </div>
+          <video
+            v-if="playing && media.kind === 'video'"
+            class="player"
+            :src="media.url"
+            controls
+            autoplay
+            muted
+            preload="metadata"
+          />
+        </section>
+
         <section>
           <span class="eyebrow">Identifiers</span>
           <dl class="ids">
@@ -288,6 +344,13 @@ function reset(axis: Axis) {
               </dd>
             </template>
           </dl>
+        </section>
+
+        <section v-if="loc">
+          <details class="raw">
+            <summary>Box data</summary>
+            <pre>{{ raw }}</pre>
+          </details>
         </section>
       </div>
     </div>
@@ -461,6 +524,37 @@ h2 {
 .moving-x.moving-y .corner::after {
   opacity: 1;
   background: var(--accent);
+}
+.media {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.media .btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  text-decoration: none;
+}
+.player {
+  width: 100%;
+  margin-top: 6px;
+  border-radius: var(--radius-sm);
+  background: #000;
+}
+.raw summary {
+  color: var(--text-dim);
+  font-size: 12px;
+  cursor: pointer;
+}
+.raw pre {
+  margin: 6px 0 0;
+  padding: 8px;
+  overflow: auto;
+  border-radius: var(--radius-sm);
+  background: var(--bg-input);
+  color: var(--text-dim);
+  font: 11.5px/1.5 var(--mono);
 }
 .frame-swatch {
   background: var(--line-strong);

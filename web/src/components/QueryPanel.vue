@@ -6,10 +6,36 @@ import { newId } from "@/lib/browser";
 import { describe, FILTERS, filterDef, toConstraints, type QueryFilter } from "@/lib/filters";
 import { rankMatches } from "@/lib/fuzzy";
 import { MOD } from "@/lib/keys";
-import { useQuery } from "@/stores/query";
+import { cropUrl } from "@/api/client";
+import { conceptColor } from "@/lib/color";
+import { describeVector, useQuery } from "@/stores/query";
+import { usePrefs } from "@/stores/prefs";
 import { useResults } from "@/stores/results";
 
 const query = useQuery();
+const { prefs } = usePrefs();
+
+/** The description being typed, applied to the query on Enter or run. */
+const description = ref(query.vector?.text ?? "");
+watch(
+  () => query.vector?.text,
+  (text) => (description.value = text ?? ""),
+);
+const TEXT_MODELS = [
+  { key: "siglip2", label: "SigLIP 2", hint: "Describe it in plain words" },
+  { key: "bioclip2", label: "BioCLIP 2", hint: "Name taxa: \"a photo of Poeobius\"" },
+];
+
+function applyDescription() {
+  const text = description.value.trim();
+  if (text) query.vector = { model: prefs.searchModel, text };
+  else if (query.vector?.text) query.vector = null;
+}
+
+function searchByDescription() {
+  applyDescription();
+  query.run();
+}
 const results = useResults();
 const choosing = ref(false);
 const kindSearch = ref("");
@@ -56,11 +82,52 @@ function ago(iso: string): string {
   return hours < 24 ? `${hours}h ago` : `${Math.round(hours / 24)}d ago`;
 }
 
-const noConstraints = computed(() => !query.filters.flatMap(toConstraints).length);
+const noConstraints = computed(
+  () => !query.filters.flatMap(toConstraints).length && !query.vector,
+);
 </script>
 
 <template>
   <aside class="panel">
+    <section class="semantic">
+      <div class="title">
+        <span class="eyebrow">Describe</span>
+        <select v-model="prefs.searchModel" class="model" title="Model that reads the description">
+          <option v-for="m in TEXT_MODELS" :key="m.key" :value="m.key">{{ m.label }}</option>
+        </select>
+      </div>
+      <div v-if="query.vector?.examples?.length" class="examples">
+        <div class="thumbs">
+          <img
+            v-for="e in query.vector.examples.slice(0, 6)"
+            :key="e.uuid"
+            :src="cropUrl(e.source_id, e.box, 160)"
+            :style="{ borderColor: conceptColor(e.concept) }"
+            alt=""
+          />
+        </div>
+        <span>{{ describeVector(query.vector) }}</span>
+        <button class="btn ghost icon sm" title="Stop searching by example" @click="query.vector = null">
+          <Icon name="x" :size="14" />
+        </button>
+      </div>
+      <label v-else class="describe">
+        <Icon name="sparkle" :size="14" class="faint" />
+        <input
+          v-model="description"
+          :placeholder="TEXT_MODELS.find((m) => m.key === prefs.searchModel)?.hint"
+          @keydown.enter.prevent="searchByDescription"
+          @blur="applyDescription"
+        />
+        <button v-if="description" class="btn ghost icon sm" title="Clear" @click="description = ''; applyDescription()">
+          <Icon name="x" :size="13" />
+        </button>
+      </label>
+      <p class="faint hint">
+        Finds the closest {{ prefs.searchLimit.toLocaleString() }} boxes across VARS, combined with the filters.
+      </p>
+    </section>
+
     <section class="filters">
       <div class="title">
         <span class="eyebrow">Filters</span>
@@ -110,11 +177,16 @@ const noConstraints = computed(() => !query.filters.flatMap(toConstraints).lengt
       <p v-if="noConstraints" class="warn">
         <Icon name="alert" :size="14" /> No filters: this searches every box in VARS.
       </p>
-      <button class="btn primary go" :disabled="results.loading" @click="query.run()">
-        <Icon v-if="results.loading" name="spinner" />
-        {{ results.loading ? "Running..." : "Run query" }}
-        <kbd>{{ MOD }}+Enter</kbd>
-      </button>
+      <div class="go-row">
+        <button class="btn primary go" :disabled="results.loading" @click="applyDescription(); query.run()">
+          <Icon v-if="results.loading" name="spinner" />
+          {{ results.loading ? "Running..." : "Run query" }}
+          <kbd>{{ MOD }}+Enter</kbd>
+        </button>
+        <button v-if="results.loading" class="btn" title="Stop this query" @click="results.cancel()">
+          Cancel
+        </button>
+      </div>
     </section>
 
     <section v-if="query.history.length" class="history">
@@ -123,7 +195,10 @@ const noConstraints = computed(() => !query.filters.flatMap(toConstraints).lengt
         <li v-for="(saved, i) in query.history" :key="i">
           <button :title="saved.filters.map(describe).join('\n')" @click="query.restore(saved)">
             <Icon name="history" :size="14" class="faint" />
-            <span class="text">{{ saved.filters.map(describe).join(" · ") || "No filters" }}</span>
+            <span class="text">{{
+              [...(saved.vector ? [describeVector(saved.vector)] : []), ...saved.filters.map(describe)].join(" · ") ||
+              "No filters"
+            }}</span>
             <span class="faint when">{{ ago(saved.ranAt) }}</span>
           </button>
         </li>
@@ -133,6 +208,77 @@ const noConstraints = computed(() => !query.filters.flatMap(toConstraints).lengt
 </template>
 
 <style scoped>
+.semantic .title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.model {
+  padding: 1px 4px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--bg-input);
+  color: var(--text-dim);
+  font-size: 11.5px;
+}
+.describe {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+  padding: 0 4px 0 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--bg-input);
+}
+.describe:focus-within {
+  border-color: var(--accent);
+}
+.describe input {
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  border: 0;
+  outline: none;
+  background: transparent;
+}
+.examples {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  padding: 6px;
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-sm);
+  background: var(--accent-soft);
+  font-size: 12.5px;
+}
+.examples span {
+  flex: 1;
+}
+.thumbs {
+  display: flex;
+}
+.thumbs img {
+  width: 26px;
+  height: 26px;
+  margin-right: -6px;
+  border: 1.5px solid;
+  border-radius: 5px;
+  object-fit: cover;
+  background: #000;
+}
+.hint {
+  margin: 6px 0 0;
+  font-size: 11.5px;
+}
+.go-row {
+  display: flex;
+  gap: 6px;
+}
+.go-row .go {
+  flex: 1;
+}
 .panel {
   display: flex;
   flex-direction: column;

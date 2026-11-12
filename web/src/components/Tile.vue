@@ -12,6 +12,10 @@ const props = defineProps<{
   selected: boolean;
   focused: boolean;
   pending?: boolean;
+  /** Match or similarity score to show, if the page is ranked by one. */
+  score?: number | null;
+  /** A different label the neighbours suggest, if they doubt this one. */
+  doubt?: string | null;
 }>();
 
 const state = ref<"loading" | "ready" | "error">("loading");
@@ -56,6 +60,10 @@ const tooltip = computed(() =>
       <span v-if="loc.verifier" key="v" class="badge verified" :title="`Verified by ${loc.verifier}`"><Icon name="check" :size="12" /></span>
     </TransitionGroup>
     <div class="check"><Icon name="check" :size="13" /></div>
+    <span v-if="score != null" class="score" :title="`Score ${score.toFixed(3)}`">{{ score.toFixed(2) }}</span>
+    <span v-if="doubt" class="doubt" :title="`Neighbours suggest ${doubt}`">
+      <Icon name="alert" :size="11" /> {{ doubt }}
+    </span>
     <div class="label">
       <span class="dot" />
       <span class="text">{{ label }}</span>
@@ -194,6 +202,34 @@ img {
   border-color: var(--accent);
   background: var(--accent);
   color: var(--accent-ink);
+}
+.score {
+  position: absolute;
+  top: 30px;
+  left: 6px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(4, 8, 10, 0.8);
+  color: var(--accent);
+  font: 600 11px/1.5 var(--mono);
+}
+/* Above the label: what the neighbours think it is instead. */
+.doubt {
+  position: absolute;
+  left: 6px;
+  right: 6px;
+  bottom: 30px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  overflow: hidden;
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: rgba(40, 28, 4, 0.9);
+  color: var(--warn);
+  font-size: 11px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 .focused {
   outline: 2px solid var(--text);

@@ -63,6 +63,7 @@ from vars_gridview.services.annotation_operations import (
     EditStep,
     UnknownConceptError,
 )
+from vars_gridview.services.classify import relate
 from vars_gridview.services.image_metrics import measure
 from vars_gridview.services.skips import repair_box
 from vars_gridview.services.vectors import (
@@ -620,6 +621,20 @@ def create_app(
             body.k,
             body.threshold,
         )
+        # Place each suggestion against the label in the concept tree, so a
+        # genus next to its species isn't flagged as a mistake.
+        kb = session.services.knowledge_base
+        tree: dict[str, list[str]] = {}
+
+        def descendants(name: str) -> list[str]:
+            if name not in tree:
+                tree[name] = list(kb.get_descendants(name) or [])
+            return tree[name]
+
+        by_uuid = {r.association.uuid: r for r in records}
+        for uuid, c in results.items():
+            name = c.suggestion.name if c.suggestion else None
+            c.relation = relate(name, by_uuid[uuid].association.concept, descendants)
         return {
             str(u): Suggestion.model_validate(asdict(c)) for u, c in results.items()
         }

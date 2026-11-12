@@ -8,7 +8,9 @@ import TileGrid from "@/components/TileGrid.vue";
 import type { Modifier } from "@/lib/selection";
 import { MOD } from "@/lib/keys";
 import { plural } from "@/lib/labels";
-import { SORT_OPTIONS, type StatusFilter } from "@/lib/view";
+import { SORT_OPTIONS, type Tri } from "@/lib/view";
+import EmbeddingMap from "@/components/EmbeddingMap.vue";
+import { useAnalysis } from "@/stores/analysis";
 import { useEdits } from "@/stores/edits";
 import { useQuery } from "@/stores/query";
 import { useResults } from "@/stores/results";
@@ -20,7 +22,9 @@ const results = useResults();
 const query = useQuery();
 const edits = useEdits();
 const selection = useSelection();
+const analysis = useAnalysis();
 
+const showScores = computed(() => view.sortId === "similarity");
 const frameKeys = computed(() => view.frames.map((f) => f.sourceId));
 const framesById = computed(() => new Map(view.frames.map((f) => [f.sourceId, f])));
 
@@ -48,27 +52,68 @@ const counts = computed(() => {
   return { verified, training, unverified: results.list.length - verified };
 });
 
-const STATUS: { id: StatusFilter; label: string; count?: keyof typeof counts.value }[] = [
-  { id: "all", label: "All" },
-  { id: "unverified", label: "Unverified", count: "unverified" },
-  { id: "verified", label: "Verified", count: "verified" },
-  { id: "training", label: "Training", count: "training" },
-  { id: "not-training", label: "Not training" },
+const TRI: { id: Tri; label: string }[] = [
+  { id: "any", label: "Any" },
+  { id: "yes", label: "Yes" },
+  { id: "no", label: "No" },
 ];
+
+/** Sort options grouped for the menu; analysis sorts once there is data. */
+const sortGroups = computed(() => {
+  const groups = new Map<string, typeof SORT_OPTIONS>();
+  for (const o of SORT_OPTIONS) {
+    const list = groups.get(o.group) ?? [];
+    list.push(o);
+    groups.set(o.group, list);
+  }
+  return [...groups.entries()];
+});
+
+function onSortChange() {
+  // Similarity needs something to compare with.
+  if (view.sortId === "similarity" && !Object.keys(analysis.scores).length && !results.list.some((l) => l.score != null)) {
+    if (selection.count) analysis.scoreSimilarity(selection.ordered);
+  }
+  if (["doubt", "suggested"].includes(view.sortId) && !analysis.checked) {
+    analysis.classify(view.visibleIds);
+  }
+}
 </script>
 
 <template>
   <main class="gallery">
     <div class="toolbar">
-      <div class="segmented" role="group" aria-label="Show">
+      <div class="filters">
+        <div class="segmented tri" role="group" aria-label="Verified">
+          <span class="caption">Verified</span>
+          <button
+            v-for="o in TRI"
+            :key="o.id"
+            :class="{ on: view.verified === o.id }"
+            @click="view.verified = o.id"
+          >
+            {{ o.label }}<span v-if="o.id !== 'any'" class="n">{{ o.id === "yes" ? counts.verified : counts.unverified }}</span>
+          </button>
+        </div>
+        <div class="segmented tri" role="group" aria-label="Training">
+          <span class="caption">Training</span>
+          <button
+            v-for="o in TRI"
+            :key="o.id"
+            :class="{ on: view.training === o.id }"
+            @click="view.training = o.id"
+          >
+            {{ o.label }}<span v-if="o.id === 'yes'" class="n">{{ counts.training }}</span>
+          </button>
+        </div>
         <button
-          v-for="option in STATUS"
-          :key="option.id"
-          :class="{ on: view.status === option.id }"
-          @click="view.status = option.id"
+          v-if="analysis.checked"
+          class="btn sm doubt"
+          :class="{ on: view.doubtfulOnly }"
+          title="Only boxes whose nearest neighbours across VARS suggest another label"
+          @click="view.doubtfulOnly = !view.doubtfulOnly"
         >
-          {{ option.label }}
-          <span v-if="option.count !== undefined" class="n">{{ counts[option.count] }}</span>
+          <Icon name="alert" :size="13" /> Doubtful <span class="n">{{ analysis.doubtful.size }}</span>
         </button>
       </div>
       <div class="segmented group" role="group" aria-label="Show as">
@@ -79,7 +124,22 @@ const STATUS: { id: StatusFilter; label: string; count?: keyof typeof counts.val
           <Icon name="image" :size="14" /> Frames
           <span class="n">{{ view.frames.length }}</span>
         </button>
+        <button :class="{ on: view.groupBy === 'map' }" title="Arranged by visual similarity (G)" @click="view.groupBy = 'map'">
+          <Icon name="map" :size="14" /> Map
+        </button>
       </div>
+      <button
+        class="btn sm check"
+        :disabled="!!analysis.classifying || !view.visible.length"
+        title="Ask each shown box's nearest neighbours across VARS what it is (C for the selection)"
+        @click="analysis.classify(view.visibleIds)"
+      >
+        <Icon :name="analysis.classifying ? 'spinner' : 'sparkle'" :size="14" />
+        <template v-if="analysis.classifying">
+          Checking {{ analysis.classifying.done }}/{{ analysis.classifying.total }}
+        </template>
+        <template v-else>Check labels</template>
+      </button>
       <label class="search">
         <Icon name="search" class="faint" />
         <input
@@ -90,10 +150,12 @@ const STATUS: { id: StatusFilter; label: string; count?: keyof typeof counts.val
         />
         <kbd v-if="!view.text">/</kbd>
       </label>
-      <label class="sort">
-        <Icon name="sort" class="faint" />
-        <select v-model="view.sortId" class="input" aria-label="Sort by">
-          <option v-for="o in SORT_OPTIONS" :key="o.id" :value="o.id">{{ o.label }}</option>
+      <div class="sort">
+        <Icon :name="analysis.measuring || analysis.scoring ? 'spinner' : 'sort'" class="faint" />
+        <select v-model="view.sortId" class="input" aria-label="Sort by" @change="onSortChange">
+          <optgroup v-for="[group, options] in sortGroups" :key="group" :label="group">
+            <option v-for="o in options" :key="o.id" :value="o.id">{{ o.label }}</option>
+          </optgroup>
         </select>
         <button
           class="btn icon ghost"
@@ -102,9 +164,32 @@ const STATUS: { id: StatusFilter; label: string; count?: keyof typeof counts.val
         >
           <Icon name="down" :style="{ transform: view.descending ? '' : 'rotate(180deg)' }" />
         </button>
-      </label>
+        <select v-model="view.thenId" class="input then" aria-label="Then by" title="Then by (breaks ties)">
+          <option value="">then by...</option>
+          <optgroup v-for="[group, options] in sortGroups" :key="group" :label="group">
+            <option v-for="o in options.filter((o) => o.id !== 'query')" :key="o.id" :value="o.id">
+              then {{ o.label.toLowerCase() }}
+            </option>
+          </optgroup>
+        </select>
+        <button
+          v-if="view.thenId"
+          class="btn icon ghost"
+          :title="view.thenDescending ? 'Descending' : 'Ascending'"
+          @click="view.thenDescending = !view.thenDescending"
+        >
+          <Icon name="down" :style="{ transform: view.thenDescending ? '' : 'rotate(180deg)' }" />
+        </button>
+      </div>
     </div>
 
+    <div v-if="analysis.scoreSource && view.sortId === 'similarity'" class="filterbar">
+      <Icon name="sparkle" :size="14" /> Sorted by {{ analysis.scoreSource.toLowerCase() }}
+      <button class="btn ghost sm" @click="analysis.clearScores(); view.sortId = 'query'">Clear</button>
+    </div>
+    <div v-if="analysis.measuring" class="filterbar">
+      <Icon name="spinner" :size="14" /> Measuring images {{ analysis.measuring.done }}/{{ analysis.measuring.total }}
+    </div>
     <div v-if="results.hasQueried && view.filtering" class="filterbar">
       Showing {{ plural(view.visible.length, "box", "boxes") }} of {{ results.list.length.toLocaleString() }} on this page
       <button class="btn ghost sm" @click="view.clearFilters()">Show all</button>
@@ -116,8 +201,9 @@ const STATUS: { id: StatusFilter; label: string; count?: keyof typeof counts.val
     </div>
 
     <div class="body">
+      <EmbeddingMap v-if="view.visible.length && view.groupBy === 'map'" />
       <TileGrid
-        v-if="view.visible.length && view.groupBy === 'box'"
+        v-else-if="view.visible.length && view.groupBy === 'box'"
         :keys="view.visibleIds"
         :tile-size="view.tileSize"
         :focus-key="selection.focus"
@@ -131,6 +217,8 @@ const STATUS: { id: StatusFilter; label: string; count?: keyof typeof counts.val
             :selected="selection.selected.has(itemKey)"
             :focused="selection.focus === itemKey"
             :pending="edits.pending.has(itemKey)"
+            :score="showScores ? analysis.scoreOf(results.items[itemKey]) : null"
+            :doubt="analysis.doubtful.has(itemKey) ? analysis.suggestions[itemKey]?.suggestion?.name : null"
           />
         </template>
       </TileGrid>
@@ -211,6 +299,32 @@ const STATUS: { id: StatusFilter; label: string; count?: keyof typeof counts.val
 }
 .toolbar .segmented button {
   white-space: nowrap;
+}
+.filters {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.tri .caption {
+  align-self: center;
+  padding: 0 6px 0 8px;
+  color: var(--text-faint);
+  font-size: 11.5px;
+}
+.doubt.on,
+.check:not(:disabled):hover {
+  border-color: var(--warn);
+  color: var(--warn);
+}
+.check {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.sort .then {
+  max-width: 130px;
+  color: var(--text-dim);
 }
 .group button {
   display: inline-flex;

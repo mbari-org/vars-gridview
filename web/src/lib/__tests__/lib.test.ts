@@ -36,11 +36,11 @@ function loc(uuid: string, extra: Partial<Localization> = {}): Localization {
 }
 
 describe("conceptHue", () => {
-  it("matches the Qt app's zlib.crc32 hue", () => {
-    expect(conceptHue("Aegina")).toBe(77);
-    expect(conceptHue("Bathochordaeus")).toBe(303);
-    expect(conceptHue("Nanomia bijuga")).toBe(156);
-    expect(conceptHue("é")).toBe(326);
+  it("matches the Qt app's hue (sum of code points)", () => {
+    expect(conceptHue("Aegina")).toBe(164);
+    expect(conceptHue("Bathochordaeus")).toBe(17);
+    expect(conceptHue("Nanomia bijuga")).toBe(85);
+    expect(conceptHue("é")).toBe(181);
   });
 });
 
@@ -136,10 +136,13 @@ describe("view", () => {
   const c = loc("c", { concept: "Bathochordaeus", box: { x: 0, y: 0, width: 50, height: 2 } });
 
   it("filters by status and text", () => {
-    const f = { status: "unverified", text: "" } as const;
+    const f = { verified: "no", training: "any", text: "" } as const;
     expect([a, b, c].filter((l) => matchesFilters(l, f)).map((l) => l.uuid)).toEqual(["a", "c"]);
-    expect(matchesFilters(b, { status: "training", text: "kev" })).toBe(true);
-    expect(matchesFilters(b, { status: "not-training", text: "" })).toBe(false);
+    expect(matchesFilters(b, { verified: "any", training: "yes", text: "kev" })).toBe(true);
+    expect(matchesFilters(b, { verified: "any", training: "no", text: "" })).toBe(false);
+    // Combined, like the Qt app's checkboxes.
+    expect(matchesFilters(b, { verified: "yes", training: "yes", text: "" })).toBe(true);
+    expect(matchesFilters(a, { verified: "any", training: "any", text: "", only: new Set(["b"]) })).toBe(false);
   });
 
   it("sorts stably and keeps missing values last", () => {
@@ -187,5 +190,18 @@ describe("box editing", () => {
     const v = viewAround({ x: 100, y: 100, width: 50, height: 50 }, 2, 1920, 1080);
     expect(v.w / v.h).toBeCloseTo(2);
     expect(v.x + v.w / 2).toBe(125);
+  });
+});
+
+describe("multi-key sorting", () => {
+  it("breaks ties with the second key and uses analysis results", async () => {
+    const { sortLocalizations, NO_CONTEXT } = await import("@/lib/view");
+    const mk = (uuid: string, concept: string, w: number) =>
+      loc(uuid, { concept, box: { x: 0, y: 0, width: w, height: 1 } });
+    const items = [mk("a", "B", 3), mk("b", "A", 1), mk("c", "B", 2)];
+    const keys = [{ id: "label", descending: false }, { id: "width", descending: true }];
+    expect(sortLocalizations(items, keys).map((l) => l.uuid)).toEqual(["b", "a", "c"]);
+    const ctx = { ...NO_CONTEXT, score: (l: { uuid: string }) => ({ a: 0.2, b: 0.9 } as Record<string, number>)[l.uuid] ?? null };
+    expect(sortLocalizations(items, [{ id: "similarity", descending: true }], false, ctx).map((l) => l.uuid)).toEqual(["b", "a", "c"]);
   });
 });

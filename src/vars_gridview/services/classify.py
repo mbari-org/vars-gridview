@@ -13,12 +13,15 @@ a hint for a person, not a label.
 
 from __future__ import annotations
 
+import logging
 import math
 from collections import defaultdict
-from collections.abc import Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 
 from vars_gridview.services.vectors import TAXONOMY_RANKS, Hit, get_path
+
+_log = logging.getLogger(__name__)
 
 
 @dataclass
@@ -47,6 +50,10 @@ class Classification:
         agreement: How much of the vote backs the box's current label
             (its concept, or failing that, the closest rank it shares).
         neighbors: Neighbours that voted.
+        relation: How the suggestion relates to the current label: ``same``,
+            ``refines`` (more specific), ``contains`` (the label falls under
+            the suggested taxon), ``differs``, or ``none`` (no suggestion).
+            Filled in by the caller, who knows the concept tree.
     """
 
     concepts: list[Vote] = field(default_factory=list)
@@ -55,6 +62,29 @@ class Classification:
     suggestion_rank: str | None = None
     agreement: float = 0.0
     neighbors: int = 0
+    relation: str = "none"
+
+
+SUGGESTED_RANKS = ("order", "family", "genus", "species")
+
+
+def relate(
+    suggestion: str | None, current: str, descendants: Callable[[str], Iterable[str]]
+) -> str:
+    """How a suggested label relates to the current one, by the concept tree."""
+    if not suggestion:
+        return "none"
+    if suggestion == current:
+        return "same"
+    try:
+        if suggestion in set(descendants(current)):
+            return "refines"
+        if current in set(descendants(suggestion)):
+            return "contains"
+    except Exception:  # noqa: BLE001
+        # The tree only refines the verdict; without it, call it a difference.
+        _log.debug("Concept tree lookup failed", exc_info=True)
+    return "differs"
 
 
 def _weights(scores: Sequence[float], temperature: float) -> list[float]:
@@ -104,7 +134,10 @@ def classify(
         result.suggestion = result.concepts[0]
         result.suggestion_rank = "concept"
     else:
+        # Coarser than order says little ("Animalia"); don't offer it.
         for vote in reversed(result.ranks):
+            if vote.rank not in SUGGESTED_RANKS:
+                continue
             if vote.p >= threshold:
                 result.suggestion = Vote(vote.name, vote.p)
                 result.suggestion_rank = vote.rank
@@ -122,4 +155,11 @@ def classify(
     return result
 
 
-__all__ = ["Classification", "RankVote", "Vote", "classify"]
+__all__ = [
+    "SUGGESTED_RANKS",
+    "Classification",
+    "RankVote",
+    "Vote",
+    "classify",
+    "relate",
+]

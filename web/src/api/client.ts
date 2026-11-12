@@ -5,6 +5,9 @@ import type {
   MutationResult,
   QueryPage,
   RepairResult,
+  Suggestion,
+  VectorQuery,
+  VectorStatus,
 } from "@/api/types";
 
 export class ApiError extends Error {
@@ -40,9 +43,11 @@ async function request<T>(
   method: string,
   path: string,
   body?: unknown,
+  signal?: AbortSignal,
 ): Promise<T> {
   const response = await fetch(`/api${path}`, {
     method,
+    signal,
     credentials: "same-origin",
     headers: {
       ...(body === undefined ? {} : { "Content-Type": "application/json" }),
@@ -85,13 +90,25 @@ export const api = {
     limit: number,
     offset: number,
     previousTotal?: number,
+    vector?: VectorQuery | null,
+    signal?: AbortSignal,
   ) =>
-    request<QueryPage>("POST", "/query", {
-      constraints,
-      limit,
-      offset,
-      previous_total: previousTotal ?? null,
-    }),
+    request<QueryPage>(
+      "POST",
+      "/query",
+      { constraints, limit, offset, previous_total: previousTotal ?? null, vector: vector ?? null },
+      signal,
+    ),
+
+  metrics: (uuids: string[]) =>
+    request<Record<string, Record<string, number>>>("POST", "/metrics", { uuids }),
+  vectorStatus: () => request<VectorStatus>("GET", "/vectors/status"),
+  similarity: (uuids: string[], anchors: string[], model: string) =>
+    request<Record<string, number>>("POST", "/vectors/similarity", { uuids, anchors, model }),
+  classify: (uuids: string[], model: string, k: number, threshold: number) =>
+    request<Record<string, Suggestion>>("POST", "/vectors/classify", { uuids, model, k, threshold }),
+  embeddingMap: (uuids: string[], model: string) =>
+    request<Record<string, [number, number]>>("POST", "/vectors/map", { uuids, model }),
 
   label: (uuids: string[], concept: string | null, part: string | null) =>
     request<MutationResult>("POST", "/localizations/label", {

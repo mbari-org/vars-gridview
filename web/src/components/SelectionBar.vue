@@ -1,13 +1,42 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import Icon from "@/components/Icon.vue";
+import { useAnalysis } from "@/stores/analysis";
 import { useEdits } from "@/stores/edits";
+import { useQuery } from "@/stores/query";
+import { useView } from "@/stores/view";
 import { useResults } from "@/stores/results";
 import { useSelection } from "@/stores/selection";
 
 const selection = useSelection();
 const edits = useEdits();
 const results = useResults();
+const analysis = useAnalysis();
+const query = useQuery();
+const view = useView();
+const similarOpen = ref(false);
+const similarMenu = ref<HTMLElement>();
+
+const chosen = () => selection.ordered.map((u) => results.items[u]).filter(Boolean);
+
+async function sortBySimilarity() {
+  similarOpen.value = false;
+  if (await analysis.scoreSimilarity(selection.ordered)) {
+    view.sortId = "similarity";
+    view.descending = true;
+  }
+}
+
+function findSimilar(sameLabel: boolean) {
+  similarOpen.value = false;
+  query.findSimilar(chosen(), sameLabel);
+}
+
+function closeOutside(event: MouseEvent) {
+  if (similarOpen.value && !similarMenu.value?.contains(event.target as Node)) similarOpen.value = false;
+}
+onMounted(() => document.addEventListener("mousedown", closeOutside));
+onBeforeUnmount(() => document.removeEventListener("mousedown", closeOutside));
 
 // Offer the opposite action when everything selected already has the flag.
 const allVerified = computed(() =>
@@ -54,6 +83,33 @@ const allTraining = computed(() =>
       >
         <Icon name="check" /> <span class="text">Accept</span> <kbd>A</kbd>
       </button>
+      <span class="sep" />
+      <button
+        class="btn ghost"
+        title="Ask the nearest neighbours across VARS what these are (C)"
+        :disabled="!!analysis.classifying"
+        @click="analysis.classify(selection.ordered)"
+      >
+        <Icon :name="analysis.classifying ? 'spinner' : 'sparkle'" /> <span class="text">Check</span> <kbd>C</kbd>
+      </button>
+      <div ref="similarMenu" class="menu-anchor">
+        <button class="btn ghost" title="Similar boxes" :class="{ on: similarOpen }" @click="similarOpen = !similarOpen">
+          <Icon name="map" /> <span class="text">Similar</span> <kbd>S</kbd>
+        </button>
+        <Transition name="pop">
+          <div v-if="similarOpen" class="menu" role="menu">
+            <button role="menuitem" @click="sortBySimilarity">
+              <span>Sort this page by similarity</span> <kbd>S</kbd>
+            </button>
+            <button role="menuitem" @click="findSimilar(false)">
+              <span>Find similar across VARS</span> <kbd>&#x21E7;S</kbd>
+            </button>
+            <button role="menuitem" @click="findSimilar(true)">
+              <span>Find similar with the same label</span>
+            </button>
+          </div>
+        </Transition>
+      </div>
       <span class="sep" />
       <button class="btn ghost danger" @click="edits.askDelete()" title="Delete (Del)">
         <Icon name="trash" /> <span class="text">Delete</span> <kbd>Del</kbd>
@@ -126,6 +182,51 @@ const allTraining = computed(() =>
 }
 .close {
   margin-left: 4px;
+}
+.menu-anchor {
+  position: relative;
+}
+.menu {
+  position: absolute;
+  bottom: calc(100% + 10px);
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  min-width: 270px;
+  padding: 4px;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  background: var(--bg-raised);
+  box-shadow: var(--shadow);
+}
+.menu button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+.menu button:hover {
+  background: var(--accent-soft);
+}
+.btn.on {
+  color: var(--accent);
+}
+.pop-enter-active,
+.pop-leave-active {
+  transition: opacity 0.12s, transform 0.12s;
+}
+.pop-enter-from,
+.pop-leave-to {
+  opacity: 0;
+  transform: translate(-50%, 4px);
 }
 /* Narrow gallery: drop key hints, then words; titles still say it all. */
 @container (max-width: 820px) {

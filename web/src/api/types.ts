@@ -43,6 +43,10 @@ export interface Localization {
   video_reference_uuid: string | null;
   elapsed_time_millis: number | null;
   ancillary: Record<string, string | number>;
+  /** The still image, or the web-playable video the frame comes from. */
+  media_url?: string | null;
+  /** Match to a description or example search, when the page came from one. */
+  score?: number | null;
 }
 
 export interface SkippedBox {
@@ -96,4 +100,53 @@ export interface MutationResult {
   concept_remapped: { requested: string; canonical: string } | null;
   /** Id to undo or redo this change with; null when nothing changed. */
   change: string | null;
+}
+
+export interface VectorQuery {
+  model: string;
+  text?: string | null;
+  uuids?: string[];
+  limit: number;
+  min_score?: number | null;
+}
+
+export interface Vote {
+  name: string;
+  p: number;
+}
+
+export interface RankVote extends Vote {
+  rank: string;
+}
+
+/** What a box's nearest neighbours across VARS say it is. */
+export interface Suggestion {
+  concepts: Vote[];
+  ranks: RankVote[];
+  suggestion: Vote | null;
+  suggestion_rank: string | null;
+  agreement: number;
+  neighbors: number;
+  /** The suggestion against the current label, by the concept tree. */
+  relation: "same" | "refines" | "contains" | "differs" | "none";
+}
+
+export interface ModelInfo {
+  key: string;
+  label: string;
+  blurb: string;
+  text: boolean;
+}
+
+export interface VectorStatus {
+  models: ModelInfo[];
+  embeddings: { url: string; ok: boolean; error?: string; ready?: Record<string, boolean> } | null;
+  qdrant: {
+    url: string;
+    ok: boolean;
+    error?: string;
+    collection?: string;
+    points?: number;
+    vectors?: string[];
+  } | null;
 }

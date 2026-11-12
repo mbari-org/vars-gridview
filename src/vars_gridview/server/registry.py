@@ -73,6 +73,7 @@ class LocalizationRecord:
             video_reference_uuid=_str_or_none(self.video.get("video_reference_uuid")),
             elapsed_time_millis=self.video.get("elapsed_time_millis"),
             ancillary=self.ancillary,
+            media_url=self.source.url or None,
         )
 
 
