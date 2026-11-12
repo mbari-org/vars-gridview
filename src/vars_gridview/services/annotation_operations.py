@@ -142,6 +142,11 @@ class AnnotationOperations:
         self._max_workers = max_workers
 
     @property
+    def annotations(self) -> AnnotationService:
+        """The Annosaurus service, for edits outside these bulk operations."""
+        return self._annotations
+
+    @property
     def observer(self) -> str:
         """Username recorded as observer and verifier."""
         return self._annotations.observer

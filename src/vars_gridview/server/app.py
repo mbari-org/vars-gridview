@@ -33,18 +33,23 @@ from vars_gridview.server.registry import LocalizationRecord
 from vars_gridview.server.results import frame_boxes, run_query, run_vector_query
 from vars_gridview.server.schemas import (
     Arrangement,
+    AssociationInfo,
     Box,
     ClassifyRequest,
     ConceptRemap,
     CreateRequest,
     DeletePlan,
     DeleteRequest,
+    DiveIdentitiesInfo,
     Failure,
+    IdentityNumber,
+    IdentityRequest,
     LabelRequest,
     Localization,
     LoginRequest,
     MapRequest,
     MutationResult,
+    ObservationInfo,
     QueryPage,
     QueryRequest,
     RepairResult,
@@ -76,6 +81,7 @@ from vars_gridview.services.display import (
     parse_effects,
 )
 from vars_gridview.services.display import sharpen as display_sharpen
+from vars_gridview.services.identity import as_number, load_identities, set_identities
 from vars_gridview.services.image_metrics import measure
 from vars_gridview.services.skips import repair_box
 from vars_gridview.services.vectors import (
@@ -360,11 +366,30 @@ def create_app(
         response.restored = restored
         return response
 
+    def swap_identities(
+        session: UserSession, change: Change, forward: bool
+    ) -> MutationResult:
+        values = {
+            obs: (after if forward else before)
+            for obs, before, after in change.identities
+        }
+        result = _upstream(
+            set_identities, session.services.operations.annotations, values
+        )
+        return MutationResult(
+            identities={
+                str(o): v for o, v in values.items() if o not in result.failures
+            },
+            failures=[Failure(uuid=o, error=e) for o, e in result.failures.items()],
+        )
+
     @api.post("/history/{change_id}/undo")
     def undo(change_id: str, session: Session) -> MutationResult:
         with session.edit_lock:
             change = change_for(session, change_id, undone=False)
-            if change.kind == "edit":
+            if change.kind == "identity":
+                response = swap_identities(session, change, forward=False)
+            elif change.kind == "edit":
                 response = swap_states(session, change, forward=False)
             elif change.kind == "delete":
                 response = bring_back(session, change)
@@ -378,7 +403,9 @@ def create_app(
     def redo(change_id: str, session: Session) -> MutationResult:
         with session.edit_lock:
             change = change_for(session, change_id, undone=True)
-            if change.kind == "edit":
+            if change.kind == "identity":
+                response = swap_identities(session, change, forward=True)
+            elif change.kind == "edit":
                 response = swap_states(session, change, forward=True)
             elif change.kind == "delete":
                 response = take_away(session, change, change.delete_dangling)
@@ -387,6 +414,107 @@ def create_app(
             change.undone = False
         response.change = change_id
         return response
+
+    # Observations and identity references
+
+    @api.get("/localizations/{uuid}/observation")
+    def observation_info(uuid: UUID, session: Session) -> ObservationInfo:
+        """The box's observation as VARS has it now, with its other associations."""
+        record = session.registry.record(uuid)
+        if record is None:
+            raise HTTPException(404, "Not loaded; run the query again")
+        ops = session.services.operations
+        data = _upstream(
+            ops.annotations.get_observation, record.association.observation.uuid
+        )
+        associations = data.get("associations", [])
+        return ObservationInfo(
+            uuid=data.get("uuid") or record.association.observation.uuid,
+            concept=data.get("concept", record.association.concept),
+            observer=data.get("observer"),
+            group=data.get("group"),
+            activity=data.get("activity"),
+            observation_timestamp=data.get("observation_timestamp"),
+            duration_millis=data.get("duration_millis"),
+            associations=[
+                AssociationInfo(**{k: a.get(k) for k in AssociationInfo.model_fields})
+                for a in associations
+                if a.get("link_name") != "bounding box"
+            ],
+            boxes=sum(1 for a in associations if a.get("link_name") == "bounding box"),
+        )
+
+    @api.get("/identities")
+    def dive_identities(sequence: str, session: Session) -> DiveIdentitiesInfo:
+        """Identity references used in a dive (video sequence)."""
+        dive = _upstream(load_identities, session.services.annosaurus, sequence)
+        return DiveIdentitiesInfo(
+            sequence=sequence,
+            by_observation={str(o): v for o, v in dive.by_observation.items()},
+            numbers=sorted(
+                (IdentityNumber(value=v, concepts=c) for v, c in dive.concepts.items()),
+                key=lambda n: (
+                    as_number(n.value) is None,
+                    as_number(n.value) or 0,
+                    n.value,
+                ),
+            ),
+            next=dive.next_number(),
+        )
+
+    @api.post("/localizations/identity")
+    def set_identity(body: IdentityRequest, session: Session) -> MutationResult:
+        """Mark boxes' observations as one individual (or unmark them)."""
+        records, missing = session.registry.records(body.uuids)
+        if not records:
+            raise HTTPException(
+                404, "None of those boxes are loaded; run the query again"
+            )
+        sequences = {r.video.get("video_sequence_name") for r in records}
+        if len(sequences) != 1 or None in sequences:
+            raise HTTPException(
+                422,
+                "Identity numbers belong to one dive; choose boxes from a single dive",
+            )
+        ops = session.services.operations
+        with session.edit_lock:
+            value = body.value.strip() if body.value else None
+            if body.new:
+                dive = _upstream(
+                    load_identities, session.services.annosaurus, sequences.pop()
+                )
+                value = str(dive.next_number())
+            observations = list(
+                dict.fromkeys(r.association.observation.uuid for r in records)
+            )
+            result = _upstream(
+                set_identities, ops.annotations, dict.fromkeys(observations, value)
+            )
+            steps = [
+                (o, before, after)
+                for o, (before, after) in result.changed.items()
+                if before != after
+            ]
+            change_id = (
+                session.history.add(
+                    Change(kind="identity", records={}, identities=steps)
+                )
+                if steps
+                else None
+            )
+        failures = [
+            Failure(
+                uuid=r.association.uuid,
+                error=result.failures[r.association.observation.uuid],
+            )
+            for r in records
+            if r.association.observation.uuid in result.failures
+        ] + [Failure(uuid=u, error="Not loaded; run the query again") for u in missing]
+        return MutationResult(
+            identities={str(o): after for o, (_, after) in result.changed.items()},
+            failures=failures,
+            change=change_id,
+        )
 
     # Frames
 

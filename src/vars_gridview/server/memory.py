@@ -112,9 +112,9 @@ class InMemoryAnnosaurus:
 
     def _rows(self) -> list[dict]:
         rows = []
+        # Every association, like the annotations view; queries for boxes
+        # constrain link_name themselves.
         for key, association in self.associations.items():
-            if association["link_name"] != "bounding box":
-                continue
             observation = self.observations[association["observation_uuid"]]
             moment = observation["imaged_moment_uuid"]
             rows.append(

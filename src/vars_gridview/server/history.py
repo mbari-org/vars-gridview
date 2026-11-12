@@ -33,11 +33,13 @@ class Change:
         undone: Whether the change is currently undone.
     """
 
-    kind: Literal["edit", "delete", "create"]
+    kind: Literal["edit", "delete", "create", "identity"]
     records: dict[UUID, LocalizationRecord]
     steps: list[EditStep] = field(default_factory=list)
     deletion: Deletion | None = None
     delete_dangling: bool = False
+    # identity: (observation, before, after) for each observation.
+    identities: list[tuple[UUID, str | None, str | None]] = field(default_factory=list)
     undone: bool = False
 
 

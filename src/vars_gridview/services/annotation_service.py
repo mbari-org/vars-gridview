@@ -173,6 +173,17 @@ class AnnotationService:
         """
         self._update_bounding_box_data(association_uuid, data)
 
+    def set_association_value(self, association_uuid: UUID, link_value: str) -> None:
+        """Change an association's ``link_value``.
+
+        Raises:
+            requests.HTTPError: On any Annosaurus error.
+        """
+        response = self._client.update_association(
+            str(association_uuid), {"link_value": link_value}
+        )
+        response.raise_for_status()
+
     def get_imaged_moment(self, imaged_moment_uuid: UUID) -> dict:
         """Return an imaged moment with its image references and ancillary data.
 

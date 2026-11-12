@@ -205,6 +205,48 @@ class Suggestion(BaseModel):
     relation: str = "none"
 
 
+class IdentityRequest(SelectionRequest):
+    """Link boxes' observations as one individual: a number, a new one, or
+    none (unlink)."""
+
+    value: str | None = Field(default=None, max_length=64)
+    new: bool = False
+
+
+class IdentityNumber(BaseModel):
+    value: str
+    concepts: dict[str, int]
+
+
+class DiveIdentitiesInfo(BaseModel):
+    sequence: str
+    by_observation: dict[str, str]
+    numbers: list[IdentityNumber]
+    next: int
+
+
+class AssociationInfo(BaseModel):
+    uuid: UUID | None = None
+    link_name: str
+    to_concept: str | None = None
+    link_value: str | None = None
+    mime_type: str | None = None
+
+
+class ObservationInfo(BaseModel):
+    """An observation as VARS has it now, with its other associations."""
+
+    uuid: UUID
+    concept: str
+    observer: str | None = None
+    group: str | None = None
+    activity: str | None = None
+    observation_timestamp: str | None = None
+    duration_millis: int | None = None
+    associations: list[AssociationInfo]
+    boxes: int
+
+
 class Failure(BaseModel):
     uuid: UUID
     error: str
@@ -243,12 +285,15 @@ class MutationResult(BaseModel):
     restored: list[Restored] = Field(default_factory=list)
     failures: list[Failure] = Field(default_factory=list)
     concept_remapped: ConceptRemap | None = None
+    # Identity references now on observations, after an identity change.
+    identities: dict[str, str | None] = Field(default_factory=dict)
     # Id to undo (or redo) this change with; None when nothing changed.
     change: str | None = None
 
 
 __all__ = [
     "Arrangement",
+    "AssociationInfo",
     "Box",
     "ClassifyRequest",
     "ConceptRemap",
@@ -256,13 +301,17 @@ __all__ = [
     "CreateRequest",
     "DeletePlan",
     "DeleteRequest",
+    "DiveIdentitiesInfo",
     "Failure",
+    "IdentityNumber",
+    "IdentityRequest",
     "LabelRequest",
     "Localization",
     "LoginRequest",
     "MapRequest",
     "ModelChoice",
     "MutationResult",
+    "ObservationInfo",
     "QueryPage",
     "QueryRequest",
     "RankVote",

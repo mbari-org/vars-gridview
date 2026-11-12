@@ -886,3 +886,70 @@ def test_crops_can_be_enhanced_for_display(world) -> None:
 
     assert response.status_code == 200
     assert response.headers["content-type"] == "image/jpeg"
+
+
+def test_boxes_can_be_linked_as_one_individual_and_unlinked(world) -> None:
+    client = _signed_in(world)
+    _query(client, limit=10)
+
+    linked = _post(
+        client, "/api/localizations/identity", {"uuids": [A, B], "new": True}
+    )
+
+    assert set(linked["identities"].values()) == {"1"}
+    dive = client.get(
+        "/api/identities", params={"sequence": "Doc Ricketts 1234"}
+    ).json()
+    assert dive["next"] == 2
+    assert dive["numbers"] == [{"value": "1", "concepts": {"Aegina": 2}}]
+
+    # A third sighting joins the same individual.
+    joined = _post(client, "/api/localizations/identity", {"uuids": [C], "value": "1"})
+    assert list(joined["identities"].values()) == ["1"]
+    info = client.get(f"/api/localizations/{C}/observation").json()
+    assert [(a["link_name"], a["link_value"]) for a in info["associations"]] == [
+        ("identity-reference", "1")
+    ]
+    assert info["boxes"] == 1
+
+    # Undo takes C back out; redo puts it back.
+    _post(client, f"/api/history/{joined['change']}/undo")
+    assert (
+        client.get(f"/api/localizations/{C}/observation").json()["associations"] == []
+    )
+    _post(client, f"/api/history/{joined['change']}/redo")
+    dive = client.get(
+        "/api/identities", params={"sequence": "Doc Ricketts 1234"}
+    ).json()
+    assert dive["numbers"][0]["concepts"] == {"Aegina": 3}
+
+    # Changing a number updates the association rather than adding one.
+    _post(client, "/api/localizations/identity", {"uuids": [A], "value": "5"})
+    refs = [
+        a
+        for a in client.get(f"/api/localizations/{A}/observation").json()[
+            "associations"
+        ]
+        if a["link_name"] == "identity-reference"
+    ]
+    assert [r["link_value"] for r in refs] == ["5"]
+
+
+def test_identity_numbers_stay_within_one_dive(world) -> None:
+    other = image_row(
+        C,
+        moment="00000000-0000-0000-0000-0000000000c2",
+        image_reference="00000000-0000-0000-0000-0000000000d2",
+    )
+    other["video_sequence_name"] = "Ventana 9999"
+    world.annosaurus = FakeAnnosaurus([image_row(A), other])
+    client = _signed_in(world)
+    _query(client, limit=10)
+
+    response = client.post(
+        "/api/localizations/identity",
+        json={"uuids": [A, C], "new": True},
+        headers=HEADERS,
+    )
+
+    assert response.status_code == 422
