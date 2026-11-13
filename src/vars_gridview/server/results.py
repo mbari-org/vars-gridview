@@ -172,6 +172,8 @@ def run_query(
 ROWS_PER_BOX = 20
 # Enough for any one frame; real frames hold a few dozen boxes at most.
 FRAME_BOX_LIMIT = 5000
+# Keeps each query's IN list (and its URL-encoded form) a sane size.
+MOMENTS_PER_REQUEST = 200
 
 
 def frame_boxes(session: UserSession, source_id: str) -> list[Localization] | None:
@@ -183,18 +185,65 @@ def frame_boxes(session: UserSession, source_id: str) -> list[Localization] | No
     Raises:
         requests.HTTPError: If Annosaurus rejects the query.
     """
-    known = session.registry.on_source(source_id)
-    if not known:
-        return None
-    moments = sorted({str(r.association.observation.imaged_moment_uuid) for r in known})
-    request = build_request(
-        [Constraint(column="imaged_moment_uuid", **{"in": moments})], FRAME_BOX_LIMIT, 0
+    return frames_boxes(session, [source_id]).get(source_id)
+
+
+def frames_boxes(
+    session: UserSession, source_ids: list[str]
+) -> dict[str, list[Localization]]:
+    """Every box on each loaded frame, in one VARS query per batch of moments.
+
+    Frames this session has not loaded are left out of the result.
+
+    Raises:
+        requests.HTTPError: If Annosaurus rejects the query.
+    """
+    wanted = {s: session.registry.on_source(s) for s in dict.fromkeys(source_ids)}
+    wanted = {s: known for s, known in wanted.items() if known}
+    moments = sorted(
+        {
+            str(r.association.observation.imaged_moment_uuid)
+            for known in wanted.values()
+            for r in known
+        }
     )
+    out: dict[str, list[Localization]] = {s: [] for s in wanted}
+    for start in range(0, len(moments), MOMENTS_PER_REQUEST):
+        batch = moments[start : start + MOMENTS_PER_REQUEST]
+        records = _records_where(session, "imaged_moment_uuid", batch)
+        for record in records:
+            if record.source.id in out:
+                session.registry.add(record)
+                out[record.source.id].append(record.to_schema())
+    return out
+
+
+def load_boxes(session: UserSession, uuids: list[str]) -> list[Localization]:
+    """Boxes by association UUID, registered so they can be edited.
+
+    Raises:
+        requests.HTTPError: If Annosaurus rejects the query.
+    """
+    out: list[Localization] = []
+    unique = list(dict.fromkeys(uuids))
+    for start in range(0, len(unique), MOMENTS_PER_REQUEST):
+        for record in _records_where(
+            session, "association_uuid", unique[start : start + MOMENTS_PER_REQUEST]
+        ):
+            session.registry.add(record)
+            out.append(record.to_schema())
+    return out
+
+
+def _records_where(
+    session: UserSession, column: str, values: list[str]
+) -> list[LocalizationRecord]:
+    constraint = Constraint(column=column, **{"in": values})
+    # Rows, not boxes: a box spans one row per image on its moment.
+    limit = max(FRAME_BOX_LIMIT, len(values) * 250)
+    request = build_request([constraint], limit, 0)
     records, _, _ = fetch_records(session, request, session.registry.generation)
-    on_frame = [r for r in records if r.source.id == source_id]
-    for record in on_frame:
-        session.registry.add(record)
-    return [r.to_schema() for r in on_frame]
+    return records
 
 
 def fetch_records(

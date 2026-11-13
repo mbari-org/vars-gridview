@@ -180,6 +180,43 @@ class MapRequest(ModelChoice):
     uuids: list[UUID] = Field(min_length=1, max_length=20000)
 
 
+class DuplicatesRequest(ModelChoice):
+    """Look across VARS for boxes nearly identical to these."""
+
+    uuids: list[UUID] = Field(min_length=1, max_length=5000)
+    threshold: float = Field(default=0.95, ge=0.5, le=1)
+    k: int = Field(default=10, ge=1, le=100)
+
+
+class DuplicatePair(BaseModel):
+    a: UUID
+    b: UUID
+    score: float
+
+
+class DuplicatesResult(BaseModel):
+    pairs: list[DuplicatePair]
+    # Copies found outside what the client has loaded.
+    boxes: list[Localization]
+
+
+class FramesRequest(BaseModel):
+    source_ids: list[str] = Field(min_length=1, max_length=5000)
+
+
+class CoverageLookup(BaseModel):
+    moments: list[UUID] = Field(max_length=50000)
+
+
+class SignOffInfo(BaseModel):
+    """Someone checked that every object on a frame is boxed."""
+
+    moments: list[UUID]
+    username: str
+    signed_at: str
+    boxes: list[UUID]
+
+
 class Arrangement(BaseModel):
     outlier: float | None
     order: int
@@ -372,12 +409,17 @@ __all__ = [
     "ClassifyRequest",
     "ConceptRemap",
     "Constraint",
+    "CoverageLookup",
     "CreateRequest",
     "DeletePlan",
     "DeleteRequest",
     "DiveIdentitiesInfo",
+    "DuplicatePair",
+    "DuplicatesRequest",
+    "DuplicatesResult",
     "ExampleDoc",
     "Failure",
+    "FramesRequest",
     "IdentityNumber",
     "IdentityRequest",
     "LabelRequest",
@@ -402,6 +444,7 @@ __all__ = [
     "Restored",
     "SelectionRequest",
     "SessionInfo",
+    "SignOffInfo",
     "SimilarityRequest",
     "SkippedBox",
     "StoredQueryInfo",

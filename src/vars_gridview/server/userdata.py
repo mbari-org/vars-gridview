@@ -1,6 +1,6 @@
 """Per-user data kept by the server: saved and recent queries, preferences.
 
-One SQLite file, so a user's queries and settings follow them to any
+One SQLite file (shared data such as frame sign-offs lives in it too), so a user's queries and settings follow them to any
 browser. Query bodies are stored as JSON the web app defines; the server
 only validates their shape and fingerprints them to spot repeats.
 """
@@ -103,7 +103,7 @@ class UserData:
         self._db.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
 
     @contextmanager
-    def _tx(self) -> Iterator[sqlite3.Connection]:
+    def transaction(self) -> Iterator[sqlite3.Connection]:
         with self._lock:
             self._db.execute("BEGIN")
             try:
@@ -112,6 +112,11 @@ class UserData:
                 self._db.execute("ROLLBACK")
                 raise
             self._db.execute("COMMIT")
+
+    def add_schema(self, script: str) -> None:
+        """Create another module's tables in this file (idempotent DDL)."""
+        with self._lock:
+            self._db.executescript(script)
 
     def close(self) -> None:
         with self._lock:
@@ -136,7 +141,7 @@ class UserData:
 
     def queries(self, username: str) -> tuple[list[StoredQuery], list[StoredQuery]]:
         """The user's saved queries in their order, and recent ones newest first."""
-        with self._tx() as db:
+        with self.transaction() as db:
             saved = db.execute(
                 "SELECT * FROM queries WHERE username=? AND kind='saved' "
                 "ORDER BY position, created_at",
@@ -155,7 +160,7 @@ class UserData:
         """Save (name, description, body) queries after the user's others."""
         now = _now()
         created = []
-        with self._tx() as db:
+        with self.transaction() as db:
             (last,) = db.execute(
                 "SELECT COALESCE(MAX(position), 0) FROM queries "
                 "WHERE username=? AND kind='saved'",
@@ -201,7 +206,7 @@ class UserData:
         body: dict[str, Any] | None = None,
     ) -> StoredQuery:
         """Rename, describe or replace a saved query; a recent one becomes saved."""
-        with self._tx() as db:
+        with self.transaction() as db:
             current = self._get(db, username, qid)
             sets = {"updated_at": _now()}
             if name is not None:
@@ -227,7 +232,7 @@ class UserData:
             return self._get(db, username, qid)
 
     def delete_query(self, username: str, qid: str) -> None:
-        with self._tx() as db:
+        with self.transaction() as db:
             gone = db.execute(
                 "DELETE FROM queries WHERE id=? AND username=?", (qid, username)
             ).rowcount
@@ -235,14 +240,14 @@ class UserData:
             raise QueryNotFound(qid)
 
     def clear_recent(self, username: str) -> None:
-        with self._tx() as db:
+        with self.transaction() as db:
             db.execute(
                 "DELETE FROM queries WHERE username=? AND kind='recent'", (username,)
             )
 
     def reorder(self, username: str, ids: list[str]) -> None:
         """Put saved queries in this order; ones not named keep theirs after."""
-        with self._tx() as db:
+        with self.transaction() as db:
             for position, qid in enumerate(ids):
                 db.execute(
                     "UPDATE queries SET position=? WHERE id=? AND username=? "
@@ -255,7 +260,7 @@ class UserData:
         queries asking the same thing count the run too."""
         now = _now()
         fp = fingerprint(body)
-        with self._tx() as db:
+        with self.transaction() as db:
             db.execute(
                 "UPDATE queries SET last_run_at=?, run_count=run_count+1 "
                 "WHERE username=? AND fingerprint=? AND kind='saved'",
@@ -292,7 +297,7 @@ class UserData:
     # Preferences
 
     def prefs(self, username: str) -> dict[str, Any]:
-        with self._tx() as db:
+        with self.transaction() as db:
             rows = db.execute(
                 "SELECT key, value FROM prefs WHERE username=?", (username,)
             ).fetchall()
@@ -301,7 +306,7 @@ class UserData:
     def set_prefs(self, username: str, values: dict[str, Any]) -> dict[str, Any]:
         """Merge preferences; a value of None removes that key."""
         now = _now()
-        with self._tx() as db:
+        with self.transaction() as db:
             for key, value in values.items():
                 if value is None:
                     db.execute(

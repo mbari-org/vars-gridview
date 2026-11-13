@@ -27,22 +27,34 @@ from fastapi.staticfiles import StaticFiles
 
 from vars_gridview import __version__
 from vars_gridview.server.config import ServerConfig
+from vars_gridview.server.coverage import Coverage, SignOff
 from vars_gridview.server.deps import SESSION_COOKIE, Session
 from vars_gridview.server.frames import FrameCache, FrameSource, crop_frame, encode_jpeg
 from vars_gridview.server.history import Change
 from vars_gridview.server.registry import LocalizationRecord
-from vars_gridview.server.results import frame_boxes, run_query, run_vector_query
+from vars_gridview.server.results import (
+    frame_boxes,
+    frames_boxes,
+    load_boxes,
+    run_query,
+    run_vector_query,
+)
 from vars_gridview.server.schemas import (
     Arrangement,
     AssociationInfo,
     Box,
     ClassifyRequest,
     ConceptRemap,
+    CoverageLookup,
     CreateRequest,
     DeletePlan,
     DeleteRequest,
     DiveIdentitiesInfo,
+    DuplicatePair,
+    DuplicatesRequest,
+    DuplicatesResult,
     Failure,
+    FramesRequest,
     IdentityNumber,
     IdentityRequest,
     LabelRequest,
@@ -57,6 +69,7 @@ from vars_gridview.server.schemas import (
     Restored,
     SelectionRequest,
     SessionInfo,
+    SignOffInfo,
     SimilarityRequest,
     Suggestion,
     TrainingRequest,
@@ -114,6 +127,7 @@ def create_app(
 ) -> FastAPI:
     config = config or ServerConfig()
     userdata = userdata or UserData(config.db_path)
+    coverage = Coverage(userdata)
     vectors = vectors or _vector_service(config)
     sessions = sessions or SessionStore(
         config.session_ttl_seconds, per_user=config.sessions_per_user
@@ -520,6 +534,66 @@ def create_app(
             raise HTTPException(404, "Unknown frame; run the query again")
         return boxes
 
+    @api.post("/frames/boxes")
+    def boxes_on_frames(
+        body: FramesRequest, session: Session
+    ) -> dict[str, list[Localization]]:
+        """Every box on several frames at once; unknown frames are left out."""
+        return _upstream(frames_boxes, session, body.source_ids)
+
+    # Coverage: frames signed off as fully boxed, shared by everyone.
+
+    def signoff_info(signoff: SignOff) -> SignOffInfo:
+        return SignOffInfo(**asdict(signoff))
+
+    @api.post("/coverage/lookup")
+    def coverage_lookup(
+        body: CoverageLookup, session: Session
+    ) -> dict[str, SignOffInfo]:
+        found = coverage.lookup([str(m) for m in body.moments])
+        return {m: signoff_info(s) for m, s in found.items()}
+
+    @api.put("/coverage/frames/{source_id}")
+    def sign_off(source_id: str, session: Session) -> SignOffInfo:
+        """Every object on this frame is boxed: record it, with the boxes VARS
+        has on the frame now (loaded fresh, not taken from the client)."""
+        boxes = _upstream(frame_boxes, session, source_id)
+        if boxes is None:
+            raise HTTPException(404, "Unknown frame; run the query again")
+        moments = {str(b.imaged_moment_uuid) for b in boxes} | {
+            str(r.association.observation.imaged_moment_uuid)
+            for r in session.registry.on_source(source_id)
+        }
+        signoff = coverage.sign(
+            sorted(moments), [str(b.uuid) for b in boxes], session.username
+        )
+        return signoff_info(signoff)
+
+    @api.delete("/coverage/frames/{source_id}", status_code=204)
+    def reopen(source_id: str, session: Session) -> None:
+        known = session.registry.on_source(source_id)
+        if not known:
+            raise HTTPException(404, "Unknown frame; run the query again")
+        coverage.reopen(
+            [str(r.association.observation.imaged_moment_uuid) for r in known]
+        )
+
+    @api.get("/coverage/export")
+    def coverage_export(session: Session) -> Response:
+        """Every sign-off as TSV, for training pipelines to join with VARS."""
+        lines = ["imaged_moment_uuid\tsigned_off_by\tsigned_off_at\tassociation_uuids"]
+        for s in coverage.all():
+            lines.append(
+                "\t".join([s.moments[0], s.username, s.signed_at, ",".join(s.boxes)])
+            )
+        return Response(
+            "\n".join(lines) + "\n",
+            media_type="text/tab-separated-values",
+            headers={
+                "Content-Disposition": 'attachment; filename="gridview-coverage.tsv"'
+            },
+        )
+
     @api.post("/localizations")
     def create(body: CreateRequest, session: Session) -> MutationResult:
         """Draw a new box on a loaded frame, as a new observation."""
@@ -788,6 +862,33 @@ def create_app(
         return {
             str(u): Suggestion.model_validate(asdict(c)) for u, c in results.items()
         }
+
+    @api.post("/vectors/duplicates")
+    def near_duplicates(body: DuplicatesRequest, session: Session) -> DuplicatesResult:
+        """Nearly identical boxes anywhere in VARS, as pairs; copies the
+        client has not loaded come back with them, ready to edit."""
+        records = loaded(session, body.uuids)
+        pairs = _vectors(
+            vectors.near_duplicates,
+            records,
+            body.model,
+            cropper(session),
+            body.threshold,
+            body.k,
+        )
+        given = {str(r.association.uuid) for r in records}
+        others = sorted({b for _, b, _ in pairs if b not in given})
+        boxes = _upstream(load_boxes, session, others) if others else []
+        # Qdrant can lag VARS: drop pairs whose copy is gone.
+        present = given | {str(b.uuid) for b in boxes}
+        return DuplicatesResult(
+            pairs=[
+                DuplicatePair(a=a, b=UUID(b), score=score)
+                for a, b, score in pairs
+                if b in present
+            ],
+            boxes=boxes,
+        )
 
     @api.post("/vectors/arrange")
     def arrange(body: MapRequest, session: Session) -> dict[str, Arrangement]:

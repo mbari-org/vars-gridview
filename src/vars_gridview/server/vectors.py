@@ -307,6 +307,60 @@ class VectorService:
             for record, hits in zip(voting, results, strict=True)
         }
 
+    def near_duplicates(
+        self,
+        records: Sequence[LocalizationRecord],
+        model: str,
+        crop: CropLoader,
+        threshold: float = 0.95,
+        k: int = 10,
+    ) -> list[tuple[UUID, str, float]]:
+        """Pairs of boxes whose crops are nearly identical, anywhere in VARS.
+
+        Each box is matched against its *k* nearest neighbors in Qdrant, and
+        against the other boxes given (which Qdrant may not hold yet). Returns
+        (box, other box's UUID, similarity) for each pair at or above
+        *threshold*, each pair once.
+        """
+        store = self._need_store()
+        m = family(model)
+        vectors, stored = self.vectors(records, model, crop)
+        present = [r for r in records if r.association.uuid in vectors]
+        if not present:
+            return []
+        pairs: dict[frozenset[str], tuple[UUID, str, float]] = {}
+
+        def keep(a: UUID, b: str, score: float) -> None:
+            key = frozenset((str(a), b))
+            if len(key) < 2 or score < threshold:
+                return
+            if key not in pairs or pairs[key][2] < score:
+                pairs[key] = (a, b, score)
+
+        queries = [
+            str(r.association.uuid)
+            if r.association.uuid in stored
+            else vectors[r.association.uuid]
+            for r in present
+        ]
+        filters = [
+            {"must_not": [{"has_id": [str(r.association.uuid)]}]} for r in present
+        ]
+        results = store.search_many(m.vector_name, queries, k, filters, payload=False)
+        for record, hits in zip(present, results, strict=True):
+            for hit in hits:
+                keep(record.association.uuid, str(hit.id), float(hit.score))
+        # The given boxes against each other, for ones Qdrant lacks.
+        matrix = np.stack([vectors[r.association.uuid] for r in present])
+        sims = matrix @ matrix.T
+        for i, j in zip(*np.nonzero(np.triu(sims >= threshold, 1)), strict=True):
+            keep(
+                present[i].association.uuid,
+                str(present[j].association.uuid),
+                float(sims[i, j]),
+            )
+        return list(pairs.values())
+
     def arrange(
         self, records: Sequence[LocalizationRecord], model: str, crop: CropLoader
     ) -> dict[UUID, dict]:
