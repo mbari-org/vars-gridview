@@ -94,6 +94,15 @@ Put it behind HTTPS. Sessions live in memory, so run a single process; restartin
 
 The query panel keeps **Saved** and **Recent** queries per user, on the server. Save the query being built with the bookmark button or Ctrl+S; click a saved query to open it, double-click to run it, and drag to reorder. A query opened from the library and then changed offers **Update** or **Save as new**. Queries are plain JSON (`"format": "vars-gridview/query"`): export one or all, drag one onto the desktop (Chrome), drop `.json` files (or CSV box lists) anywhere on the query panel to open them, or copy a link (`#q=...`) that opens the query for whoever follows it. Concept-and-descendants filters are stored as the concept and expanded again when opened, so they pick up new knowledge-base concepts.
 
+### Curating training data
+
+See [docs/workflows.md](docs/workflows.md) for the workflows behind these.
+
+- **Frame sign-off** (E): "every object on this frame is boxed", recorded by GridView for everyone with who, when and the boxes there at the time. A frame whose boxes change later shows as changed. E signs off and moves to the next frame; Shift+E reopens. The **Coverage** filter shows frames still to do or done. `GET /api/coverage/export` lists every sign-off as TSV (imaged moment, who, when, box UUIDs) for training pipelines.
+- **Partly in training**: frames with some boxes marked for training and others not (a detector learns the unmarked ones as background), with one click to mark the rest.
+- **Drawn twice**: near-identical boxes on one frame, checked against every box VARS has on the frame, not just the page's. Copies that disagree on the label are flagged and left for a person.
+- **Find copies**: boxes whose crops are nearly identical anywhere in VARS (the same still uploaded twice, an animal held still across frames), grouped with the copy to keep marked. The similarity threshold is in Settings.
+
 Not in the web version: controlling Sharktopoda (a local video player). Boxes link to their video at the moment instead, and can play it inline.
 
 ### Embeddings and the vector database
