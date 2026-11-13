@@ -24,6 +24,9 @@ from vars_gridview.services.vectors import (
 )
 
 DIM = 64
+# A fixed random projection of a crop's layout into the spare dimensions.
+_LAYOUT = np.random.default_rng(0).normal(size=(DIM, 256)).astype(np.float32)
+LAYOUT_WEIGHT = 5.0
 
 
 def image_features(data: bytes) -> np.ndarray:
@@ -42,6 +45,16 @@ def image_features(data: bytes) -> np.ndarray:
     vector = np.zeros(DIM, np.float32)
     vector[: hist.size] = hist / max(hist.sum(), 1)
     vector[hist.size : hist.size + 3] = extra
+    # Where light and dark fall, so only copies of one picture match closely,
+    # as with a real model.
+    gray = cv2.resize(cv2.cvtColor(image, cv2.COLOR_BGR2GRAY), (16, 16)).astype(
+        np.float32
+    )
+    layout = _LAYOUT @ (gray - gray.mean()).ravel()
+    norm = np.linalg.norm(layout)
+    if norm > 0:
+        rest = vector[hist.size + 3 :]
+        rest[:] = layout[: rest.size] / norm * LAYOUT_WEIGHT * np.linalg.norm(vector)
     return normalize(vector)
 
 

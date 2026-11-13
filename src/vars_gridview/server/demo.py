@@ -143,6 +143,7 @@ class DemoAnnosaurus(InMemoryAnnosaurus):
         rng = random.Random(seed)
         super().__init__()
         start = datetime(2024, 5, 14, 17, 0, tzinfo=UTC)
+        seeded: list[dict] = []
         for f in range(frames):
             moment = _id("moment", f)
             image_ref = _id("image", f)
@@ -167,7 +168,7 @@ class DemoAnnosaurus(InMemoryAnnosaurus):
                     box["generator"] = "yolo11x-midwater"
                     box["confidence"] = round(rng.uniform(0.3, 0.99), 3)
                 association = _id("assoc", f, b)
-                self.add_row(
+                seeded.append(
                     {
                         "video_reference_uuid": _id("video", sequence),
                         "imaged_moment_uuid": moment,
@@ -196,8 +197,56 @@ class DemoAnnosaurus(InMemoryAnnosaurus):
                         "oxygen_ml_per_l": round(0.3 + rng.random(), 2),
                     }
                 )
+        for row in seeded:
+            self.add_row(row)
         self._break_some()
         self._decorate()
+        self._copy_some(seeded, rng)
+
+    def _copy_some(self, rows: list[dict], rng: random.Random) -> None:
+        """Duplicates real archives have: boxes drawn twice on one frame
+        (one pair disagreeing on the label), and stills uploaded twice."""
+        for n, row in enumerate(rows[20:200:30]):
+            box = json.loads(row["link_value"])
+            box = {**box, "x": box["x"] + 4, "y": box["y"] + 3}
+            box.pop("verifier", None)
+            self.add_row(
+                {
+                    **row,
+                    "observation_uuid": _id("twice-obs", n),
+                    "association_uuid": _id("twice", n),
+                    "observer": rng.choice(USERS),
+                    "concept": "Physonectae" if n == 0 else row["concept"],
+                    "link_value": json.dumps(box),
+                }
+            )
+        by_image: dict[str, list[dict]] = {}
+        for row in rows:
+            by_image.setdefault(row["image_url"], []).append(row)
+        for n, url in enumerate(list(by_image)[40:46:2]):
+            moment, image_ref = _id("again-moment", n), _id("again-image", n)
+            for b, row in enumerate(by_image[url]):
+                box = {
+                    **json.loads(row["link_value"]),
+                    "image_reference_uuid": image_ref,
+                }
+                box.pop("verifier", None)
+                when = datetime.fromisoformat(row["index_recorded_timestamp"])
+                self.add_row(
+                    {
+                        **row,
+                        "imaged_moment_uuid": moment,
+                        "image_reference_uuid": image_ref,
+                        "observation_uuid": _id("again-obs", n, b),
+                        "association_uuid": _id("again", n, b),
+                        "index_recorded_timestamp": (
+                            when + timedelta(days=30)
+                        ).isoformat(),
+                        # The same picture under another address.
+                        "image_url": f"{url}?copy",
+                        "link_value": json.dumps(box),
+                    }
+                )
 
     def _decorate(self) -> None:
         """Associations real dives carry (surveyed), on some demo observations."""
@@ -300,6 +349,7 @@ class DemoFrames:
         self._annosaurus = annosaurus
 
     def fetch_full_image(self, url, elapsed_time_millis=None, should_cancel=None):
+        url = url.split("?")[0]  # A copy draws the same picture.
         seed = zlib.crc32(url.encode())
         rng = np.random.default_rng(seed)
         y = np.linspace(0, 1, FRAME_H, dtype=np.float32)[:, None]
@@ -332,10 +382,32 @@ class DemoFrames:
             color = cv2.cvtColor(np.uint8([[[hue, 120, 235]]]), cv2.COLOR_HSV2BGR)[0, 0]
             center = (box["x"] + box["width"] // 2, box["y"] + box["height"] // 2)
             axes = (max(box["width"] // 2 - 6, 4), max(box["height"] // 2 - 6, 4))
+            # Each animal its own shape and markings, so no two look the same.
+            marks = random.Random(zlib.crc32(row["observation_uuid"].encode()))
+            angle = marks.uniform(-25, 25)
             glow = frame.copy()
-            cv2.ellipse(glow, center, axes, 0, 0, 360, color.tolist(), -1, cv2.LINE_AA)
+            cv2.ellipse(
+                glow, center, axes, angle, 0, 360, color.tolist(), -1, cv2.LINE_AA
+            )
+            for _ in range(marks.randint(3, 7)):
+                spot = (
+                    center[0] + int(marks.uniform(-0.6, 0.6) * axes[0]),
+                    center[1] + int(marks.uniform(-0.6, 0.6) * axes[1]),
+                )
+                radius = max(int(marks.uniform(0.08, 0.3) * min(axes)), 2)
+                shade = int(marks.uniform(40, 255))
+                cv2.circle(
+                    glow,
+                    spot,
+                    radius,
+                    (shade, 255 - shade, shade // 2),
+                    -1,
+                    cv2.LINE_AA,
+                )
             frame = cv2.addWeighted(glow, 0.55, frame, 0.45, 0)
-            cv2.ellipse(frame, center, axes, 0, 0, 360, (235, 240, 240), 2, cv2.LINE_AA)
+            cv2.ellipse(
+                frame, center, axes, angle, 0, 360, (235, 240, 240), 2, cv2.LINE_AA
+            )
         return cv2.GaussianBlur(frame, (3, 3), 0)
 
 
