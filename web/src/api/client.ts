@@ -2,12 +2,14 @@ import type {
   Box,
   Constraint,
   DiveIdentities,
+  DuplicatesResult,
   Localization,
   MutationResult,
   ObservationInfo,
   QueryLibraryInfo,
   QueryPage,
   RepairResult,
+  SignOff,
   StoredQuery,
   Suggestion,
   VectorQuery,
@@ -130,6 +132,8 @@ export const api = {
     ),
   embeddingMap: (uuids: string[], model: string) =>
     request<Record<string, [number, number]>>("POST", "/vectors/map", { uuids, model }),
+  nearDuplicates: (uuids: string[], model: string, threshold: number) =>
+    request<DuplicatesResult>("POST", "/vectors/duplicates", { uuids, model, threshold }),
 
   label: (uuids: string[], concept: string | null, part: string | null) =>
     request<MutationResult>("POST", "/localizations/label", {
@@ -163,6 +167,11 @@ export const api = {
       delete_dangling_observations: deleteDanglingObservations,
     }),
   frameBoxes: (sourceId: string) => request<Localization[]>("GET", `/sources/${sourceId}/boxes`),
+  framesBoxes: (sourceIds: string[]) =>
+    request<Record<string, Localization[]>>("POST", "/frames/boxes", { source_ids: sourceIds }),
+  signOffs: (moments: string[]) => request<Record<string, SignOff>>("POST", "/coverage/lookup", { moments }),
+  signOff: (sourceId: string) => request<SignOff>("PUT", `/coverage/frames/${sourceId}`),
+  reopen: (sourceId: string) => request<void>("DELETE", `/coverage/frames/${sourceId}`),
   create: (sourceId: string, box: Box, concept: string, part: string | null) =>
     request<MutationResult>("POST", "/localizations", { source_id: sourceId, box, concept, part }),
   repairSkipped: (uuids: string[]) =>

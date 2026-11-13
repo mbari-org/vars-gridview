@@ -13,6 +13,8 @@ import { SORT_OPTIONS, type Tri } from "@/lib/view";
 import ConfidenceFilter from "@/components/ConfidenceFilter.vue";
 import EmbeddingMap from "@/components/EmbeddingMap.vue";
 import { useAnalysis } from "@/stores/analysis";
+import { useCuration } from "@/stores/curation";
+import { useStage } from "@/stores/stage";
 import { useIdentity } from "@/stores/identity";
 import { useMenu } from "@/stores/menu";
 import { usePrefs } from "@/stores/prefs";
@@ -31,6 +33,8 @@ const analysis = useAnalysis();
 const { prefs } = usePrefs();
 const menu = useMenu();
 const identity = useIdentity();
+const curation = useCuration();
+const stage = useStage();
 
 /** Shown boxes whose neighbors suggest a different label, with it. */
 const suggestedRelabels = computed(() => {
@@ -97,6 +101,35 @@ function selectExtras() {
   selection.clear();
   for (const uuid of view.extraCopies) selection.click(uuid, "toggle");
 }
+
+/** Look across VARS for copies of the shown boxes, then show them grouped. */
+async function findNear() {
+  if (await curation.findNear(view.visibleIds)) view.copies = "near";
+}
+
+function toggleCopies(kind: "frame" | "near") {
+  view.copies = view.copies === kind ? "none" : kind;
+}
+
+/** Frames on the page by sign-off and training state. */
+const frameCounts = computed(() => {
+  let done = 0;
+  let partial = 0;
+  const ids = [...new Set(results.list.map((l) => l.source_id))];
+  for (const id of ids) {
+    if (curation.status(id).state === "done") done++;
+    if (curation.training(id) === "partial") partial++;
+  }
+  return { total: ids.length, done, todo: ids.length - done, partial };
+});
+
+/** Unmarked boxes on frames that are partly in training. */
+const untrainedOnPartial = computed(() => {
+  const frames = new Set(view.visible.map((l) => l.source_id));
+  return [...frames]
+    .filter((id) => curation.training(id) === "partial")
+    .flatMap((id) => results.onSameFrame(id).filter((l) => !l.training).map((l) => l.uuid));
+});
 
 const showScores = computed(() => view.sortId === "similarity");
 const frameKeys = computed(() => view.frames.map((f) => f.sourceId));
@@ -205,6 +238,24 @@ function onSortChange() {
             {{ o.label }}<span v-if="o.id === 'yes'" class="n">{{ counts.training }}</span>
           </button>
         </div>
+        <div class="segmented tri" role="group" aria-label="Frames by sign-off">
+          <span class="caption" title="Frames signed off as having every object boxed (E on a frame)">Coverage</span>
+          <button :class="{ on: view.coverage === 'any' }" @click="view.coverage = 'any'">Any</button>
+          <button
+            :class="{ on: view.coverage === 'todo' }"
+            title="Frames not signed off yet, or changed since"
+            @click="view.coverage = 'todo'"
+          >
+            To do<span class="n">{{ frameCounts.todo }}</span>
+          </button>
+          <button
+            :class="{ on: view.coverage === 'done' }"
+            title="Frames signed off: every object on them is boxed"
+            @click="view.coverage = 'done'"
+          >
+            Done<span class="n">{{ frameCounts.done }}</span>
+          </button>
+        </div>
         <ConfidenceFilter />
         <button
           v-if="analysis.checked"
@@ -216,13 +267,31 @@ function onSortChange() {
           <Icon name="alert" :size="13" /> Doubtful <span class="n">{{ analysis.doubtful.size }}</span>
         </button>
         <button
+          v-if="frameCounts.partial || view.partialOnly"
+          class="btn sm doubt"
+          :class="{ on: view.partialOnly }"
+          title="Frames with some boxes marked for training and others not: a detector learns the unmarked ones as background"
+          @click="view.partialOnly = !view.partialOnly"
+        >
+          <Icon name="train" :size="13" /> Partly in training <span class="n">{{ frameCounts.partial }}</span>
+        </button>
+        <button
           v-if="view.duplicates.length"
           class="btn sm doubt"
-          :class="{ on: view.duplicatesOnly }"
-          title="Boxes drawn twice: near-identical boxes on the same frame"
-          @click="view.duplicatesOnly = !view.duplicatesOnly"
+          :class="{ on: view.copies === 'frame' }"
+          title="Boxes drawn twice: near-identical boxes on the same frame, whatever their label"
+          @click="toggleCopies('frame')"
         >
-          <Icon name="copy" :size="13" /> Duplicates <span class="n">{{ view.duplicates.length }}</span>
+          <Icon name="copy" :size="13" /> Drawn twice <span class="n">{{ view.duplicates.length }}</span>
+        </button>
+        <button
+          v-if="curation.nearGroups.length"
+          class="btn sm doubt"
+          :class="{ on: view.copies === 'near' }"
+          title="Boxes whose crops are nearly identical, anywhere in VARS"
+          @click="toggleCopies('near')"
+        >
+          <Icon name="copy" :size="13" /> Near-duplicates <span class="n">{{ curation.nearGroups.length }}</span>
         </button>
       </div>
       <div class="segmented group" role="group" aria-label="Show as">
@@ -248,6 +317,15 @@ function onSortChange() {
           Checking {{ analysis.classifying.done }}/{{ analysis.classifying.total }}
         </template>
         <template v-else>Check labels</template>
+      </button>
+      <button
+        class="btn sm check"
+        :disabled="curation.searching || !view.visible.length"
+        :title="`Look across VARS for boxes nearly identical to the shown ones (${Math.round(prefs.duplicateThreshold * 100)}% similar or more; Settings)`"
+        @click="findNear"
+      >
+        <Icon :name="curation.searching ? 'spinner' : 'copy'" :size="14" />
+        {{ curation.searching ? "Looking..." : "Find copies" }}
       </button>
       <button
         class="btn sm ghost"
@@ -324,16 +402,46 @@ function onSortChange() {
         Relabel all as suggested
       </button>
     </div>
-    <div v-if="view.duplicatesOnly" class="filterbar warn">
+    <div v-if="stage.bulk" class="filterbar">
+      <Icon name="spinner" :size="14" /> Loading every box on these frames {{ stage.bulk.done }}/{{ stage.bulk.total }}
+    </div>
+    <div v-if="view.copies !== 'none'" class="filterbar warn">
       <Icon name="copy" :size="14" />
-      {{ plural(view.duplicates.length, "box", "boxes") }} drawn more than once.
+      <template v-if="view.copies === 'frame'">
+        {{ plural(view.copyGroups.length, "object") }} boxed more than once on the same frame.
+      </template>
+      <template v-else>
+        {{ plural(view.copyGroups.length, "group") }} of near-identical boxes across VARS,
+        {{ Math.round(prefs.duplicateThreshold * 100) }}% similar or more.
+      </template>
+      <span v-if="view.conflicts.length" title="Copies with different labels; deleting one picks a name, so it is left to you">
+        {{ plural(view.conflicts.length, "group") }} disagree on the label.
+      </span>
       <button
         class="btn ghost sm"
-        title="Selects every copy but the best (verified, by a person, most confident); then press Delete"
+        :disabled="!view.extraCopies.length"
+        title="Selects every copy but the best (verified, by a person, most confident) in groups that agree on the label; then press Delete"
         @click="selectExtras"
       >
         Select the extra copies ({{ view.extraCopies.length }})
       </button>
+      <button v-if="view.copies === 'near'" class="btn ghost sm" @click="curation.clearNear(); view.copies = 'none'">Clear</button>
+    </div>
+    <div v-if="view.partialOnly && untrainedOnPartial.length" class="filterbar warn">
+      <Icon name="train" :size="14" />
+      {{ plural(untrainedOnPartial.length, "box", "boxes") }} on these frames {{ untrainedOnPartial.length === 1 ? "is" : "are" }} not marked for training.
+      <button
+        class="btn ghost sm"
+        title="Mark every box on these frames for training, so whole frames train"
+        @click="edits.training(true, untrainedOnPartial)"
+      >
+        Mark them for training
+      </button>
+    </div>
+    <div v-if="view.coverage === 'todo' && frameCounts.todo" class="filterbar">
+      <Icon name="signed" :size="14" />
+      {{ plural(frameCounts.todo, "frame") }} of {{ frameCounts.total }} to sign off. Box everything on a frame, then press
+      <kbd>E</kbd> to sign it off and move on.
     </div>
     <div v-if="results.hasQueried && view.filtering" class="filterbar">
       Showing {{ plural(view.visible.length, "box", "boxes") }} of {{ results.list.length.toLocaleString() }} on this page
@@ -369,6 +477,8 @@ function onSortChange() {
             :doubt="analysis.doubtful.has(itemKey) ? analysis.suggestions[itemKey]?.suggestion?.name : null"
             :note="query.list?.notes[itemKey] ?? null"
             :identity="identity.of(results.items[itemKey])"
+            :outside="!results.inPage.has(itemKey)"
+            :copy="view.copyOf.get(itemKey) ?? null"
           />
         </template>
       </TileGrid>

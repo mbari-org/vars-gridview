@@ -21,6 +21,10 @@ const props = defineProps<{
   note?: string | null;
   /** Identity reference: which individual this is, within its dive. */
   identity?: string | null;
+  /** Its group of copies, and whether it is the copy to keep. */
+  copy?: { n: number; best: boolean } | null;
+  /** Not among the boxes the query returned (a copy found elsewhere). */
+  outside?: boolean;
 }>();
 
 const prefsStore = usePrefs();
@@ -68,6 +72,14 @@ const tooltip = computed(() =>
       <span>No image</span>
     </div>
     <TransitionGroup tag="div" name="badge-pop" class="badges">
+      <span
+        v-if="copy"
+        key="c"
+        class="badge copy"
+        :class="{ best: copy.best }"
+        :title="copy.best ? `Group ${copy.n}: the copy to keep (verified, by a person, most confident)` : `Group ${copy.n}: an extra copy`"
+      >{{ copy.n }}{{ copy.best ? " keep" : "" }}</span>
+      <span v-if="outside" key="o" class="badge outside" title="Not in your query's results: found on the same frame or as a copy">+</span>
       <span v-if="identity" key="i" class="badge ident" :title="`Individual #${identity} in this dive`">#{{ identity }}</span>
       <span v-if="loc.training" key="t" class="badge training" title="Marked for training"><Icon name="train" :size="12" /></span>
       <span v-if="loc.verifier" key="v" class="badge verified" :title="`Verified by ${loc.verifier}`"><Icon name="check" :size="12" /></span>
@@ -179,6 +191,20 @@ img {
   height: 20px;
   border-radius: 50%;
   background: rgba(4, 8, 10, 0.78);
+}
+.badge.copy {
+  width: auto;
+  padding: 0 6px;
+  border-radius: 999px;
+  color: var(--warn);
+  font: 600 11px var(--mono);
+}
+.badge.copy.best {
+  color: var(--verified);
+}
+.badge.outside {
+  color: var(--warn);
+  font: 700 13px var(--mono);
 }
 .badge.ident {
   width: auto;

@@ -10,8 +10,10 @@ import {
   type SortKey,
   type Tri,
 } from "@/lib/view";
-import { findDuplicates } from "@/lib/duplicates";
+import { findDuplicates, sameLabel } from "@/lib/duplicates";
 import { useAnalysis } from "@/stores/analysis";
+import { useCuration } from "@/stores/curation";
+import { useStage } from "@/stores/stage";
 import { useQuery } from "@/stores/query";
 import { useResults } from "@/stores/results";
 
@@ -22,6 +24,10 @@ export interface FrameGroup {
 }
 
 export type GroupBy = "box" | "frame" | "map";
+/** Copies shown: none, boxes drawn twice on a frame, or near-identical anywhere. */
+export type Copies = "none" | "frame" | "near";
+/** Frames by sign-off: any, still to check (or changed since), or signed off. */
+export type Coverage = "any" | "todo" | "done";
 export const DEFAULT_INSPECTOR_WIDTH = 420;
 export const DEFAULT_STAGE_SHARE = 0.55;
 
@@ -30,12 +36,18 @@ export const useView = defineStore("view", () => {
   const results = useResults();
   const analysis = useAnalysis();
   const query = useQuery();
+  const curation = useCuration();
+  const stage = useStage();
   const verified = ref<Tri>("any");
   const training = ref<Tri>("any");
   /** Only boxes whose neighbors doubt the label. */
   const doubtfulOnly = ref(false);
-  /** Only boxes drawn twice (near-identical boxes on one frame). */
-  const duplicatesOnly = ref(false);
+  /** Show only copies, grouped: drawn twice on a frame, or near-identical. */
+  const copies = ref<Copies>("none");
+  /** Only frames still to sign off, or only signed-off ones. */
+  const coverage = ref<Coverage>("any");
+  /** Only frames with some boxes marked for training and some not. */
+  const partialOnly = ref(false);
   const text = ref("");
   /** Detector confidence range shown (0..1). */
   const confidence = ref<[number, number]>([0, 1]);
@@ -84,7 +96,7 @@ export const useView = defineStore("view", () => {
         sortId.value = "query";
       }
       doubtfulOnly.value = false;
-      duplicatesOnly.value = false;
+      copies.value = "none";
     },
   );
 
@@ -98,17 +110,51 @@ export const useView = defineStore("view", () => {
     listIndex: (l) => query.list?.order[l.uuid] ?? null,
   };
 
-  /** Groups of near-identical boxes on the page, best copy first. */
-  const duplicates = computed(() => findDuplicates(results.list));
-  const duplicateIds = computed(() => new Set(duplicates.value.flat().map((l) => l.uuid)));
-  /** Every copy but the best in each group: what to delete. */
-  const extraCopies = computed(() => duplicates.value.flatMap((g) => g.slice(1).map((l) => l.uuid)));
+  /**
+   * Boxes drawn twice: near-identical boxes on one frame, best copy first.
+   * Every known box counts, so a copy the query didn't return (another
+   * label, say) is found once its frame is loaded whole.
+   */
+  const duplicates = computed(() => {
+    const pageFrames = new Set(results.list.map((l) => l.source_id));
+    return findDuplicates(Object.values(results.items).filter((l) => pageFrames.has(l.source_id)));
+  });
+  /** The groups of copies being shown. */
+  const copyGroups = computed(() =>
+    copies.value === "frame" ? duplicates.value : copies.value === "near" ? curation.nearGroups : [],
+  );
+  /** Each shown copy's group (numbered from 1) and whether it is the one to keep. */
+  const copyOf = computed(() => {
+    const map = new Map<string, { n: number; best: boolean }>();
+    copyGroups.value.forEach((g, i) => g.forEach((l, j) => map.set(l.uuid, { n: i + 1, best: j === 0 })));
+    return map;
+  });
+  /** Groups whose copies disagree on the label: settle the name first. */
+  const conflicts = computed(() => copyGroups.value.filter((g) => !sameLabel(g)));
+  /** Every copy but the best in each same-label group: what to delete. */
+  const extraCopies = computed(() =>
+    copyGroups.value.filter(sameLabel).flatMap((g) => g.slice(1).map((l) => l.uuid)),
+  );
+
+  /** Frames shown by sign-off and training state (memoized per pass). */
+  function frameFilter(): ((sourceId: string) => boolean) | null {
+    if (coverage.value === "any" && !partialOnly.value) return null;
+    const memo = new Map<string, boolean>();
+    return (sourceId) => {
+      let keep = memo.get(sourceId);
+      if (keep === undefined) {
+        const state = curation.status(sourceId).state;
+        keep =
+          (coverage.value === "any" || (coverage.value === "done") === (state === "done")) &&
+          (!partialOnly.value || curation.training(sourceId) === "partial");
+        memo.set(sourceId, keep);
+      }
+      return keep;
+    };
+  }
 
   const filtered = computed(() => {
-    let only: ReadonlySet<string> | null = doubtfulOnly.value ? analysis.doubtful : null;
-    if (duplicatesOnly.value) {
-      only = only ? new Set([...only].filter((u) => duplicateIds.value.has(u))) : duplicateIds.value;
-    }
+    const only: ReadonlySet<string> | null = doubtfulOnly.value ? analysis.doubtful : null;
     const f = {
       verified: verified.value,
       training: training.value,
@@ -116,13 +162,19 @@ export const useView = defineStore("view", () => {
       only,
       confidence: confidence.value,
     };
-    return results.list.filter((l) => matchesFilters(l, f));
+    const frameOk = frameFilter();
+    // Copies come grouped, and may include boxes from outside the page.
+    const base = copies.value === "none" ? results.list : copyGroups.value.flat();
+    return base.filter((l) => matchesFilters(l, f) && (!frameOk || frameOk(l.source_id)));
   });
   const sortKeys = computed<SortKey[]>(() => [
     { id: sortId.value, descending: descending.value },
     ...(thenId.value ? [{ id: thenId.value, descending: thenDescending.value }] : []),
   ]);
-  const visible = computed(() => sortLocalizations(filtered.value, sortKeys.value, false, ctx));
+  // Copies stay grouped, best first, whatever the sort.
+  const visible = computed(() =>
+    copies.value === "none" ? sortLocalizations(filtered.value, sortKeys.value, false, ctx) : filtered.value,
+  );
   const visibleIds = computed(() => visible.value.map((l) => l.uuid));
 
   // Sorting by an image measurement measures what is shown.
@@ -151,7 +203,9 @@ export const useView = defineStore("view", () => {
       verified.value !== "any" ||
       training.value !== "any" ||
       doubtfulOnly.value ||
-      duplicatesOnly.value ||
+      copies.value !== "none" ||
+      coverage.value !== "any" ||
+      partialOnly.value ||
       confidence.value[0] > 0 ||
       confidence.value[1] < 1 ||
       text.value.trim() !== "",
@@ -161,13 +215,23 @@ export const useView = defineStore("view", () => {
     verified.value = "any";
     training.value = "any";
     doubtfulOnly.value = false;
-    duplicatesOnly.value = false;
+    copies.value = "none";
+    coverage.value = "any";
+    partialOnly.value = false;
     confidence.value = [0, 1];
     text.value = "";
   }
 
+  // Checks on whole frames load every box on the page's frames first.
+  watch(
+    [() => coverage.value !== "any" || partialOnly.value || copies.value === "frame", () => results.resultSet],
+    ([whole]) => {
+      if (whole) stage.ensureMany([...new Set(results.list.map((l) => l.source_id))]);
+    },
+  );
+
   return {
-    verified, training, confidence, doubtfulOnly, duplicatesOnly, duplicates, extraCopies, text, sortId, descending, thenId, thenDescending,
+    verified, training, confidence, doubtfulOnly, copies, coverage, partialOnly, duplicates, copyGroups, copyOf, conflicts, extraCopies, text, sortId, descending, thenId, thenDescending,
     tileSize, inspectorOpen, queryOpen, groupBy, inspectorWidth, stageShare,
     visible, visibleIds, frames, filtering, clearFilters,
   };

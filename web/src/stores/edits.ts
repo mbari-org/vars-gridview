@@ -267,8 +267,7 @@ export const useEdits = defineStore("edits", () => {
     });
   }
 
-  function training(value: boolean) {
-    const uuids = targets();
+  function training(value: boolean, uuids = targets()) {
     if (!uuids.length) return;
     return edit({
       summary: value ? `Marked ${n(uuids.length)} for training` : `Unmarked ${n(uuids.length)}`,

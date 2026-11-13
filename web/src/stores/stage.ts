@@ -9,6 +9,9 @@ import { useResults } from "@/stores/results";
  * Opening a frame loads every box on it from VARS, so the frame is shown
  * as it really is, not only the boxes this page happens to hold.
  */
+// Frames per bulk request; each is one VARS query over their moments.
+const BULK = 400;
+
 export const useStage = defineStore("stage", () => {
   const results = useResults();
   const drawing = ref(false);
@@ -29,9 +32,9 @@ export const useStage = defineStore("stage", () => {
   const without = (set: ReadonlySet<string>, id: string) =>
     new Set([...set].filter((s) => s !== id));
 
-  /** Load all boxes on a frame once per page. */
-  async function ensure(sourceId: string) {
-    if (loaded.value.has(sourceId) || loading.value.has(sourceId)) return;
+  /** Load all boxes on a frame once per page (again when *force*). */
+  async function ensure(sourceId: string, force = false) {
+    if ((loaded.value.has(sourceId) && !force) || loading.value.has(sourceId)) return;
     const resultSet = results.resultSet;
     loading.value = add(loading.value, sourceId);
     try {
@@ -48,11 +51,44 @@ export const useStage = defineStore("stage", () => {
     }
   }
 
+  /** Frames being loaded in bulk, for progress. */
+  const bulk = ref<{ done: number; total: number } | null>(null);
+
+  /**
+   * Load every box on many frames, a few requests in all. Duplicates,
+   * coverage and training checks need whole frames, not the page's share.
+   */
+  async function ensureMany(sourceIds: string[]) {
+    const todo = sourceIds.filter((id) => !loaded.value.has(id) && !loading.value.has(id));
+    if (!todo.length) return;
+    const resultSet = results.resultSet;
+    loading.value = new Set([...loading.value, ...todo]);
+    bulk.value = { done: 0, total: todo.length };
+    try {
+      for (let i = 0; i < todo.length; i += BULK) {
+        const batch = todo.slice(i, i + BULK);
+        try {
+          const found = await api.framesBoxes(batch);
+          if (resultSet !== results.resultSet) return;
+          results.addContext(Object.values(found).flat());
+          loaded.value = new Set([...loaded.value, ...Object.keys(found)]);
+        } catch {
+          if (resultSet === results.resultSet) failed.value = new Set([...failed.value, ...batch]);
+        }
+        bulk.value = { done: Math.min(i + BULK, todo.length), total: todo.length };
+      }
+    } finally {
+      const gone = new Set(todo);
+      loading.value = new Set([...loading.value].filter((id) => !gone.has(id)));
+      bulk.value = null;
+    }
+  }
+
   function reset() {
     drawing.value = false;
     loaded.value = new Set();
     failed.value = new Set();
   }
 
-  return { drawing, loaded, loading, failed, ensure, reset };
+  return { drawing, loaded, loading, failed, bulk, ensure, ensureMany, reset };
 });

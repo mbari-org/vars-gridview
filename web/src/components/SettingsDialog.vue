@@ -101,6 +101,10 @@ function moveFavorite(i: number, by: -1 | 1) {
                 <span>Boxes a description or example search returns <strong>{{ prefs.searchLimit }}</strong></span>
                 <input v-model.number="prefs.searchLimit" type="range" min="50" max="5000" step="50" />
               </label>
+              <label>
+                <span>Similarity at which boxes count as copies (Find copies) <strong>{{ Math.round(prefs.duplicateThreshold * 100) }}%</strong></span>
+                <input v-model.number="prefs.duplicateThreshold" type="range" min="0.8" max="0.99" step="0.01" />
+              </label>
             </section>
             <p class="faint note">
               Label checks read labels from the vector database, which can lag VARS by a little.
@@ -135,6 +139,13 @@ function moveFavorite(i: number, by: -1 | 1) {
               <p v-else class="faint">
                 None yet. In the label palette (L), star a concept to make it a favorite.
               </p>
+            </section>
+            <section>
+              <h3>Going box by box</h3>
+              <label class="check">
+                <input v-model="prefs.advance" type="checkbox" />
+                After V, T, A or 1-9 on a single box, move to the next box
+              </label>
             </section>
             <section>
               <h3>When a delete leaves observations with no boxes</h3>
@@ -366,5 +377,11 @@ code {
 }
 .spacer {
   flex: 1;
+}
+.check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-dim);
 }
 </style>

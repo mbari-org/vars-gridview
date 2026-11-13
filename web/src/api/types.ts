@@ -199,3 +199,24 @@ export interface QueryLibraryInfo {
   saved: StoredQuery[];
   recent: StoredQuery[];
 }
+
+/** Someone checked that every object on a frame is boxed. */
+export interface SignOff {
+  moments: string[];
+  username: string;
+  signed_at: string;
+  /** The boxes on the frame when it was signed off. */
+  boxes: string[];
+}
+
+export interface DuplicatePair {
+  a: string;
+  b: string;
+  score: number;
+}
+
+export interface DuplicatesResult {
+  pairs: DuplicatePair[];
+  /** Copies found outside what was loaded. */
+  boxes: Localization[];
+}

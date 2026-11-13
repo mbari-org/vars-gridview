@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { copyText } from "@/lib/browser";
+import FrameCheck from "@/components/FrameCheck.vue";
 import FrameView from "@/components/FrameView.vue";
 import ObservationPanel from "@/components/ObservationPanel.vue";
 import SuggestionPanel from "@/components/SuggestionPanel.vue";
@@ -259,6 +260,7 @@ function reset(axis: Axis) {
         </div>
       </header>
 
+      <FrameCheck :source-id="anchor.source_id" />
       <div class="stage" :style="{ height: `${stageHeight}px` }">
         <FrameView :anchor="anchor" :active="loc" :boxes="siblings" />
       </div>

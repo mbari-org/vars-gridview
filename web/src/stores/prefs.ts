@@ -21,6 +21,10 @@ const DEFAULTS = {
   neighbors: 25,
   /** Share of the vote a suggestion needs. */
   threshold: 0.6,
+  /** Similarity at which two crops count as copies of one picture. */
+  duplicateThreshold: 0.95,
+  /** After acting on a single box from the keyboard, move to the next one. */
+  advance: false,
   /** Boxes a description or example search returns. */
   searchLimit: 500,
   /** Tile label size in px. */

@@ -4,6 +4,7 @@ import { frameUrl } from "@/api/client";
 import Icon from "@/components/Icon.vue";
 import { conceptColor } from "@/lib/color";
 import { formatTimestamp, labelOf, plural } from "@/lib/labels";
+import { useCuration } from "@/stores/curation";
 import { usePrefs } from "@/stores/prefs";
 import type { FrameGroup } from "@/stores/view";
 
@@ -16,6 +17,9 @@ const props = defineProps<{
 }>();
 
 const prefsStore = usePrefs();
+const curation = useCuration();
+const coverage = computed(() => curation.status(props.group.sourceId));
+const partial = computed(() => curation.training(props.group.sourceId) === "partial");
 const thumb = ref<Thumb | null>(null);
 const failed = ref(false);
 
@@ -122,6 +126,21 @@ function loadThumb(sourceId: string, max: number, fx: string): Promise<Thumb> {
     <div v-else class="placeholder loading" />
 
     <div class="count">{{ group.boxes.length }}</div>
+    <div class="marks">
+      <span
+        v-if="coverage.state !== 'open'"
+        class="mark"
+        :class="coverage.state"
+        :title="coverage.state === 'done'
+          ? `Signed off by ${coverage.signoff?.username}: every object is boxed`
+          : 'Boxes changed since it was signed off'"
+      >
+        <Icon name="signed" :size="13" />
+      </span>
+      <span v-if="partial" class="mark changed" title="Some boxes here are marked for training and some are not">
+        <Icon name="train" :size="13" />
+      </span>
+    </div>
     <div class="footer">
       <span class="dots">
         <span
@@ -198,6 +217,27 @@ rect.on {
   font-size: 12px;
   font-weight: 600;
   text-align: center;
+}
+.marks {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  display: flex;
+  gap: 4px;
+}
+.mark {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  background: rgba(4, 8, 10, 0.8);
+}
+.mark.done {
+  color: var(--verified);
+}
+.mark.changed {
+  color: var(--warn);
 }
 .footer {
   position: absolute;

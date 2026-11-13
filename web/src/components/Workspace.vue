@@ -19,6 +19,7 @@ import { useEdits } from "@/stores/edits";
 import { useQuery } from "@/stores/query";
 import { useLibrary } from "@/stores/library";
 import { openLinkedQuery } from "@/composables/queryFiles";
+import { reopenStage, signOffStage } from "@/composables/coverage";
 import { useResults } from "@/stores/results";
 import { useSelection } from "@/stores/selection";
 import { useView } from "@/stores/view";
@@ -38,6 +39,18 @@ async function sortBySimilarity() {
     view.sortId = "similarity";
     view.descending = true;
   }
+}
+
+/**
+ * With "advance" on, a keyboard action on a single box moves to the next
+ * shown box, so triage goes box by box without reaching for the arrows.
+ */
+function advancing(act: () => unknown) {
+  const ids = view.visibleIds;
+  const current = selection.count === 1 ? selection.ordered[0] : null;
+  const next = prefs.advance && current ? ids[ids.indexOf(current) + 1] : undefined;
+  act();
+  if (next) selection.click(next);
 }
 
 function onKey(event: KeyboardEvent) {
@@ -83,11 +96,16 @@ function onKey(event: KeyboardEvent) {
       case "l":
         return has && ((edits.dialog = { kind: "label" }), true);
       case "v":
-        return has && (edits.verify(!shift), true);
+        return has && (advancing(() => edits.verify(!shift)), true);
       case "t":
-        return has && (edits.training(!shift), true);
+        return has && (advancing(() => edits.training(!shift)), true);
       case "a":
-        return has && !shift && (edits.verifyAndTrain(), true);
+        return has && !shift && (advancing(() => edits.verifyAndTrain()), true);
+      case "e":
+        if (!selection.focused) return false;
+        if (shift) reopenStage();
+        else signOffStage();
+        return true;
       case "Delete":
       case "Backspace":
         return has && (edits.askDelete(), true);
@@ -116,7 +134,7 @@ function onKey(event: KeyboardEvent) {
       case "1": case "2": case "3": case "4": case "5": case "6": case "7": case "8": case "9": {
         const favorite = prefs.favorites[Number(letter) - 1];
         if (!has || !favorite) return false;
-        edits.label(favorite.concept, favorite.part);
+        advancing(() => edits.label(favorite.concept, favorite.part));
         return true;
       }
       case "j":

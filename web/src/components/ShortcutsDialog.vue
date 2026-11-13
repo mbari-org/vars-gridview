@@ -26,6 +26,7 @@ const groups: [string, [string, string][]][] = [
     ["Del", "Delete"],
     ["1-9", "Apply a favorite label"],
     ["N", "Link as one individual (identity reference)"],
+    ["E / Shift+E", "Sign off the frame (all boxed) and go on / reopen"],
     ["Right-click", "Actions for what's under the pointer"],
     [`${MOD}+Z`, "Undo"],
     [`${MOD}+Shift+Z / ${MOD}+Y`, "Redo"],
