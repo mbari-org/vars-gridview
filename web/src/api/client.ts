@@ -169,9 +169,14 @@ export const api = {
   frameBoxes: (sourceId: string) => request<Localization[]>("GET", `/sources/${sourceId}/boxes`),
   framesBoxes: (sourceIds: string[]) =>
     request<Record<string, Localization[]>>("POST", "/frames/boxes", { source_ids: sourceIds }),
-  signOffs: (moments: string[]) => request<Record<string, SignOff>>("POST", "/coverage/lookup", { moments }),
-  signOff: (sourceId: string) => request<SignOff>("PUT", `/coverage/frames/${sourceId}`),
-  reopen: (sourceId: string) => request<void>("DELETE", `/coverage/frames/${sourceId}`),
+  signOffs: (moments: string[]) => request<Record<string, SignOff[]>>("POST", "/coverage/lookup", { moments }),
+  signOff: (sourceId: string, concepts: string[]) =>
+    request<SignOff[]>("PUT", `/coverage/frames/${sourceId}`, { concepts }),
+  reopen: (sourceId: string, concepts: string[]) =>
+    request<void>(
+      "DELETE",
+      `/coverage/frames/${sourceId}?${new URLSearchParams(concepts.map((c) => ["concept", c]))}`,
+    ),
   create: (sourceId: string, box: Box, concept: string, part: string | null) =>
     request<MutationResult>("POST", "/localizations", { source_id: sourceId, box, concept, part }),
   repairSkipped: (uuids: string[]) =>

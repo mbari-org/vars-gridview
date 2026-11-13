@@ -39,17 +39,28 @@ def test_boxes_on_several_frames_in_one_request(world) -> None:
     assert sorted(b["uuid"] for b in frames[a["source_id"]]) == [A, B]
 
 
-def test_sign_off_records_every_box_on_the_frame_for_everyone(world) -> None:
+def _sign(client, source_id: str, *concepts: str):
+    return client.put(
+        f"/api/coverage/frames/{source_id}",
+        json={"concepts": list(concepts)},
+        headers=HEADERS,
+    )
+
+
+def test_sign_off_records_the_class_boxes_for_everyone(world) -> None:
     client = _signed_in(world)
     (a,) = _query(client, limit=1)["localizations"]  # B is on the frame too
+    moment = a["imaged_moment_uuid"]
 
-    response = client.put(f"/api/coverage/frames/{a['source_id']}", headers=HEADERS)
+    response = _sign(client, a["source_id"], "Aegina", "Nanomia")
 
     assert response.status_code == 200, response.text
-    signoff = response.json()
-    assert signoff["username"] == "kevin"
-    assert sorted(signoff["boxes"]) == [A, B]
-    assert signoff["moments"] == [a["imaged_moment_uuid"]]
+    aegina, nanomia = response.json()
+    assert (aegina["concept"], aegina["username"]) == ("Aegina", "kevin")
+    assert sorted(aegina["boxes"]) == [A, B]
+    assert aegina["moments"] == [moment]
+    # Checked and absent: a negative.
+    assert (nanomia["concept"], nanomia["boxes"]) == ("Nanomia", [])
 
     other = TestClient(client.app)  # another person, same server
     other.post(
@@ -57,47 +68,80 @@ def test_sign_off_records_every_box_on_the_frame_for_everyone(world) -> None:
         json={"username": "brian", "password": "secret"},
         headers=HEADERS,
     )
-    found = _post(other, "/api/coverage/lookup", {"moments": [a["imaged_moment_uuid"]]})
-    assert found[a["imaged_moment_uuid"]]["username"] == "kevin"
+    found = _post(other, "/api/coverage/lookup", {"moments": [moment]})
+    assert [s["concept"] for s in found[moment]] == ["Aegina", "Nanomia"]
 
     export = client.get("/api/coverage/export")
     assert export.status_code == 200
-    header, line = export.text.strip().split("\n")
-    assert header.startswith("imaged_moment_uuid\t")
-    assert line.split("\t")[0] == a["imaged_moment_uuid"]
-    assert line.split("\t")[3] == f"{A},{B}"
+    header, *lines = export.text.rstrip("\n").split("\n")
+    assert header.split("\t") == [
+        "imaged_moment_uuid",
+        "concept",
+        "status",
+        "signed_off_by",
+        "signed_off_at",
+        "association_uuids",
+    ]
+    rows = {line.split("\t")[1]: line.split("\t") for line in lines}
+    assert rows["Aegina"][0] == moment
+    assert rows["Aegina"][2] == "exhaustive"
+    assert rows["Aegina"][5] == f"{A},{B}"
+    assert rows["Nanomia"][2] == "negative"
+    assert rows["Nanomia"][5] == ""
 
 
-def test_reopen_removes_the_sign_off(world) -> None:
+def test_sign_off_takes_exact_concepts_only(world) -> None:
     client = _signed_in(world)
     (a,) = _query(client, limit=1)["localizations"]
-    client.put(f"/api/coverage/frames/{a['source_id']}", headers=HEADERS)
 
-    response = client.delete(f"/api/coverage/frames/{a['source_id']}", headers=HEADERS)
+    response = _sign(client, a["source_id"], "aegina")
 
-    assert response.status_code == 204
+    assert response.status_code == 422
     assert (
         _post(client, "/api/coverage/lookup", {"moments": [a["imaged_moment_uuid"]]})
         == {}
     )
 
 
+def test_reopen_removes_only_the_named_classes(world) -> None:
+    client = _signed_in(world)
+    (a,) = _query(client, limit=1)["localizations"]
+    _sign(client, a["source_id"], "Aegina", "Nanomia")
+
+    response = client.delete(
+        f"/api/coverage/frames/{a['source_id']}",
+        params={"concept": ["Nanomia"]},
+        headers=HEADERS,
+    )
+
+    assert response.status_code == 204
+    found = _post(
+        client, "/api/coverage/lookup", {"moments": [a["imaged_moment_uuid"]]}
+    )
+    assert [s["concept"] for s in found[a["imaged_moment_uuid"]]] == ["Aegina"]
+
+
 def test_sign_off_of_an_unknown_frame_404(world) -> None:
     client = _signed_in(world)
-    assert client.put("/api/coverage/frames/nope", headers=HEADERS).status_code == 404
+    assert _sign(client, "nope", "Aegina").status_code == 404
 
 
-def test_coverage_store_replaces_a_sign_off() -> None:
+def test_coverage_store_replaces_a_sign_off_per_class() -> None:
     coverage = Coverage(UserData(None))
-    coverage.sign(["m1", "m2"], ["b2", "b1"], "kevin")
-    coverage.sign(["m1"], ["b1"], "brian")
+    coverage.sign(["m1", "m2"], "Aegina", ["b2", "b1"], "kevin")
+    coverage.sign(["m1"], "Nanomia", [], "kevin")
+    coverage.sign(["m1"], "Aegina", ["b1"], "brian")
 
     found = coverage.lookup(["m1", "m2", "m3"])
 
     assert set(found) == {"m1", "m2"}
-    assert found["m1"].username == "brian"
-    assert found["m2"].boxes == ["b1", "b2"]
-    assert len(coverage.all()) == 2
+    assert [(s.concept, s.username) for s in found["m1"]] == [
+        ("Aegina", "brian"),
+        ("Nanomia", "kevin"),
+    ]
+    assert found["m1"][1].negative
+    assert found["m2"][0].boxes == ["b1", "b2"]
+    assert len(coverage.all()) == 3
 
 
 def test_near_duplicates_come_from_anywhere_in_vars(world) -> None:

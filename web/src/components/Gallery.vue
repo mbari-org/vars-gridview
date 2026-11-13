@@ -13,7 +13,7 @@ import { SORT_OPTIONS, type Tri } from "@/lib/view";
 import ConfidenceFilter from "@/components/ConfidenceFilter.vue";
 import EmbeddingMap from "@/components/EmbeddingMap.vue";
 import { useAnalysis } from "@/stores/analysis";
-import { useCuration } from "@/stores/curation";
+import { listed, useCuration } from "@/stores/curation";
 import { useStage } from "@/stores/stage";
 import { useIdentity } from "@/stores/identity";
 import { useMenu } from "@/stores/menu";
@@ -112,6 +112,11 @@ function toggleCopies(kind: "frame" | "near") {
 }
 
 /** Frames on the page by sign-off and training state. */
+const coverageTitle = computed(() =>
+  curation.classes.length
+    ? `Frames checked for ${curation.classes.join(", ")}: every one boxed, or none there (E on a frame)`
+    : "Choose the classes you are checking on the stage, above the frame",
+);
 const frameCounts = computed(() => {
   let done = 0;
   let partial = 0;
@@ -239,18 +244,20 @@ function onSortChange() {
           </button>
         </div>
         <div class="segmented tri" role="group" aria-label="Frames by sign-off">
-          <span class="caption" title="Frames signed off as having every object boxed (E on a frame)">Coverage</span>
+          <span class="caption" :title="coverageTitle">Coverage</span>
           <button :class="{ on: view.coverage === 'any' }" @click="view.coverage = 'any'">Any</button>
           <button
             :class="{ on: view.coverage === 'todo' }"
-            title="Frames not signed off yet, or changed since"
+            :disabled="!curation.classes.length"
+            :title="curation.classes.length ? 'Frames not signed off yet for these classes, or changed since' : coverageTitle"
             @click="view.coverage = 'todo'"
           >
             To do<span class="n">{{ frameCounts.todo }}</span>
           </button>
           <button
             :class="{ on: view.coverage === 'done' }"
-            title="Frames signed off: every object on them is boxed"
+            :disabled="!curation.classes.length"
+            :title="curation.classes.length ? 'Frames signed off for these classes' : coverageTitle"
             @click="view.coverage = 'done'"
           >
             Done<span class="n">{{ frameCounts.done }}</span>
@@ -440,8 +447,8 @@ function onSortChange() {
     </div>
     <div v-if="view.coverage === 'todo' && frameCounts.todo" class="filterbar">
       <Icon name="signed" :size="14" />
-      {{ plural(frameCounts.todo, "frame") }} of {{ frameCounts.total }} to sign off. Box everything on a frame, then press
-      <kbd>E</kbd> to sign it off and move on.
+      {{ plural(frameCounts.todo, "frame") }} of {{ frameCounts.total }} to sign off for {{ listed(curation.classes) }}.
+      Box every one on a frame, then press <kbd>E</kbd> to sign it off and move on.
     </div>
     <div v-if="results.hasQueried && view.filtering" class="filterbar">
       Showing {{ plural(view.visible.length, "box", "boxes") }} of {{ results.list.length.toLocaleString() }} on this page

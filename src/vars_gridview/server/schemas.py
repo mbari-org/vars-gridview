@@ -208,10 +208,18 @@ class CoverageLookup(BaseModel):
     moments: list[UUID] = Field(max_length=50000)
 
 
+class SignOffRequest(BaseModel):
+    """Concepts checked on a frame, each matched exactly."""
+
+    concepts: list[str] = Field(min_length=1, max_length=200)
+
+
 class SignOffInfo(BaseModel):
-    """Someone checked that every object on a frame is boxed."""
+    """Someone checked a frame for one concept: every object of it is boxed,
+    or none is there when *boxes* is empty."""
 
     moments: list[UUID]
+    concept: str
     username: str
     signed_at: str
     boxes: list[UUID]
@@ -445,6 +453,7 @@ __all__ = [
     "SelectionRequest",
     "SessionInfo",
     "SignOffInfo",
+    "SignOffRequest",
     "SimilarityRequest",
     "SkippedBox",
     "StoredQueryInfo",

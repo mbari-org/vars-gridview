@@ -11,10 +11,15 @@ else's work). Most of us sit in all three.
 These are the practices the workflows below serve. They come from how
 detectors and classifiers fail when the data is wrong, not from taste.
 
-1. **Complete coverage.** A detector learns that anything unboxed on a
-   training frame is background. One missed animal on a frame teaches the
-   model to miss it. Every frame used for training needs every object on it
-   boxed, and someone has to say so.
+1. **Complete coverage, per class.** A detector learns that anything
+   unboxed on a training frame is background. One missed animal on a frame
+   teaches the model to miss it. "Every object is boxed" only means
+   something for a list of classes, and that list changes, so coverage is
+   recorded per frame and per class, as LVIS does: *exhaustive* (every
+   object of the class is boxed), *negative* (checked, none there), or
+   *unknown* (not checked; training should not treat the frame as
+   background for that class). Classes are exact concepts: the taxonomy
+   changes, so a sign-off for a genus says nothing about its species.
 2. **Whole frames, not single boxes.** Training on some boxes of a frame and
    not others is the same mistake as a missing box. Training flags should
    agree across a frame.
@@ -55,18 +60,28 @@ detectors and classifiers fail when the data is wrong, not from taste.
 - *As a curator, I pull the frames whose boxes are marked for training and
   walk them one at a time, drawing whatever is missing.* Frame view (G), J/K,
   B to draw. **Missing:** nothing recorded that a frame had been checked, so
-  work could not be split, resumed or trusted. **Done:** *Frame sign-off*
-  (E): "every object on this frame is boxed", kept by GridView for everyone,
-  with who and when, and the boxes there at the time. A frame whose boxes
-  change afterward shows as changed, not complete. E signs off and moves to
-  the next frame; Shift+E reopens.
+  work could not be split, resumed or trusted. **Done:** *Class sign-off*
+  (E). The stage lists the classes being checked (a query's concept filter
+  fills them in; add or remove others there). E records, for each class,
+  that every object of it on the frame is boxed, or that none is there,
+  kept by GridView for everyone with who and when and the class's boxes at
+  the time. A class whose boxes change afterward (a box added, deleted or
+  relabeled into or out of it) shows as changed, not complete; boxes of
+  other classes don't matter to it. E signs off and moves to the next
+  frame; Shift+E reopens. Classes signed off on the frame but not being
+  checked are listed as *also checked*.
+- *Checking for a class can mean finding none.* **Done:** a sign-off with
+  no boxes of the class is a negative: the class was looked for and is
+  absent. Negatives matter as much as boxes for a detector.
 - *I want to know how far along a set is.* **Done:** the Coverage filter
-  counts the page's frames still to do and done, and shows only one or the
-  other. Frame tiles carry a shield: green when signed off, amber when the
-  boxes changed since.
-- *ML pipelines need the list of complete frames.* **Done:**
-  `GET /api/coverage/export` returns every sign-off as TSV (imaged moment,
-  who, when, box UUIDs).
+  counts the page's frames still to do and done for the classes being
+  checked, and shows only one or the other. Frame tiles carry a shield:
+  green when signed off for them all, amber when some changed since.
+- *ML pipelines need the coverage.* **Done:** `GET /api/coverage/export`
+  returns every sign-off as TSV: imaged moment, concept, `exhaustive` or
+  `negative`, who, when, box UUIDs. A frame and concept not listed is
+  unknown. Pipelines map concepts to their own classes; GridView doesn't
+  resolve the taxonomy for them.
 - *A frame should be all in training or not at all.* **Missing:** nothing
   showed a frame with some boxes marked for training and others not.
   **Done:** frames like that are flagged on the stage and in frame tiles,
@@ -125,10 +140,11 @@ Ranked by what they would save.
    them as a different frame. Finding them needs a time-window query per
    frame; merging them needs moving observations between moments in VARS.
 3. **Coverage in queries.** Sign-offs filter the loaded page. A query filter
-   ("frames not yet signed off") would let a coverage campaign page through
-   the archive without loading finished frames.
-4. **Background frames.** Frames with nothing on them are useful negatives,
-   but VARS has no box to hang them on. Sign-off with zero boxes would need
-   the frame to come from somewhere other than a box query.
+   ("frames not yet signed off for Nanomia bijuga") would let a coverage
+   campaign page through the archive without loading finished frames.
+4. **Background frames.** Negatives cover frames that have some box on
+   them. Frames with nothing on them at all have no box for a query to
+   find; signing those off needs frames to come from somewhere other than a
+   box query (a video and time, or an image reference).
 5. **Class balance.** Counts of training boxes per concept across the
    archive (not just the page), to see what is over- and under-represented.

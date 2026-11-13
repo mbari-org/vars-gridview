@@ -70,6 +70,7 @@ from vars_gridview.server.schemas import (
     SelectionRequest,
     SessionInfo,
     SignOffInfo,
+    SignOffRequest,
     SimilarityRequest,
     Suggestion,
     TrainingRequest,
@@ -541,7 +542,7 @@ def create_app(
         """Every box on several frames at once; unknown frames are left out."""
         return _upstream(frames_boxes, session, body.source_ids)
 
-    # Coverage: frames signed off as fully boxed, shared by everyone.
+    # Coverage: frames checked per class (LVIS style), shared by everyone.
 
     def signoff_info(signoff: SignOff) -> SignOffInfo:
         return SignOffInfo(**asdict(signoff))
@@ -549,43 +550,80 @@ def create_app(
     @api.post("/coverage/lookup")
     def coverage_lookup(
         body: CoverageLookup, session: Session
-    ) -> dict[str, SignOffInfo]:
+    ) -> dict[str, list[SignOffInfo]]:
         found = coverage.lookup([str(m) for m in body.moments])
-        return {m: signoff_info(s) for m, s in found.items()}
+        return {m: [signoff_info(s) for s in found[m]] for m in found}
 
     @api.put("/coverage/frames/{source_id}")
-    def sign_off(source_id: str, session: Session) -> SignOffInfo:
-        """Every object on this frame is boxed: record it, with the boxes VARS
-        has on the frame now (loaded fresh, not taken from the client)."""
+    def sign_off(
+        source_id: str, body: SignOffRequest, session: Session
+    ) -> list[SignOffInfo]:
+        """Every object of each concept on this frame is boxed (or there is
+        none): record it, with the frame's boxes of the concept as VARS has
+        them now (loaded fresh, not taken from the client)."""
+        concepts = sorted(set(body.concepts))
+        known = _upstream(session.services.knowledge_base.get_concepts)
+        unknown = [c for c in concepts if c not in known]
+        if unknown:
+            raise HTTPException(422, f"Not in the knowledge base: {', '.join(unknown)}")
         boxes = _upstream(frame_boxes, session, source_id)
         if boxes is None:
             raise HTTPException(404, "Unknown frame; run the query again")
-        moments = {str(b.imaged_moment_uuid) for b in boxes} | {
+        moments = sorted(frame_moments(session, source_id, boxes))
+        return [
+            signoff_info(
+                coverage.sign(
+                    moments,
+                    concept,
+                    [str(b.uuid) for b in boxes if b.concept == concept],
+                    session.username,
+                )
+            )
+            for concept in concepts
+        ]
+
+    @api.delete("/coverage/frames/{source_id}", status_code=204)
+    def reopen(
+        source_id: str,
+        session: Session,
+        concept: Annotated[list[str], Query(min_length=1)],
+    ) -> None:
+        if not session.registry.on_source(source_id):
+            raise HTTPException(404, "Unknown frame; run the query again")
+        coverage.reopen(sorted(frame_moments(session, source_id)), concept)
+
+    def frame_moments(
+        session: UserSession, source_id: str, boxes: list[Localization] | None = None
+    ) -> set[str]:
+        return {str(b.imaged_moment_uuid) for b in boxes or []} | {
             str(r.association.observation.imaged_moment_uuid)
             for r in session.registry.on_source(source_id)
         }
-        signoff = coverage.sign(
-            sorted(moments), [str(b.uuid) for b in boxes], session.username
-        )
-        return signoff_info(signoff)
-
-    @api.delete("/coverage/frames/{source_id}", status_code=204)
-    def reopen(source_id: str, session: Session) -> None:
-        known = session.registry.on_source(source_id)
-        if not known:
-            raise HTTPException(404, "Unknown frame; run the query again")
-        coverage.reopen(
-            [str(r.association.observation.imaged_moment_uuid) for r in known]
-        )
 
     @api.get("/coverage/export")
     def coverage_export(session: Session) -> Response:
-        """Every sign-off as TSV, for training pipelines to join with VARS."""
-        lines = ["imaged_moment_uuid\tsigned_off_by\tsigned_off_at\tassociation_uuids"]
-        for s in coverage.all():
-            lines.append(
-                "\t".join([s.moments[0], s.username, s.signed_at, ",".join(s.boxes)])
-            )
+        """Every sign-off as TSV, for training pipelines to join with VARS.
+        A frame and concept not listed is unknown, not negative."""
+        header = [
+            "imaged_moment_uuid",
+            "concept",
+            "status",
+            "signed_off_by",
+            "signed_off_at",
+            "association_uuids",
+        ]
+        rows = [
+            [
+                s.moments[0],
+                s.concept,
+                "negative" if s.negative else "exhaustive",
+                s.username,
+                s.signed_at,
+                ",".join(s.boxes),
+            ]
+            for s in coverage.all()
+        ]
+        lines = ["\t".join(r) for r in [header, *rows]]
         return Response(
             "\n".join(lines) + "\n",
             media_type="text/tab-separated-values",

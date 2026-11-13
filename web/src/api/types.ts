@@ -200,12 +200,16 @@ export interface QueryLibraryInfo {
   recent: StoredQuery[];
 }
 
-/** Someone checked that every object on a frame is boxed. */
+/**
+ * Someone checked a frame for one concept: every object of it is boxed, or
+ * none is there when *boxes* is empty.
+ */
 export interface SignOff {
   moments: string[];
+  concept: string;
   username: string;
   signed_at: string;
-  /** The boxes on the frame when it was signed off. */
+  /** The frame's boxes of the concept when it was signed off. */
   boxes: string[];
 }
 

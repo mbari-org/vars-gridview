@@ -1,9 +1,14 @@
-"""Frame sign-offs: someone checked that every object on a frame is boxed.
+"""Class sign-offs: someone checked a frame for one concept.
 
-VARS has no place for a fact about a whole frame, so GridView keeps it,
-shared by everyone. A frame is known by its imaged moments (usually one);
-each sign-off records the boxes on the frame at the time, so a frame whose
-boxes change later can be told apart from one still complete.
+Following LVIS, coverage is per frame and per class. A sign-off for a
+concept says every object of that exact concept on the frame is boxed
+(exhaustive), or, when it records no boxes, that the concept is absent
+(negative). Concepts without a sign-off are unknown for the frame. Concepts
+are matched exactly, never through the taxonomy, since the taxonomy changes.
+
+VARS has no place for this, so GridView keeps it, shared by everyone. A
+frame is known by its imaged moments (usually one); each sign-off records
+the frame's boxes of the concept at the time, so later changes show.
 """
 
 from __future__ import annotations
@@ -15,71 +20,88 @@ from datetime import datetime, timezone
 from vars_gridview.server.userdata import UserData
 
 _SCHEMA = """
-CREATE TABLE IF NOT EXISTS frame_signoffs (
-    moment_uuid TEXT PRIMARY KEY,
+CREATE TABLE IF NOT EXISTS class_signoffs (
+    moment_uuid TEXT NOT NULL,
+    concept TEXT NOT NULL,
     username TEXT NOT NULL,
     signed_at TEXT NOT NULL,
-    boxes TEXT NOT NULL
+    boxes TEXT NOT NULL,
+    PRIMARY KEY (moment_uuid, concept)
 );
 """
+
+_BATCH = 500
 
 
 @dataclass(frozen=True)
 class SignOff:
     moments: list[str]
+    concept: str
     username: str
     signed_at: str
     boxes: list[str] = field(default_factory=list)
 
+    @property
+    def negative(self) -> bool:
+        """Checked, and the concept is not on the frame."""
+        return not self.boxes
+
 
 class Coverage:
-    """Sign-offs by imaged moment, in the server's database."""
+    """Sign-offs by imaged moment and concept, in the server's database."""
 
     def __init__(self, data: UserData) -> None:
         self._data = data
         data.add_schema(_SCHEMA)
 
-    def sign(self, moments: list[str], boxes: list[str], username: str) -> SignOff:
-        """Record that the frame on *moments* holds exactly *boxes*, all of it."""
+    def sign(
+        self,
+        moments: list[str],
+        concept: str,
+        boxes: list[str],
+        username: str,
+    ) -> SignOff:
+        """Record that the frame on *moments* holds exactly *boxes* of *concept*."""
         now = datetime.now(timezone.utc).isoformat(timespec="seconds")
         moments = sorted(set(moments))
         boxes = sorted(set(boxes))
         encoded = json.dumps(boxes)
         with self._data.transaction() as db:
             db.executemany(
-                "INSERT OR REPLACE INTO frame_signoffs VALUES (?, ?, ?, ?)",
-                [(m, username, now, encoded) for m in moments],
+                "INSERT OR REPLACE INTO class_signoffs VALUES (?, ?, ?, ?, ?)",
+                [(m, concept, username, now, encoded) for m in moments],
             )
-        return SignOff(moments, username, now, boxes)
+        return SignOff(moments, concept, username, now, boxes)
 
-    def reopen(self, moments: list[str]) -> None:
+    def reopen(self, moments: list[str], concepts: list[str]) -> None:
         with self._data.transaction() as db:
             db.executemany(
-                "DELETE FROM frame_signoffs WHERE moment_uuid = ?",
-                [(m,) for m in set(moments)],
+                "DELETE FROM class_signoffs WHERE moment_uuid = ? AND concept = ?",
+                [(m, c) for m in set(moments) for c in set(concepts)],
             )
 
-    def lookup(self, moments: list[str]) -> dict[str, SignOff]:
-        """Sign-offs by moment, for those of *moments* that have one."""
-        out: dict[str, SignOff] = {}
+    def lookup(self, moments: list[str]) -> dict[str, list[SignOff]]:
+        """Sign-offs by moment, for those of *moments* that have any."""
+        out: dict[str, list[SignOff]] = {}
         unique = sorted(set(moments))
         with self._data.transaction() as db:
-            for start in range(0, len(unique), 500):
-                batch = unique[start : start + 500]
+            for start in range(0, len(unique), _BATCH):
+                batch = unique[start : start + _BATCH]
                 marks = ",".join("?" * len(batch))
                 rows = db.execute(
-                    f"SELECT * FROM frame_signoffs WHERE moment_uuid IN ({marks})",
+                    f"SELECT * FROM class_signoffs WHERE moment_uuid IN ({marks})"
+                    " ORDER BY concept",
                     batch,
                 ).fetchall()
                 for row in rows:
-                    out[row["moment_uuid"]] = _signoff(row)
+                    out.setdefault(row["moment_uuid"], []).append(_signoff(row))
         return out
 
     def all(self) -> list[SignOff]:
-        """Every sign-off, oldest first, one per moment."""
+        """Every sign-off, oldest first, one per moment and concept."""
         with self._data.transaction() as db:
             rows = db.execute(
-                "SELECT * FROM frame_signoffs ORDER BY signed_at, moment_uuid"
+                "SELECT * FROM class_signoffs ORDER BY signed_at, moment_uuid, concept"
             ).fetchall()
         return [_signoff(r) for r in rows]
 
@@ -87,6 +109,7 @@ class Coverage:
 def _signoff(row) -> SignOff:
     return SignOff(
         [row["moment_uuid"]],
+        row["concept"],
         row["username"],
         row["signed_at"],
         json.loads(row["boxes"]),

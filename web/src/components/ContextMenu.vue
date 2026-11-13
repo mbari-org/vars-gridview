@@ -5,7 +5,7 @@ import { copyText } from "@/lib/browser";
 import { plural } from "@/lib/labels";
 import { reopenStage, signOffStage } from "@/composables/coverage";
 import { useAnalysis } from "@/stores/analysis";
-import { useCuration } from "@/stores/curation";
+import { listed, useCuration } from "@/stores/curation";
 import { useEdits } from "@/stores/edits";
 import { useMenu } from "@/stores/menu";
 import { useQuery } from "@/stores/query";
@@ -159,8 +159,13 @@ onBeforeUnmount(() => {
     <button role="menuitem" @click="run(findCopies)">
       <Icon name="copy" :size="14" /> Find copies across VARS
     </button>
-    <button v-if="frame" role="menuitem" @click="run(() => (frameDone ? reopenStage() : signOffStage(false)))">
-      <Icon name="signed" :size="14" /> {{ frameDone ? "Reopen the frame" : "Sign off the frame: all boxed" }}
+    <button
+      v-if="frame && curation.classes.length"
+      role="menuitem"
+      @click="run(() => (frameDone ? reopenStage() : signOffStage(false)))"
+    >
+      <Icon name="signed" :size="14" />
+      {{ frameDone ? `Reopen ${listed(curation.classes)}` : `Sign off ${listed(curation.classes)}: all boxed` }}
       <kbd>{{ frameDone ? "&#x21E7;E" : "E" }}</kbd>
     </button>
     <button v-if="suggested.count" role="menuitem" @click="run(() => edits.labelEach(suggested.assignments))">

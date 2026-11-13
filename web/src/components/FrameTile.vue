@@ -132,8 +132,8 @@ function loadThumb(sourceId: string, max: number, fx: string): Promise<Thumb> {
         class="mark"
         :class="coverage.state"
         :title="coverage.state === 'done'
-          ? `Signed off by ${coverage.signoff?.username}: every object is boxed`
-          : 'Boxes changed since it was signed off'"
+          ? `Signed off for ${coverage.classes.map((c) => c.concept).join(', ')}`
+          : 'Boxes of a checked class changed since it was signed off'"
       >
         <Icon name="signed" :size="13" />
       </span>

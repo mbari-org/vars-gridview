@@ -2,32 +2,64 @@ import { defineStore } from "pinia";
 import { computed, ref, shallowRef, watch } from "vue";
 import { api } from "@/api/client";
 import type { DuplicatePair, SignOff } from "@/api/types";
-import { frameStatus, trainingState, type FrameStatus, type TrainingState } from "@/lib/coverage";
+import {
+  frameStatus,
+  trainingState,
+  type FrameStatus,
+  type SignOffs,
+  type TrainingState,
+} from "@/lib/coverage";
 import { groupPairs } from "@/lib/duplicates";
 import { plural } from "@/lib/labels";
 import { usePrefs } from "@/stores/prefs";
+import { useQuery } from "@/stores/query";
 import { useResults } from "@/stores/results";
 import { useStage } from "@/stores/stage";
 import { useToasts } from "@/stores/toasts";
 
 /**
- * Training-set curation: frames signed off as fully boxed (kept by the
- * server for everyone), and near-duplicate boxes found across VARS.
+ * Training-set curation: frames checked per class (kept by the server for
+ * everyone), and near-duplicate boxes found across VARS.
  */
 export const useCuration = defineStore("curation", () => {
   const results = useResults();
   const stage = useStage();
   const toasts = useToasts();
+  const query = useQuery();
   const { prefs } = usePrefs();
 
-  /** Sign-offs by imaged moment, for moments of loaded boxes. */
-  const signoffs = shallowRef<Record<string, SignOff>>({});
+  /**
+   * The classes being checked: what E signs off and what the Coverage
+   * filter counts. Exact concepts; a new query's concept filter sets them.
+   */
+  const classes = ref<string[]>([]);
+  let queryClasses = "";
+
+  /** Sign-offs by imaged moment and concept, for moments of loaded boxes. */
+  const signoffs = shallowRef<SignOffs>({});
   /** Frames being signed off or reopened. */
   const busy = shallowRef<ReadonlySet<string>>(new Set());
   let asked = new Set<string>();
   let timer: ReturnType<typeof setTimeout> | undefined;
   /** The last sign-off toast; a walk through frames keeps only the newest. */
   let lastToast: number | null = null;
+
+  function store(found: SignOff[]) {
+    const next: Record<string, Record<string, SignOff>> = { ...signoffs.value };
+    for (const s of found) {
+      for (const m of s.moments) next[m] = { ...next[m], [s.concept]: s };
+    }
+    signoffs.value = next;
+  }
+
+  function forget(moments: string[], concepts: string[]) {
+    const next: Record<string, Record<string, SignOff>> = { ...signoffs.value };
+    for (const m of moments) {
+      if (!next[m]) continue;
+      next[m] = Object.fromEntries(Object.entries(next[m]).filter(([c]) => !concepts.includes(c)));
+    }
+    signoffs.value = next;
+  }
 
   async function lookup() {
     const moments = [...new Set(Object.values(results.items).map((l) => l.imaged_moment_uuid))].filter(
@@ -37,10 +69,8 @@ export const useCuration = defineStore("curation", () => {
     moments.forEach((m) => asked.add(m));
     const resultSet = results.resultSet;
     try {
-      const found = await api.signOffs(moments);
-      if (resultSet === results.resultSet && Object.keys(found).length) {
-        signoffs.value = { ...signoffs.value, ...found };
-      }
+      const found = Object.values(await api.signOffs(moments)).flat();
+      if (resultSet === results.resultSet && found.length) store(found);
     } catch {
       // Unknown status shows as not signed off; asking again on the next page.
       moments.forEach((m) => asked.delete(m));
@@ -53,6 +83,10 @@ export const useCuration = defineStore("curation", () => {
       signoffs.value = {};
       asked = new Set();
       nearPairs.value = [];
+      const named = query.filters.filter((f) => f.kind === "concept").flatMap((f) => f.values);
+      const key = [...new Set(named)].sort().join("\n");
+      if (key && key !== queryClasses) classes.value = key.split("\n");
+      queryClasses = key;
     },
   );
   // New boxes (pages, whole frames, copies) may sit on signed-off frames.
@@ -65,7 +99,7 @@ export const useCuration = defineStore("curation", () => {
   );
 
   function status(sourceId: string): FrameStatus {
-    return frameStatus(results.onSameFrame(sourceId), signoffs.value, stage.loaded.has(sourceId));
+    return frameStatus(results.onSameFrame(sourceId), signoffs.value, classes.value, stage.loaded.has(sourceId));
   }
 
   function training(sourceId: string): TrainingState {
@@ -79,27 +113,20 @@ export const useCuration = defineStore("curation", () => {
     busy.value = next;
   }
 
-  function forget(moments: string[]) {
-    const next = { ...signoffs.value };
-    for (const m of moments) delete next[m];
-    signoffs.value = next;
-  }
-
-  /** Every object on this frame is boxed: say so, for everyone. */
-  async function signOff(sourceId: string, announce = true): Promise<boolean> {
+  /** Each of *concepts* is fully boxed on this frame, or absent: say so, for everyone. */
+  async function signOff(sourceId: string, concepts: string[], announce = true): Promise<boolean> {
+    if (!concepts.length) return false;
     setBusy(sourceId, true);
     try {
-      const signoff = await api.signOff(sourceId);
-      const next = { ...signoffs.value };
-      for (const m of signoff.moments) next[m] = signoff;
-      signoffs.value = next;
+      const found = await api.signOff(sourceId, concepts);
+      store(found);
       // The server read the frame afresh; pick up boxes this page lacks.
-      if (signoff.boxes.some((u) => !results.items[u])) await stage.ensure(sourceId, true);
+      if (found.some((s) => s.boxes.some((u) => !results.items[u]))) await stage.ensure(sourceId, true);
       if (announce) {
         if (lastToast !== null) toasts.dismiss(lastToast);
-        lastToast = toasts.push("success", "Signed off: every object is boxed", `${plural(signoff.boxes.length, "box", "boxes")} on the frame.`, {
+        lastToast = toasts.push("success", `Signed off ${listed(concepts)}`, found.map(describeSignOff).join("; "), {
           label: "Undo",
-          run: () => reopen(sourceId, false),
+          run: () => reopen(sourceId, concepts, false),
         });
       }
       return true;
@@ -111,16 +138,17 @@ export const useCuration = defineStore("curation", () => {
     }
   }
 
-  async function reopen(sourceId: string, announce = true): Promise<boolean> {
+  async function reopen(sourceId: string, concepts: string[], announce = true): Promise<boolean> {
+    if (!concepts.length) return false;
     const moments = [...new Set(results.onSameFrame(sourceId).map((l) => l.imaged_moment_uuid))];
     setBusy(sourceId, true);
     try {
-      await api.reopen(sourceId);
-      forget(moments);
+      await api.reopen(sourceId, concepts);
+      forget(moments, concepts);
       if (announce) {
-        toasts.push("info", "Frame reopened", "It is no longer signed off.", {
+        toasts.push("info", `Reopened ${listed(concepts)}`, "No longer signed off on this frame.", {
           label: "Undo",
-          run: () => signOff(sourceId, false),
+          run: () => signOff(sourceId, concepts, false),
         });
       }
       return true;
@@ -164,5 +192,15 @@ export const useCuration = defineStore("curation", () => {
     nearPairs.value = [];
   }
 
-  return { signoffs, busy, status, training, signOff, reopen, nearPairs, nearGroups, searching, findNear, clearNear };
+  return { classes, signoffs, busy, status, training, signOff, reopen, nearPairs, nearGroups, searching, findNear, clearNear };
 });
+
+/** "Nanomia", "Nanomia and Aegina", "3 classes". */
+export function listed(concepts: readonly string[]): string {
+  if (concepts.length <= 2) return concepts.join(" and ");
+  return `${concepts.length} classes`;
+}
+
+export function describeSignOff(s: SignOff): string {
+  return s.boxes.length ? `${s.concept}: ${plural(s.boxes.length, "box", "boxes")}` : `${s.concept}: none here`;
+}
