@@ -8,6 +8,7 @@ import QueryPanel from "@/components/QueryPanel.vue";
 import ShortcutsDialog from "@/components/ShortcutsDialog.vue";
 import ContextMenu from "@/components/ContextMenu.vue";
 import IdentityDialog from "@/components/IdentityDialog.vue";
+import ActivityDialog from "@/components/ActivityDialog.vue";
 import SettingsDialog from "@/components/SettingsDialog.vue";
 import SkippedDialog from "@/components/SkippedDialog.vue";
 import Toasts from "@/components/Toasts.vue";
@@ -192,6 +193,7 @@ onBeforeUnmount(() => {
     <SkippedDialog v-if="edits.dialog?.kind === 'skipped'" />
     <SettingsDialog v-if="edits.dialog?.kind === 'settings'" />
     <IdentityDialog v-if="edits.dialog?.kind === 'identity'" />
+    <ActivityDialog v-if="edits.dialog?.kind === 'activity'" />
     <ContextMenu />
     <Toasts />
   </div>

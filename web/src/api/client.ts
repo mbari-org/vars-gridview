@@ -1,4 +1,5 @@
 import type {
+  ActivityPage,
   Box,
   Constraint,
   DiveIdentities,
@@ -114,6 +115,14 @@ export const api = {
     request<MutationResult>("POST", "/localizations/identity", { uuids, value, new: isNew }),
   setPopulation: (uuids: string[], value: string | null) =>
     request<MutationResult>("POST", "/localizations/population", { uuids, value }),
+  activity: (filter: { username?: string; action?: string[]; since?: string; limit?: number }) => {
+    const params = new URLSearchParams();
+    if (filter.username) params.set("username", filter.username);
+    for (const a of filter.action ?? []) params.append("action", a);
+    if (filter.since) params.set("since", filter.since);
+    if (filter.limit) params.set("limit", String(filter.limit));
+    return request<ActivityPage>("GET", `/activity?${params}`);
+  },
   metrics: (uuids: string[]) =>
     request<Record<string, Record<string, number>>>("POST", "/metrics", { uuids }),
   vectorStatus: () => request<VectorStatus>("GET", "/vectors/status"),

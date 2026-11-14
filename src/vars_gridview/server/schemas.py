@@ -213,6 +213,23 @@ class CoverageLookup(BaseModel):
     moments: list[UUID] = Field(max_length=50000)
 
 
+class ActivityEntry(BaseModel):
+    """One change someone made, and the boxes it touched."""
+
+    id: int
+    at: str
+    username: str
+    action: str
+    detail: str
+    boxes: list[UUID]
+
+
+class ActivityPage(BaseModel):
+    entries: list[ActivityEntry]
+    # Everyone with an entry, for choosing whose work to see.
+    users: list[str]
+
+
 class SignOffRequest(BaseModel):
     """Concepts checked on a frame, each matched exactly."""
 
@@ -425,6 +442,8 @@ class PrefsPatch(BaseModel):
 
 
 __all__ = [
+    "ActivityEntry",
+    "ActivityPage",
     "Arrangement",
     "AssociationInfo",
     "Box",

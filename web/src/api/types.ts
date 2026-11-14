@@ -230,3 +230,18 @@ export interface DuplicatesResult {
   /** Copies found outside what was loaded. */
   boxes: Localization[];
 }
+
+/** One change someone made, and the boxes it touched. */
+export interface ActivityEntry {
+  id: number;
+  at: string;
+  username: string;
+  action: string;
+  detail: string;
+  boxes: string[];
+}
+
+export interface ActivityPage {
+  entries: ActivityEntry[];
+  users: string[];
+}

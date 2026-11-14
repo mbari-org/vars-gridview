@@ -149,6 +149,9 @@ onBeforeUnmount(() => document.removeEventListener("mousedown", closeOutside));
           aria-label="Tile size"
         />
       </label>
+      <button class="btn ghost icon" title="Activity: who changed which boxes" @click="edits.dialog = { kind: 'activity' }">
+        <Icon name="history" />
+      </button>
       <button class="btn ghost icon" title="Keyboard shortcuts ( ? )" @click="edits.dialog = { kind: 'shortcuts' }">
         <Icon name="keyboard" />
       </button>

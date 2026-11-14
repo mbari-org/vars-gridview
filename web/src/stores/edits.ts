@@ -21,6 +21,7 @@ export type Dialog =
   | { kind: "create"; sourceId: string; box: Box }
   | { kind: "settings" }
   | { kind: "identity" }
+  | { kind: "activity" }
   | null;
 
 /** What to do with observations a delete leaves without boxes. */

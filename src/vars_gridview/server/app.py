@@ -15,6 +15,7 @@ from collections import OrderedDict
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, replace
+from datetime import datetime, timezone
 from functools import partial
 from typing import Annotated
 from uuid import UUID
@@ -27,6 +28,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from vars_gridview import __version__
+from vars_gridview.server.activity import ACTIONS, Activity
 from vars_gridview.server.config import ServerConfig
 from vars_gridview.server.coverage import Coverage, SignOff, drop_covered, split_terms
 from vars_gridview.server.deps import SESSION_COOKIE, Session
@@ -41,6 +43,8 @@ from vars_gridview.server.results import (
     run_vector_query,
 )
 from vars_gridview.server.schemas import (
+    ActivityEntry,
+    ActivityPage,
     Arrangement,
     AssociationInfo,
     Box,
@@ -123,6 +127,15 @@ IMAGE_CACHE = "private, max-age=604800, immutable"
 FRAME_DEADLINE_SECONDS = 20.0
 
 
+def _utc(when: datetime | None) -> str | None:
+    """As the log stores times: ISO, UTC (naive times are taken as UTC)."""
+    if when is None:
+        return None
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=timezone.utc)
+    return when.astimezone(timezone.utc).isoformat(timespec="milliseconds")
+
+
 def create_app(
     config: ServerConfig | None = None,
     *,
@@ -134,6 +147,7 @@ def create_app(
     config = config or ServerConfig()
     userdata = userdata or UserData(config.db_path)
     coverage = Coverage(userdata)
+    activity = Activity(userdata)
     vectors = vectors or _vector_service(config)
     sessions = sessions or SessionStore(
         config.session_ttl_seconds, per_user=config.sessions_per_user
@@ -303,6 +317,8 @@ def create_app(
         session: UserSession,
         uuids: list[UUID],
         apply: Callable[[list], BulkResult],
+        action: str,
+        detail: str = "",
         delete_dangling: bool = False,
     ) -> MutationResult:
         records, missing = session.registry.records(uuids)
@@ -328,6 +344,12 @@ def create_app(
                 steps=result.steps,
             )
             response.change = session.history.add(change)
+        # Only boxes the edit changed; setting a value a box already had is no change.
+        if result.deletion is not None:
+            changed = [str(a.uuid) for a in result.deletion.associations]
+        else:
+            changed = [str(s.association.uuid) for s in result.steps]
+        activity.add(session.username, action, changed, detail)
         return response
 
     def change_for(session: UserSession, change_id: str, undone: bool) -> Change:
@@ -435,6 +457,7 @@ def create_app(
             else:
                 response = take_away(session, change, dangling=True)
             change.undone = True
+        log_travel(session, "undo", change, response)
         response.change = change_id
         return response
 
@@ -451,8 +474,30 @@ def create_app(
             else:
                 response = bring_back(session, change)
             change.undone = False
+        log_travel(session, "redo", change, response)
         response.change = change_id
         return response
+
+    def log_travel(
+        session: UserSession, action: str, change: Change, response: MutationResult
+    ) -> None:
+        if change.kind == "identity":
+            observations = {*response.identities, *response.populations}
+            boxes = [
+                str(r.association.uuid)
+                for o in observations
+                for r in session.registry.on_observation(UUID(o))
+            ]
+            what = "group" if change.link == POPULATION_LINK else "identity"
+        else:
+            boxes = (
+                [str(u.uuid) for u in response.updated]
+                + [str(u.uuid) for u in response.created]
+                + [str(r.localization.uuid) for r in response.restored]
+                + [str(u) for u in response.deleted]
+            )
+            what = change.kind
+        activity.add(session.username, action, boxes, what)
 
     # Observations and identity references
 
@@ -549,6 +594,17 @@ def create_app(
             for r in records
             if r.association.observation.uuid in result.failures
         ] + [Failure(uuid=u, error="Not loaded; run the query again") for u in missing]
+        changed_obs = {o for o, _, _ in steps}
+        activity.add(
+            session.username,
+            "identity",
+            [
+                str(r.association.uuid)
+                for r in records
+                if r.association.observation.uuid in changed_obs
+            ],
+            f"#{value}" if value else "unlinked",
+        )
         return MutationResult(
             identities={str(o): after for o, (_, after) in result.changed.items()},
             failures=failures,
@@ -597,7 +653,45 @@ def create_app(
             for r in records
             if r.association.observation.uuid in result.failures
         ] + [Failure(uuid=u, error="Not loaded; run the query again") for u in missing]
+        changed_obs = {o for o, _, _ in steps}
+        activity.add(
+            session.username,
+            "group",
+            [
+                str(r.association.uuid)
+                for r in records
+                if r.association.observation.uuid in changed_obs
+            ],
+            body.value or "one",
+        )
         return MutationResult(populations=after, failures=failures, change=change_id)
+
+    # Activity
+
+    @api.get("/activity")
+    def activity_log(
+        session: Session,
+        username: str | None = None,
+        action: Annotated[list[str] | None, Query()] = None,
+        since: datetime | None = None,
+        until: datetime | None = None,
+        limit: Annotated[int, Query(ge=1, le=2000)] = 200,
+    ) -> ActivityPage:
+        """Who changed which boxes, newest first, for everyone."""
+        unknown = sorted(set(action or []) - set(ACTIONS))
+        if unknown:
+            raise HTTPException(422, f"Unknown action: {', '.join(unknown)}")
+        entries = activity.find(
+            username,
+            action,
+            _utc(since),
+            _utc(until),
+            limit,
+        )
+        return ActivityPage(
+            entries=[ActivityEntry(**asdict(e)) for e in entries],
+            users=activity.users(),
+        )
 
     # Frames
 
@@ -644,7 +738,7 @@ def create_app(
         if boxes is None:
             raise HTTPException(404, "Unknown frame; run the query again")
         moments = sorted(frame_moments(session, source_id, boxes))
-        return [
+        signed = [
             signoff_info(
                 coverage.sign(
                     moments,
@@ -655,6 +749,14 @@ def create_app(
             )
             for concept in concepts
         ]
+        # The frame's boxes, so the entry opens the frame even for a negative.
+        activity.add(
+            session.username,
+            "sign-off",
+            [str(b.uuid) for b in boxes],
+            ", ".join(concepts),
+        )
+        return signed
 
     @api.delete("/coverage/frames/{source_id}", status_code=204)
     def reopen(
@@ -662,9 +764,16 @@ def create_app(
         session: Session,
         concept: Annotated[list[str], Query(min_length=1)],
     ) -> None:
-        if not session.registry.on_source(source_id):
+        known = session.registry.on_source(source_id)
+        if not known:
             raise HTTPException(404, "Unknown frame; run the query again")
         coverage.reopen(sorted(frame_moments(session, source_id)), concept)
+        activity.add(
+            session.username,
+            "reopen",
+            [str(r.association.uuid) for r in known],
+            ", ".join(sorted(set(concept))),
+        )
 
     def frame_moments(
         session: UserSession, source_id: str, boxes: list[Localization] | None = None
@@ -757,6 +866,7 @@ def create_app(
             if concept != body.concept
             else None
         )
+        activity.add(session.username, "draw", [str(assoc.uuid)], concept)
         return MutationResult(
             created=[record.to_schema()], change=change_id, concept_remapped=remap
         )
@@ -779,24 +889,41 @@ def create_app(
             session.services.knowledge_base.get_parts
         ):
             raise HTTPException(422, f"'{body.part}' is not a known part")
-        result = edit(session, body.uuids, lambda a: ops.label(a, concept, body.part))
+        detail = " / ".join(x for x in (concept, body.part) if x)
+        result = edit(
+            session,
+            body.uuids,
+            lambda a: ops.label(a, concept, body.part),
+            "label",
+            detail,
+        )
         result.concept_remapped = remap
         return result
 
     @api.post("/localizations/verify")
     def verify(body: VerifyRequest, session: Session) -> MutationResult:
         ops = session.services.operations
-        return edit(session, body.uuids, lambda a: ops.set_verified(a, body.verified))
+        return edit(
+            session,
+            body.uuids,
+            lambda a: ops.set_verified(a, body.verified),
+            "verify" if body.verified else "unverify",
+        )
 
     @api.post("/localizations/training")
     def training(body: TrainingRequest, session: Session) -> MutationResult:
         ops = session.services.operations
-        return edit(session, body.uuids, lambda a: ops.set_training(a, body.training))
+        return edit(
+            session,
+            body.uuids,
+            lambda a: ops.set_training(a, body.training),
+            "train" if body.training else "untrain",
+        )
 
     @api.post("/localizations/verify-train")
     def verify_train(body: SelectionRequest, session: Session) -> MutationResult:
         ops = session.services.operations
-        return edit(session, body.uuids, ops.verify_and_train)
+        return edit(session, body.uuids, ops.verify_and_train, "verify-train")
 
     @api.put("/localizations/{uuid}/box")
     def move_box(uuid: UUID, body: Box, session: Session) -> MutationResult:
@@ -807,6 +934,7 @@ def create_app(
                 session,
                 [uuid],
                 lambda a: ops.update_box(a[0], box) if a else BulkResult(),
+                "move",
             )
         except (KeyError, ValueError) as exc:
             raise HTTPException(422, str(exc)) from exc
@@ -828,6 +956,7 @@ def create_app(
             session,
             body.uuids,
             lambda a: ops.delete(a, dangling),
+            "delete",
             delete_dangling=dangling,
         )
 
