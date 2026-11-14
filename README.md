@@ -109,7 +109,16 @@ See [docs/workflows.md](docs/workflows.md) for the workflows behind these.
 
 Not in the web version: controlling Sharktopoda (a local video player). Boxes link to their video at the moment instead, and can play it inline.
 
-### Embeddings and the vector database
+### Phones and tablets
+
+The web version works on touch screens. Below 900 px wide it shows one pane at a time (Query, Boxes, and the box in focus) with a tab bar at the bottom; up to 1200 px the query panel slides over the gallery. On a touch screen:
+
+- Tap a tile to select it; tap it again to open it. **Select** in the gallery toolbar switches to adding and removing tiles with each tap.
+- Hold a tile for its menu (the right-click menu). The selection bar has the main actions as icons.
+- On the stage, pinch to zoom and drag to pan; tap a box to pick it. Drawing and moving boxes work with a finger.
+- Training set, Activity and the tile size are in the menu at the top right.
+
+
 
 GridView uses two services outside the VARS stack: the multi-model embedding server and the Qdrant collection holding an embedding of every VARS box (keyed by association UUID). A box's vector comes from Qdrant when Qdrant's copy of the box is current, otherwise from its crop via the embedding server. With them, GridView can:
 

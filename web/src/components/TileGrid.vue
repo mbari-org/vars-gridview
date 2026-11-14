@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { coarse } from "@/composables/layout";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { gridLayout, visibleRange } from "@/lib/grid";
 import { isTyping, primaryModifier } from "@/lib/keys";
@@ -37,9 +38,16 @@ const width = ref(0);
 const height = ref(0);
 const scrollTop = ref(0);
 
-const layout = computed(() =>
-  gridLayout(width.value, props.keys.length, props.tileSize, 8, 16, props.ratio),
-);
+// A phone-wide grid keeps at least two box tiles a row, with less margin.
+const PHONE = 600;
+const layout = computed(() => {
+  const small = width.value > 0 && width.value < PHONE;
+  const padding = small ? 8 : 16;
+  const gap = 8;
+  const size =
+    small && props.ratio === 1 ? Math.min(props.tileSize, (width.value - padding * 2 - gap) / 2) : props.tileSize;
+  return gridLayout(width.value, props.keys.length, size, gap, padding, props.ratio);
+});
 const range = computed(() =>
   visibleRange(layout.value, scrollTop.value, height.value, props.keys.length),
 );
@@ -122,7 +130,40 @@ function keyAt(event: PointerEvent): string | null {
   return cell?.dataset.key ?? null;
 }
 
+// Touch: a finger scrolls the grid, so no drag selection; holding still
+// on a tile opens its menu, as a right-click does.
+const LONG_PRESS_MS = 500;
+let held: { timer: number; x: number; y: number } | null = null;
+let longPressed = false;
+
+function cancelHold() {
+  if (held) window.clearTimeout(held.timer);
+  held = null;
+}
+
+function startHold(event: PointerEvent) {
+  cancelHold();
+  const key = keyAt(event);
+  if (!key) return;
+  const at = { clientX: event.clientX, clientY: event.clientY };
+  held = {
+    x: event.clientX,
+    y: event.clientY,
+    timer: window.setTimeout(() => {
+      held = null;
+      longPressed = true;
+      navigator.vibrate?.(10);
+      emit("menu", key, new MouseEvent("contextmenu", at));
+    }, LONG_PRESS_MS),
+  };
+}
+
 function onPointerDown(event: PointerEvent) {
+  if (event.pointerType === "touch") {
+    longPressed = false;
+    startHold(event);
+    return;
+  }
   if (event.button !== 0 || edits.dialog) return;
   const p = contentPoint(event);
   const key = keyAt(event);
@@ -156,6 +197,7 @@ function covered(): string[] {
 }
 
 function onPointerMove(event: PointerEvent) {
+  if (held && Math.hypot(event.clientX - held.x, event.clientY - held.y) > 10) cancelHold();
   if (!pressed) return;
   if (!banded) {
     if (Math.hypot(event.clientX - pressed.pointer.x, event.clientY - pressed.pointer.y) < 6) return;
@@ -184,6 +226,7 @@ function onPointerMove(event: PointerEvent) {
 }
 
 function onPointerUp(event: PointerEvent) {
+  cancelHold();
   window.clearInterval(scrollTimer);
   if (banded && pressed) {
     emit("band", covered(), pressed.mode, "end");
@@ -196,8 +239,32 @@ function onPointerUp(event: PointerEvent) {
 }
 
 function onCellClick(key: string, event: MouseEvent) {
+  // The tap that ends a long press opened the menu; it selects nothing more.
+  if (longPressed) {
+    longPressed = false;
+    return;
+  }
   if (banded) return;
   emit("activate", key, modifierOf(event));
+}
+
+function onScroll(event: Event) {
+  scrollTop.value = (event.target as HTMLElement).scrollTop;
+  cancelHold();
+}
+
+// A double tap is two taps (the second opens the box on a phone), not "label".
+function onDoubleClick(key: string, event: MouseEvent) {
+  if ((event as PointerEvent).pointerType === "touch" || coarse.value) return;
+  emit("open", key);
+}
+
+function onContextMenu(key: string, event: MouseEvent) {
+  // Android sends its own long-press menu event; don't open the menu twice.
+  if (longPressed) return;
+  cancelHold();
+  if ((event as PointerEvent).pointerType === "touch") longPressed = true;
+  emit("menu", key, event);
 }
 
 // mousedown.prevent stops text selection but also keeps focus where it
@@ -239,7 +306,7 @@ function onKey(event: KeyboardEvent) {
   <div
     ref="scroller"
     class="scroller"
-    @scroll="scrollTop = ($event.target as HTMLElement).scrollTop"
+    @scroll.passive="onScroll"
     @pointerdown="onPointerDown"
     @pointermove="onPointerMove"
     @pointerup="onPointerUp"
@@ -259,8 +326,8 @@ function onKey(event: KeyboardEvent) {
         }"
         @mousedown.prevent="releaseFocus"
         @click="onCellClick(item.key, $event)"
-        @dblclick="emit('open', item.key)"
-        @contextmenu.prevent="emit('menu', item.key, $event)"
+        @dblclick="onDoubleClick(item.key, $event)"
+        @contextmenu.prevent="onContextMenu(item.key, $event)"
       >
         <slot :item-key="item.key" :width="layout.tile" :height="layout.tileHeight" />
       </div>
@@ -297,6 +364,8 @@ function onKey(event: KeyboardEvent) {
   pointer-events: none;
 }
 .cell {
+  -webkit-touch-callout: none;
+  user-select: none;
   position: absolute;
   top: 0;
   left: 0;

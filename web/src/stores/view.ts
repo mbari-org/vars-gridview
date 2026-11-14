@@ -59,6 +59,10 @@ export const useView = defineStore("view", () => {
   const tileSize = ref(load("tileSize", 180));
   const inspectorOpen = ref(load("inspectorOpen", true));
   const queryOpen = ref(load("queryOpen", true));
+  /** On a narrow screen, the one pane showing. */
+  const pane = ref<"query" | "gallery" | "inspector">("gallery");
+  /** Touch: taps add to and take from the selection instead of replacing it. */
+  const selectMode = ref(false);
   const groupBy = ref<GroupBy>(load("groupBy", "box"));
   const inspectorWidth = ref<number>(load("inspectorWidth", DEFAULT_INSPECTOR_WIDTH));
   /** Share of the side panel's height given to the frame (the rest: details). */
@@ -232,7 +236,7 @@ export const useView = defineStore("view", () => {
 
   return {
     verified, training, confidence, doubtfulOnly, copies, coverage, partialOnly, duplicates, copyGroups, copyOf, conflicts, extraCopies, text, sortId, descending, thenId, thenDescending,
-    tileSize, inspectorOpen, queryOpen, groupBy, inspectorWidth, stageShare,
+    tileSize, inspectorOpen, queryOpen, pane, selectMode, groupBy, inspectorWidth, stageShare,
     visible, visibleIds, frames, filtering, clearFilters,
   };
 });

@@ -3,6 +3,7 @@ import { nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 import DisplayMenu from "@/components/DisplayMenu.vue";
 import Icon from "@/components/Icon.vue";
 import Logo from "@/components/Logo.vue";
+import { narrow } from "@/composables/layout";
 import { MOD } from "@/lib/keys";
 import { type DanglingPolicy, useEdits } from "@/stores/edits";
 import { useQuery } from "@/stores/query";
@@ -50,6 +51,7 @@ onBeforeUnmount(() => document.removeEventListener("mousedown", closeOutside));
 <template>
   <header class="topbar">
     <button
+      v-if="!narrow"
       class="btn ghost icon"
       :class="{ on: view.queryOpen }"
       title="Query panel ( \ )"
@@ -59,10 +61,11 @@ onBeforeUnmount(() => document.removeEventListener("mousedown", closeOutside));
     </button>
     <div class="brand">
       <Logo class="logo" />
-      <span>GridView</span>
+      <span v-if="!narrow">GridView</span>
     </div>
 
-    <div class="summary" @click="view.queryOpen = true">
+    <div v-if="narrow" class="spacer" />
+    <div v-else class="summary" @click="view.queryOpen = true">
       <template v-if="query.summary.length">
         <span v-for="(text, i) in query.summary.slice(0, 4)" :key="i" class="chip">{{ text }}</span>
         <span v-if="query.summary.length > 4" class="chip more">+{{ query.summary.length - 4 }}</span>
@@ -138,7 +141,7 @@ onBeforeUnmount(() => document.removeEventListener("mousedown", closeOutside));
 
     <div class="end">
       <DisplayMenu />
-      <label class="size" title="Tile size">
+      <label v-if="!narrow" class="size" title="Tile size">
         <Icon name="image" :size="14" class="faint" />
         <input
           v-model.number="view.tileSize"
@@ -149,6 +152,7 @@ onBeforeUnmount(() => document.removeEventListener("mousedown", closeOutside));
           aria-label="Tile size"
         />
       </label>
+      <template v-if="!narrow">
       <button class="btn ghost icon" title="Training set: boxes per concept across VARS" @click="edits.dialog = { kind: 'balance' }">
         <Icon name="bars" />
       </button>
@@ -158,12 +162,27 @@ onBeforeUnmount(() => document.removeEventListener("mousedown", closeOutside));
       <button class="btn ghost icon" title="Keyboard shortcuts ( ? )" @click="edits.dialog = { kind: 'shortcuts' }">
         <Icon name="keyboard" />
       </button>
+      </template>
       <div ref="menu" class="account">
         <button class="btn ghost user" :class="{ on: menuOpen }" @click="menuOpen = !menuOpen">
-          <Icon name="user" :size="15" /> {{ session.username }}
+          <Icon :name="narrow ? 'more' : 'user'" :size="15" /> <template v-if="!narrow">{{ session.username }}</template>
         </button>
         <Transition name="pop">
           <div v-if="menuOpen" class="menu" role="menu">
+            <template v-if="narrow">
+              <span class="eyebrow">Signed in as {{ session.username }}</span>
+              <label class="size wide">
+                <Icon name="image" :size="14" class="faint" />
+                <input v-model.number="view.tileSize" type="range" min="60" max="400" step="10" aria-label="Tile size" />
+              </label>
+              <button class="btn ghost item" @click="menuOpen = false; edits.dialog = { kind: 'balance' }">
+                <Icon name="bars" /> Training set
+              </button>
+              <button class="btn ghost item" @click="menuOpen = false; edits.dialog = { kind: 'activity' }">
+                <Icon name="history" /> Activity
+              </button>
+              <hr />
+            </template>
             <span class="eyebrow">Observations left with no boxes</span>
             <div class="segmented">
               <button
@@ -186,6 +205,7 @@ onBeforeUnmount(() => document.removeEventListener("mousedown", closeOutside));
         </Transition>
       </div>
       <button
+        v-if="!narrow"
         class="btn ghost icon"
         :class="{ on: view.inspectorOpen }"
         title="Inspector ( i )"
@@ -296,6 +316,31 @@ onBeforeUnmount(() => document.removeEventListener("mousedown", closeOutside));
 .size input {
   width: 96px;
   accent-color: var(--accent);
+}
+.size.wide input {
+  flex: 1;
+}
+.spacer {
+  flex: 1;
+}
+@media (max-width: 899px) {
+  .topbar {
+    gap: 4px;
+    padding: 0 4px;
+  }
+  .brand {
+    padding-right: 0;
+  }
+  .count .dim,
+  .frames {
+    display: none;
+  }
+  .history {
+    padding: 0 2px;
+  }
+  .menu {
+    width: min(300px, calc(100vw - 16px));
+  }
 }
 .history {
   display: flex;

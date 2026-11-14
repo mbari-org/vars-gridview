@@ -187,6 +187,9 @@ function open(concept: string) {
   padding: 0 20px 8px;
   font-size: 12.5px;
 }
+.body {
+  overflow-x: auto;
+}
 table {
   width: 100%;
   border-collapse: collapse;
@@ -238,6 +241,14 @@ tbody tr:nth-child(odd) {
   display: block;
   height: 100%;
   background: var(--training);
+}
+@media (max-width: 599px) {
+  .bar {
+    display: none;
+  }
+  .find {
+    width: 100%;
+  }
 }
 .rare .bar span {
   background: var(--warn);

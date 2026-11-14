@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, watch } from "vue";
 import Icon from "@/components/Icon.vue";
 import FrameTile from "@/components/FrameTile.vue";
 import SelectionBar from "@/components/SelectionBar.vue";
@@ -13,6 +13,7 @@ import { SORT_OPTIONS, type Tri } from "@/lib/view";
 import ConfidenceFilter from "@/components/ConfidenceFilter.vue";
 import EmbeddingMap from "@/components/EmbeddingMap.vue";
 import { useAnalysis } from "@/stores/analysis";
+import { coarse, narrow } from "@/composables/layout";
 import { listed, useCuration } from "@/stores/curation";
 import { useStage } from "@/stores/stage";
 import { useIdentity } from "@/stores/identity";
@@ -140,9 +141,27 @@ const showScores = computed(() => view.sortId === "similarity");
 const frameKeys = computed(() => view.frames.map((f) => f.sourceId));
 const framesById = computed(() => new Map(view.frames.map((f) => [f.sourceId, f])));
 
+// Clearing the selection ends select mode.
+watch(
+  () => selection.count,
+  (n) => {
+    if (!n) view.selectMode = false;
+  },
+);
+
+/** In select mode a plain tap adds or removes, as Ctrl+click does. */
+function tapped(modifier: Modifier): Modifier {
+  return view.selectMode && modifier === "none" ? "toggle" : modifier;
+}
+
 function onBox(uuid: string, modifier: Modifier | "focus") {
-  if (modifier === "focus") selection.focusOnly(uuid);
-  else selection.click(uuid, modifier);
+  if (modifier === "focus") return selection.focusOnly(uuid);
+  // On a narrow screen, tapping the box already in focus opens it.
+  if (narrow.value && !view.selectMode && modifier === "none" && selection.focus === uuid) {
+    view.pane = "inspector";
+    return;
+  }
+  selection.click(uuid, tapped(modifier));
 }
 
 /** The selection when a drag began; the drag applies to it. */
@@ -174,8 +193,10 @@ function onFrame(sourceId: string, modifier: Modifier | "focus") {
   const first = framesById.value.get(sourceId)?.boxes[0];
   if (modifier === "focus") {
     if (first) selection.focusOnly(first.uuid, true);
+  } else if (narrow.value && !view.selectMode && modifier === "none" && selection.focused?.source_id === sourceId) {
+    view.pane = "inspector";
   } else {
-    selection.clickFrame(sourceId, modifier);
+    selection.clickFrame(sourceId, tapped(modifier));
   }
 }
 
@@ -220,6 +241,15 @@ function onSortChange() {
 <template>
   <main class="gallery" :style="{ '--tile-label': `${prefs.labelSize}px` }">
     <div class="toolbar">
+      <button
+        v-if="coarse"
+        class="btn sm select-mode"
+        :class="{ on: view.selectMode }"
+        title="Tap tiles to add them to the selection, or take them out"
+        @click="view.selectMode = !view.selectMode"
+      >
+        <Icon name="check" :size="14" /> {{ view.selectMode ? "Selecting" : "Select" }}
+      </button>
       <div class="filters">
         <div class="segmented tri" role="group" aria-label="Verified">
           <span class="caption">Verified</span>
@@ -563,6 +593,7 @@ function onSortChange() {
     display: none;
   }
 }
+
 .toolbar {
   display: flex;
   align-items: center;
@@ -573,6 +604,11 @@ function onSortChange() {
 }
 .toolbar .segmented button {
   white-space: nowrap;
+}
+.select-mode.on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-strong);
 }
 .filters {
   display: flex;
@@ -715,6 +751,33 @@ function onSortChange() {
 @keyframes breathe {
   50% {
     opacity: 0.45;
+  }
+}
+/* Phones: one strip that scrolls sideways, search and select first. */
+@container (max-width: 600px) {
+  .toolbar {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    padding: 6px 8px;
+    scrollbar-width: none;
+  }
+  .toolbar > *,
+  .filters > * {
+    flex: none;
+  }
+  .filters {
+    flex-wrap: nowrap;
+  }
+  .search {
+    order: -1;
+    width: 170px;
+  }
+  .select-mode {
+    order: -2;
+  }
+  .filterbar {
+    flex-wrap: wrap;
+    padding: 6px 10px;
   }
 }
 </style>

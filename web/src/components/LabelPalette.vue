@@ -287,6 +287,19 @@ function onKey(event: KeyboardEvent) {
 .part input {
   font-size: 13px;
 }
+@media (max-width: 599px) {
+  .fields {
+    flex-wrap: wrap;
+  }
+  .part {
+    width: 100%;
+  }
+}
+@media (pointer: coarse) {
+  .foot {
+    display: none;
+  }
+}
 .clear {
   display: grid;
   place-items: center;

@@ -266,7 +266,33 @@ function capture(event: PointerEvent) {
  * moves it; any other drag pans. A click without dragging selects what is
  * under the pointer, cycling through overlapping boxes (see clickAt).
  */
+// Two fingers pinch to zoom about the point between them; one finger pans,
+// draws or moves as the mouse does.
+const touches = new Map<number, [number, number]>();
+let pinch: { dist: number; view: Rect; at: [number, number] } | null = null;
+
+function spread(): { dist: number; mid: { clientX: number; clientY: number } } {
+  const [a, b] = [...touches.values()];
+  return {
+    dist: Math.max(1, Math.hypot(a[0] - b[0], a[1] - b[1])),
+    mid: { clientX: (a[0] + b[0]) / 2, clientY: (a[1] + b[1]) / 2 },
+  };
+}
+
+function startPinch(event: PointerEvent) {
+  drag = null;
+  draft.value = sketch.value = null;
+  const { dist, mid } = spread();
+  pinch = { dist, view: { ...view.value }, at: toFrame(mid as PointerEvent) };
+  capture(event);
+}
+
 function onPress(event: PointerEvent) {
+  if (event.pointerType === "touch") {
+    touches.set(event.pointerId, [event.clientX, event.clientY]);
+    if (touches.size === 2 && status.value === "ready") return startPinch(event);
+    if (touches.size > 2) return;
+  }
   if (event.button !== 0 || status.value !== "ready") return;
   const at = toFrame(event);
   const press = { screen: [event.clientX, event.clientY] as [number, number], at, modifier: modifierOf(event) };
@@ -335,6 +361,12 @@ function startResize(event: PointerEvent, handle: Handle) {
 }
 
 function onMove(event: PointerEvent) {
+  if (touches.has(event.pointerId)) touches.set(event.pointerId, [event.clientX, event.clientY]);
+  if (pinch && touches.size >= 2) {
+    const next = zoomAt(pinch.view, pinch.dist / spread().dist, pinch.at[0], pinch.at[1]);
+    if (next.w >= 24) setView(next);
+    return;
+  }
   if (!drag) return;
   if (drag.mode === "pan") {
     const dx = (event.clientX - drag.screen[0]) * unit.value;
@@ -357,6 +389,13 @@ function onMove(event: PointerEvent) {
 }
 
 function onUp(event: PointerEvent) {
+  touches.delete(event.pointerId);
+  if (pinch) {
+    // The finger left after a pinch neither pans nor taps.
+    if (touches.size < 2) pinch = null;
+    if (svg.value?.hasPointerCapture(event.pointerId)) svg.value.releasePointerCapture(event.pointerId);
+    return;
+  }
   const finished = drag;
   drag = null;
   if (svg.value?.hasPointerCapture(event.pointerId)) svg.value.releasePointerCapture(event.pointerId);

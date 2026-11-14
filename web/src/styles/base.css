@@ -38,6 +38,16 @@ body,
   height: 100%;
   margin: 0;
 }
+/* The app scrolls inside its panes; the page itself never does. */
+html {
+  overflow: hidden;
+}
+/* Mobile browsers: fit the visible area, not the one behind the toolbars. */
+@supports (height: 100dvh) {
+  #app {
+    height: 100dvh;
+  }
+}
 
 body {
   background: var(--bg);
@@ -264,4 +274,41 @@ kbd {
   gap: 8px;
   padding: 12px 18px;
   border-top: 1px solid var(--line);
+}
+
+/* Touch screens: key hints on buttons and menus mean nothing; targets grow. */
+@media (pointer: coarse) {
+  button kbd,
+  [role="menuitem"] kbd {
+    display: none;
+  }
+  .btn.sm {
+    min-height: 32px;
+  }
+  [role="menu"] [role="menuitem"] {
+    min-height: 40px;
+  }
+  /* iOS zooms into any field under 16px when it takes focus. */
+  input:not([type="range"]):not([type="checkbox"]):not([type="radio"]),
+  select,
+  textarea {
+    font-size: 16px;
+  }
+}
+/* Phones: dialogs use the whole width. */
+@media (max-width: 599px) {
+  .modal {
+    width: calc(100vw - 16px);
+    max-height: calc(100dvh - 32px);
+  }
+  .modal header {
+    padding: 14px 14px 4px;
+  }
+  .modal .body {
+    padding: 8px 14px 14px;
+  }
+  .modal footer {
+    flex-wrap: wrap;
+    padding: 10px 14px;
+  }
 }

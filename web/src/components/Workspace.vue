@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted } from "vue";
+import { onBeforeUnmount, onMounted, watch } from "vue";
 import DeleteDialog from "@/components/DeleteDialog.vue";
 import Gallery from "@/components/Gallery.vue";
 import Inspector from "@/components/Inspector.vue";
@@ -9,6 +9,8 @@ import ShortcutsDialog from "@/components/ShortcutsDialog.vue";
 import ContextMenu from "@/components/ContextMenu.vue";
 import IdentityDialog from "@/components/IdentityDialog.vue";
 import ActivityDialog from "@/components/ActivityDialog.vue";
+import MobileNav from "@/components/MobileNav.vue";
+import { compact, narrow } from "@/composables/layout";
 import BalanceDialog from "@/components/BalanceDialog.vue";
 import SettingsDialog from "@/components/SettingsDialog.vue";
 import SkippedDialog from "@/components/SkippedDialog.vue";
@@ -165,6 +167,15 @@ function onBeforeUnload(event: BeforeUnloadEvent) {
 
 const library = useLibrary();
 
+// A query that ran shows its boxes: leave the query pane or drawer.
+watch(
+  () => results.resultSet,
+  () => {
+    if (narrow.value && view.pane === "query" && results.hasQueried) view.pane = "gallery";
+    else if (compact.value && !narrow.value) view.queryOpen = false;
+  },
+);
+
 onMounted(() => {
   window.addEventListener("keydown", onKey);
   window.addEventListener("hashchange", openLinkedQuery);
@@ -181,13 +192,20 @@ onBeforeUnmount(() => {
 <template>
   <div
     class="workspace"
-    :class="{ 'query-open': view.queryOpen, 'inspector-open': view.inspectorOpen }"
-    :style="{ '--inspector-width': `min(${view.inspectorWidth}px, calc(100vw - ${view.queryOpen ? 540 : 240}px))` }"
+    :class="{
+      'query-open': view.queryOpen && !compact,
+      'inspector-open': view.inspectorOpen,
+      narrow,
+      drawer: compact && !narrow && view.queryOpen,
+    }"
+    :style="{ '--inspector-width': `min(${view.inspectorWidth}px, calc(100vw - ${view.queryOpen && !compact ? 540 : 240}px))` }"
   >
     <TopBar class="top" />
-    <QueryPanel v-if="view.queryOpen" class="query" />
-    <Gallery class="gallery" />
-    <Inspector v-if="view.inspectorOpen" class="inspector" />
+    <QueryPanel v-if="narrow ? view.pane === 'query' : view.queryOpen" class="query" />
+    <div v-if="compact && !narrow && view.queryOpen" class="drawer-scrim" @click="view.queryOpen = false" />
+    <Gallery v-show="!narrow || view.pane === 'gallery'" class="gallery" />
+    <Inspector v-if="narrow ? view.pane === 'inspector' : view.inspectorOpen" class="inspector" />
+    <MobileNav v-if="narrow" class="nav" />
     <LabelPalette v-if="edits.dialog?.kind === 'label' || edits.dialog?.kind === 'create'" />
     <DeleteDialog v-if="edits.dialog?.kind === 'delete'" />
     <ShortcutsDialog v-if="edits.dialog?.kind === 'shortcuts'" />
@@ -223,6 +241,41 @@ onBeforeUnmount(() => {
 }
 .top {
   grid-area: top;
+}
+/* Narrow: one pane at a time over a tab bar. */
+.workspace.narrow {
+  grid-template-rows: 48px minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas: "top" "main" "nav";
+}
+.workspace.narrow .query,
+.workspace.narrow .gallery,
+.workspace.narrow .inspector {
+  grid-area: main;
+  width: auto;
+  border: 0;
+}
+.nav {
+  grid-area: nav;
+}
+/* Compact: the query panel slides over the gallery. */
+.workspace {
+  position: relative;
+}
+.workspace.drawer .query {
+  position: absolute;
+  z-index: 40;
+  top: 48px;
+  bottom: 0;
+  left: 0;
+  width: min(340px, 90vw);
+  box-shadow: var(--shadow);
+}
+.drawer-scrim {
+  position: absolute;
+  z-index: 39;
+  inset: 48px 0 0;
+  background: rgba(0, 0, 0, 0.35);
 }
 .query {
   grid-area: query;

@@ -36,6 +36,8 @@ async function findCopies() {
 }
 const root = ref<HTMLElement>();
 const pos = ref({ x: 0, y: 0 });
+/** Hidden until measured, so it never shows (or widens the page) past an edge. */
+const placed = ref(false);
 
 const boxes = computed(() => selection.ordered.map((u) => results.items[u]).filter(Boolean));
 const one = computed(() => (boxes.value.length === 1 ? boxes.value[0] : null));
@@ -63,15 +65,17 @@ const media = computed(() => {
 watch(
   () => menu.at,
   async (at) => {
+    placed.value = false;
     if (!at) return;
-    pos.value = { ...at };
+    pos.value = { x: 0, y: 0 };
     await nextTick();
     const r = root.value?.getBoundingClientRect();
     if (!r) return;
     pos.value = {
-      x: Math.min(at.x, window.innerWidth - r.width - 8),
-      y: Math.min(at.y, window.innerHeight - r.height - 8),
+      x: Math.max(8, Math.min(at.x, window.innerWidth - r.width - 8)),
+      y: Math.max(8, Math.min(at.y, window.innerHeight - r.height - 8)),
     };
+    placed.value = true;
   },
 );
 
@@ -123,7 +127,7 @@ onBeforeUnmount(() => {
     ref="root"
     class="context"
     role="menu"
-    :style="{ left: `${pos.x}px`, top: `${pos.y}px` }"
+    :style="{ left: `${pos.x}px`, top: `${pos.y}px`, visibility: placed ? 'visible' : 'hidden' }"
     @contextmenu.prevent
   >
     <div class="title faint">{{ one ? one.concept : plural(boxes.length, "box", "boxes") }}</div>
@@ -210,6 +214,9 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   min-width: 250px;
+  max-width: calc(100vw - 16px);
+  max-height: calc(100dvh - 16px);
+  overflow-y: auto;
   padding: 4px;
   border: 1px solid var(--line-strong);
   border-radius: 10px;

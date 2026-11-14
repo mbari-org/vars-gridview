@@ -305,6 +305,25 @@ const allTraining = computed(() =>
     padding-left: 10px;
   }
 }
+/* Phones: icons only, edge to edge, nothing to spare. */
+@container (max-width: 480px) {
+  .bar {
+    bottom: 8px;
+    gap: 0;
+    padding: 4px 4px 4px 8px;
+  }
+  .bar .sep {
+    margin: 0 1px;
+  }
+  .bar .btn {
+    padding-left: 7px;
+    padding-right: 7px;
+  }
+  .favorites {
+    bottom: 56px;
+    max-width: calc(100% - 16px);
+  }
+}
 .rise-enter-active,
 .rise-leave-active {
   transition: opacity 0.15s, transform 0.15s;
