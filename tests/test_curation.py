@@ -257,6 +257,21 @@ def test_population_marks_a_crowd_box_and_undoes(world) -> None:
     assert _population(client)[A] is None
 
 
+def test_boxes_carry_identity_and_group_from_one_lookup(world) -> None:
+    client = _signed_in(world)
+    _query(client, limit=10)
+    linked = _post(client, "/api/localizations/identity", {"uuids": [A], "value": "7"})
+    _post(client, "/api/localizations/population", {"uuids": [A], "value": "999"})
+
+    page = {x["uuid"]: x for x in _query(client, limit=10)["localizations"]}
+
+    assert (page[A]["identity"], page[A]["population"]) == ("7", "999")
+    assert (page[B]["identity"], page[B]["population"]) == (None, None)
+    _post(client, f"/api/history/{linked['change']}/undo")
+    page = {x["uuid"]: x for x in _query(client, limit=10)["localizations"]}
+    assert (page[A]["identity"], page[A]["population"]) == (None, "999")
+
+
 def test_population_takes_a_count_only(world) -> None:
     client = _signed_in(world)
     _query(client, limit=10)

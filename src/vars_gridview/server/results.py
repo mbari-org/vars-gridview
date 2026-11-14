@@ -27,8 +27,9 @@ from vars_gridview.server.schemas import (
 )
 from vars_gridview.server.session import UserSession
 from vars_gridview.server.vectors import CropLoader, VectorService, payload_filter
+from vars_gridview.services.identity import IDENTITY_LINK
 from vars_gridview.services.localization_store import LocalizationStore
-from vars_gridview.services.observation_links import load_links
+from vars_gridview.services.observation_links import load_link_sets
 from vars_gridview.services.population import POPULATION_LINK
 from vars_gridview.services.query_rows import QUERY_SELECT_COLUMNS, Row
 from vars_gridview.services.roi_loader import RoiLoader
@@ -359,15 +360,17 @@ def fetch_records(
         )
         records.append(record)
     if records:
-        populations = load_links(
+        # Identity and group on the page's own observations, so the page
+        # never has to load whole dives for them.
+        links = load_link_sets(
             services.annosaurus,
-            POPULATION_LINK,
+            [IDENTITY_LINK, POPULATION_LINK],
             (r.association.observation.uuid for r in records),
         )
         for record in records:
-            record.population = populations.get(
-                str(record.association.observation.uuid).lower()
-            )
+            obs = str(record.association.observation.uuid).lower()
+            record.identity = links[IDENTITY_LINK].get(obs)
+            record.population = links[POPULATION_LINK].get(obs)
     return records, skips, rows
 
 

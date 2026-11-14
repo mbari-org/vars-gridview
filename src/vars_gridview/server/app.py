@@ -108,7 +108,12 @@ from vars_gridview.services.display import (
     parse_effects,
 )
 from vars_gridview.services.display import sharpen as display_sharpen
-from vars_gridview.services.identity import as_number, load_identities, set_identities
+from vars_gridview.services.identity import (
+    IDENTITY_LINK,
+    as_number,
+    load_identities,
+    set_identities,
+)
 from vars_gridview.services.image_metrics import measure
 from vars_gridview.services.observation_links import set_links
 from vars_gridview.services.population import POPULATION_LINK
@@ -446,17 +451,19 @@ def create_app(
         )
         done = {str(o): v for o, v in values.items() if o not in result.failures}
         failures = [Failure(uuid=o, error=e) for o, e in result.failures.items()]
+        remember_links(session, change.link, done)
         if change.link == POPULATION_LINK:
-            remember_populations(session, done)
             return MutationResult(populations=done, failures=failures)
         return MutationResult(identities=done, failures=failures)
 
-    def remember_populations(
-        session: UserSession, values: dict[str, str | None]
+    def remember_links(
+        session: UserSession, link: str, values: dict[str, str | None]
     ) -> None:
+        """Keep loaded boxes' identity or group in step with VARS."""
+        field = "population" if link == POPULATION_LINK else "identity"
         for obs, value in values.items():
             for record in session.registry.on_observation(UUID(obs)):
-                record.population = value
+                setattr(record, field, value)
 
     @api.post("/history/{change_id}/undo")
     def undo(change_id: str, session: Session) -> MutationResult:
@@ -619,8 +626,10 @@ def create_app(
             ],
             f"#{value}" if value else "unlinked",
         )
+        identities = {str(o): after for o, (_, after) in result.changed.items()}
+        remember_links(session, IDENTITY_LINK, identities)
         return MutationResult(
-            identities={str(o): after for o, (_, after) in result.changed.items()},
+            identities=identities,
             failures=failures,
             change=change_id,
         )
@@ -645,7 +654,7 @@ def create_app(
                 dict.fromkeys(observations, body.value),
             )
             after = {str(o): a for o, (_, a) in result.changed.items()}
-            remember_populations(session, after)
+            remember_links(session, POPULATION_LINK, after)
             steps = [(o, b, a) for o, (b, a) in result.changed.items() if b != a]
             change_id = (
                 session.history.add(

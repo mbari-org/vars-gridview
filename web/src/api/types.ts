@@ -47,6 +47,8 @@ export interface Localization {
   ancillary: Record<string, string | number>;
   /** The still image, or the web-playable video the frame comes from. */
   media_url?: string | null;
+  /** identity-reference on the observation: which individual it is. */
+  identity?: string | null;
   /** population-quantity on the observation: a box around a group ("999" is "a bunch"). */
   population?: string | null;
   /** Match to a description or example search, when the page came from one. */

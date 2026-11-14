@@ -94,6 +94,8 @@ class Localization(BaseModel):
     ancillary: dict[str, Any]
     # The still image, or the (web-playable) video the frame comes from.
     media_url: str | None = None
+    # identity-reference on the observation: which individual it is.
+    identity: str | None = None
     # population-quantity on the observation: a box around a group ("999" is
     # "a bunch"). None for a single animal.
     population: str | None = None

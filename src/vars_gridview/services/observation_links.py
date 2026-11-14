@@ -35,17 +35,28 @@ def load_links(
     Raises:
         requests.HTTPError: If Annosaurus rejects the query.
     """
+    return load_link_sets(annosaurus, [link], observations)[link]
+
+
+def load_link_sets(
+    annosaurus, links: Sequence[str], observations: Iterable[UUID | str]
+) -> dict[str, dict[str, str]]:
+    """Per link, each observation's value, in one query per batch.
+
+    Raises:
+        requests.HTTPError: If Annosaurus rejects the query.
+    """
     unique = sorted({str(o) for o in observations})
-    out: dict[str, str] = {}
+    out: dict[str, dict[str, str]] = {link: {} for link in links}
     for start in range(0, len(unique), _BATCH):
         batch = unique[start : start + _BATCH]
         request = QueryRequest(
-            select=["observation_uuid", "link_value"],
+            select=["observation_uuid", "link_name", "link_value"],
             where=[
-                QueryConstraint(column="link_name", equals=link),
+                QueryConstraint(column="link_name", in_=list(links)),
                 QueryConstraint(column="observation_uuid", in_=batch),
             ],
-            limit=len(batch) * 4,
+            limit=len(batch) * 4 * len(links),
             offset=0,
         )
         response = annosaurus.query_download(request)
@@ -53,10 +64,13 @@ def load_links(
         headers, rows = parse_tsv(response.text)
         if not rows:
             continue
-        obs, value = headers.index("observation_uuid"), headers.index("link_value")
+        obs = headers.index("observation_uuid")
+        name = headers.index("link_name")
+        value = headers.index("link_value")
+        last = max(obs, name, value)
         for row in rows:
-            if len(row) > max(obs, value) and row[value].strip():
-                out.setdefault(row[obs].lower(), row[value].strip())
+            if len(row) > last and row[value].strip() and row[name] in out:
+                out[row[name]].setdefault(row[obs].lower(), row[value].strip())
     return out
 
 
@@ -109,4 +123,4 @@ def set_links(
     return result
 
 
-__all__ = ["LinkResult", "load_links", "set_links"]
+__all__ = ["LinkResult", "load_link_sets", "load_links", "set_links"]

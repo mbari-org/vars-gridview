@@ -481,7 +481,7 @@ export const useEdits = defineStore("edits", () => {
 
   /** Show observation-level values (identity or population) at once. */
   function applyLinks(kind: Entry["kind"], values: Record<string, string | null>) {
-    if (kind === "population") results.setPopulations(values);
+    if (kind === "population") results.setLinks("population", values);
     else identity.apply(values);
   }
 
@@ -575,7 +575,7 @@ export const useEdits = defineStore("edits", () => {
     const before: Record<string, string | null> = {};
     for (const l of locs) before[l.observation_uuid] = l.population ?? null;
     const after = Object.fromEntries(Object.keys(before).map((o) => [o, value]));
-    results.setPopulations(after);
+    results.setLinks("population", after);
     const what = n(locs.length);
     const entry: Entry = {
       kind: "population",
@@ -591,13 +591,13 @@ export const useEdits = defineStore("edits", () => {
     return enqueue(async () => {
       try {
         const result = await api.setPopulation(uuids, value);
-        results.setPopulations(result.populations ?? {});
+        results.setLinks("population", result.populations ?? {});
         entry.change = result.change;
         if (!result.change) forget(entry);
         report(result, entry.summary, entry);
         return result;
       } catch (error) {
-        results.setPopulations(before);
+        results.setLinks("population", before);
         forget(entry);
         failed("Marking groups", error);
         return null;

@@ -1,12 +1,13 @@
 import { defineStore } from "pinia";
-import { shallowRef, watch } from "vue";
+import { shallowRef } from "vue";
 import { api } from "@/api/client";
 import type { DiveIdentities, Localization } from "@/api/types";
 import { useResults } from "@/stores/results";
 
 /**
- * Identity references (which observations are the same individual), per
- * dive. Loaded for the dives on the page; edits update it in place.
+ * Identity references (which observations are the same individual). Each
+ * box carries its own; a whole dive's numbers load only when the identity
+ * dialog needs them, since a page can span hundreds of dives.
  */
 export const useIdentity = defineStore("identity", () => {
   const results = useResults();
@@ -20,44 +21,38 @@ export const useIdentity = defineStore("identity", () => {
       const dive = await api.identities(sequence);
       dives.value = { ...dives.value, [sequence]: dive };
     } catch {
-      // Identity numbers are extra context; the page works without them.
+      // Identity numbers are extra context; the dialog works without them.
     } finally {
       loading.delete(sequence);
     }
   }
 
-  // The dives on a new page.
-  watch(
-    () => results.resultSet,
-    () => {
-      dives.value = {};
-      const sequences = new Set(results.list.map((l) => l.video_sequence_name).filter(Boolean));
-      for (const s of sequences) load(s as string);
-    },
-  );
-
   function of(loc: Localization | null | undefined): string | null {
-    if (!loc?.video_sequence_name) return null;
-    return dives.value[loc.video_sequence_name]?.by_observation[loc.observation_uuid] ?? null;
+    return loc?.identity ?? null;
   }
 
-  /** Record new values (observation -> value or null) in the loaded dives. */
+  /** Record new values (observation -> value or null) on loaded boxes and dives. */
   function apply(values: Record<string, string | null>) {
+    results.setLinks("identity", values);
     const next = { ...dives.value };
+    let touched = false;
     for (const [sequence, dive] of Object.entries(next)) {
       const by = { ...dive.by_observation };
-      let touched = false;
+      let changed = false;
       for (const [obs, value] of Object.entries(values)) {
-        const here = results.list.some((l) => l.observation_uuid === obs && l.video_sequence_name === sequence) ||
-          obs in by;
+        const here =
+          obs in by || results.list.some((l) => l.observation_uuid === obs && l.video_sequence_name === sequence);
         if (!here) continue;
-        touched = true;
+        changed = true;
         if (value === null) delete by[obs];
         else by[obs] = value;
       }
-      if (touched) next[sequence] = { ...dive, by_observation: by };
+      if (changed) {
+        next[sequence] = { ...dive, by_observation: by };
+        touched = true;
+      }
     }
-    dives.value = next;
+    if (touched) dives.value = next;
   }
 
   function dive(sequence: string | null | undefined): DiveIdentities | null {
