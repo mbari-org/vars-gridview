@@ -179,3 +179,53 @@ def test_given_boxes_are_compared_with_each_other(world) -> None:
 
 def test_config_default_keeps_sign_offs_in_memory() -> None:
     assert ServerConfig().db_path is None
+
+
+def _coverage_query(client, column: str, *concepts: str) -> dict:
+    return _query(
+        client, limit=10, constraints=[{"column": column, "in": list(concepts)}]
+    )
+
+
+def test_query_for_frames_signed_off_for_classes(world) -> None:
+    client = _signed_in(world)
+    page = _query(client, limit=10)["localizations"]
+    a = next(x for x in page if x["uuid"] == A)
+    assert _coverage_query(client, "signed_off_for", "Aegina")["total"] == 0
+
+    _sign(client, a["source_id"], "Aegina", "Nanomia")
+
+    found = _coverage_query(client, "signed_off_for", "Aegina", "Nanomia")
+    assert sorted(x["uuid"] for x in found["localizations"]) == [A, B]
+    # Signed off for both, not for this one too.
+    both = _coverage_query(client, "signed_off_for", "Aegina", "Physonectae")
+    assert both["total"] == 0
+
+
+def test_query_leaves_out_frames_signed_off_unless_changed(world) -> None:
+    client = _signed_in(world)
+    page = _query(client, limit=10)["localizations"]
+    a = next(x for x in page if x["uuid"] == A)
+    _sign(client, a["source_id"], "Aegina")
+
+    todo = _coverage_query(client, "not_signed_off_for", "Aegina")
+    assert [x["uuid"] for x in todo["localizations"]] == [C]
+    assert todo["covered"] == 2
+    # Not signed off for every class asked about: still to do.
+    mixed = _coverage_query(client, "not_signed_off_for", "Aegina", "Nanomia")
+    assert mixed["covered"] == 0
+
+    # A new Aegina box on the frame reopens it.
+    _post(
+        client,
+        "/api/localizations",
+        {
+            "source_id": a["source_id"],
+            "box": {"x": 1, "y": 1, "width": 5, "height": 5},
+            "concept": "Aegina",
+            "part": None,
+        },
+    )
+    again = _coverage_query(client, "not_signed_off_for", "Aegina")
+    assert again["covered"] == 0
+    assert len(again["localizations"]) == 4

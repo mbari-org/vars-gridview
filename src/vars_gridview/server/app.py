@@ -15,6 +15,7 @@ from collections import OrderedDict
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, replace
+from functools import partial
 from typing import Annotated
 from uuid import UUID
 
@@ -27,7 +28,7 @@ from fastapi.staticfiles import StaticFiles
 
 from vars_gridview import __version__
 from vars_gridview.server.config import ServerConfig
-from vars_gridview.server.coverage import Coverage, SignOff
+from vars_gridview.server.coverage import Coverage, SignOff, drop_covered, split_terms
 from vars_gridview.server.deps import SESSION_COOKIE, Session
 from vars_gridview.server.frames import FrameCache, FrameSource, crop_frame, encode_jpeg
 from vars_gridview.server.history import Change
@@ -45,6 +46,7 @@ from vars_gridview.server.schemas import (
     Box,
     ClassifyRequest,
     ConceptRemap,
+    Constraint,
     CoverageLookup,
     CreateRequest,
     DeletePlan,
@@ -223,22 +225,40 @@ def create_app(
             raise HTTPException(
                 422, f"Page size is limited to {config.max_page_size:,}"
             )
+        terms = split_terms(body.constraints)
+        constraints = terms.constraints
+        if terms.signed:
+            moments = coverage.signed_for(terms.signed)
+            if not moments:
+                return QueryPage(
+                    total=0, offset=0, limit=body.limit, localizations=[], skipped=0
+                )
+            constraints = [
+                *constraints,
+                Constraint(column="imaged_moment_uuid", in_=sorted(moments)),
+            ]
+        keep = None
+        if terms.unsigned:
+            signed = coverage.signed_for(terms.unsigned)
+            keep = partial(drop_covered, concepts=terms.unsigned, signed=signed)
         if body.vector is not None:
             return _upstream(
                 run_vector_query,
                 session,
-                body.constraints,
+                constraints,
                 body.vector,
                 vectors,
                 cropper(session),
+                keep,
             )
         return _upstream(
             run_query,
             session,
-            body.constraints,
+            constraints,
             body.limit,
             body.offset,
             body.previous_total,
+            keep,
         )
 
     # Edits

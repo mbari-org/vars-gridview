@@ -76,6 +76,8 @@ export interface QueryPage {
   localizations: Localization[];
   skipped: number;
   skipped_boxes: SkippedBox[];
+  /** Boxes left out as on frames already signed off for the query's classes. */
+  covered?: number;
 }
 
 export interface RepairResult {

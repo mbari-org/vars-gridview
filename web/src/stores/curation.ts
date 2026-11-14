@@ -112,9 +112,14 @@ export const useCuration = defineStore("curation", () => {
     },
   );
 
-  /** The query's exact concepts, as one comparable string. */
+  /**
+   * The query's classes, as one comparable string: a sign-off filter's
+   * concepts, else its exact concept filter's.
+   */
   function conceptKey(): string {
-    const named = query.filters.filter((f) => f.kind === "concept").flatMap((f) => f.values);
+    const of = (kinds: string[]) => query.filters.filter((f) => kinds.includes(f.kind)).flatMap((f) => f.values);
+    const coverage = of(["signed-off", "not-signed-off"]);
+    const named = coverage.length ? coverage : of(["concept"]);
     return [...new Set(named)].sort().join("\n");
   }
 

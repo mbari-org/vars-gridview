@@ -10,6 +10,7 @@ deletes the moment too.
 from __future__ import annotations
 
 import json
+import re
 import threading
 import uuid as uuid_lib
 from datetime import UTC, datetime
@@ -140,8 +141,12 @@ class InMemoryAnnosaurus:
             if values is not None and c.column in QUERY_SELECT_COLUMNS:
                 rows = [r for r in rows if str(r.get(c.column)) in values]
             elif c.column == "link_value" and (c.like or c.notlike):
-                key = (c.like or c.notlike).split('"')[1]
-                rows = [r for r in rows if (key in r["link_value"]) == bool(c.like)]
+                pattern = _like(c.like or c.notlike)
+                rows = [
+                    r
+                    for r in rows
+                    if bool(pattern.fullmatch(r["link_value"])) == bool(c.like)
+                ]
             elif c.min is not None or c.max is not None or c.minmax:
                 lo = c.minmax[0] if c.minmax else c.min
                 hi = c.minmax[1] if c.minmax else c.max
@@ -388,3 +393,11 @@ class InMemoryAnnosaurus:
 
 
 __all__ = ["InMemoryAnnosaurus", "MemoryResponse"]
+
+
+def _like(pattern: str) -> re.Pattern:
+    """SQL LIKE as a regex: % is any run, _ any one character."""
+    parts = (
+        ".*" if ch == "%" else "." if ch == "_" else re.escape(ch) for ch in pattern
+    )
+    return re.compile("".join(parts), re.DOTALL)

@@ -7,6 +7,7 @@ download, parse, resolve proxy videos, then build one record per box.
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from datetime import datetime
 from uuid import UUID
 
@@ -32,6 +33,9 @@ from vars_gridview.services.skips import Skip, repair_box
 from vars_gridview.services.vectors import VectorServiceError
 
 _log = logging.getLogger(__name__)
+
+# Narrows the boxes a query found, after VARS (the sign-off filter).
+Keep = Callable[[list[LocalizationRecord]], list[LocalizationRecord]]
 
 
 def build_request(
@@ -70,6 +74,7 @@ def run_vector_query(
     vector: VectorQuery,
     vectors: VectorService,
     crop: CropLoader,
+    keep: Keep | None = None,
 ) -> QueryPage:
     """Boxes nearest a description or example boxes, best match first.
 
@@ -105,7 +110,8 @@ def run_vector_query(
     # A box comes back once per image on its moment, so allow many rows per
     # box; the UUID list bounds the result anyway.
     request = build_request(narrowed, len(scores) * ROWS_PER_BOX, 0)
-    records, skips, rows = fetch_records(session, request, generation)
+    found, skips, rows = fetch_records(session, request, generation)
+    records = keep(found) if keep else found
     localizations = []
     for record in records:
         session.registry.add(record)
@@ -121,6 +127,7 @@ def run_vector_query(
         localizations=localizations,
         skipped=len(skipped),
         skipped_boxes=skipped,
+        covered=len(found) - len(records),
     )
 
 
@@ -130,6 +137,7 @@ def run_query(
     limit: int,
     offset: int,
     previous_total: int | None = None,
+    keep: Keep | None = None,
 ) -> QueryPage:
     """Fetch one page of localizations and register them in *session*.
 
@@ -150,9 +158,8 @@ def run_query(
     if previous_total is not None and offset > 0 and total < previous_total:
         offset = max(offset - min(previous_total - total, limit), 0)
     request = build_request(constraints, limit, offset)
-    records, skips, rows = fetch_records(
-        session, request, session.registry.begin_query()
-    )
+    found, skips, rows = fetch_records(session, request, session.registry.begin_query())
+    records = keep(found) if keep else found
     for record in records:
         session.registry.add(record)
     localizations = [r.to_schema() for r in records]
@@ -165,6 +172,7 @@ def run_query(
         localizations=localizations,
         skipped=len(skipped),
         skipped_boxes=skipped,
+        covered=len(found) - len(records),
     )
 
 

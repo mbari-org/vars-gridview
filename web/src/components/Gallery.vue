@@ -454,6 +454,10 @@ function onSortChange() {
       Showing {{ plural(view.visible.length, "box", "boxes") }} of {{ results.list.length.toLocaleString() }} on this page
       <button class="btn ghost sm" @click="view.clearFilters()">Show all</button>
     </div>
+    <div v-if="results.covered" class="filterbar">
+      <Icon name="signed" :size="14" />
+      {{ plural(results.covered, "box", "boxes") }} on frames already signed off were left out of this page.
+    </div>
     <div v-if="results.skipped" class="filterbar warn">
       <Icon name="alert" :size="14" />
       {{ plural(results.skipped, "box", "boxes") }} on this page could not be shown.

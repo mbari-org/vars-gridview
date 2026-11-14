@@ -46,6 +46,10 @@ export const FILTERS: FilterDef[] = [
   { kind: "verifier", label: "Verified by", hint: "Boxes verified by a user", input: pick("users", false) },
   { kind: "verified", label: "Verified", hint: "Only boxes someone has verified", input: { type: "flag" } },
   { kind: "unverified", label: "Not verified", hint: "Only boxes nobody has verified", input: { type: "flag" } },
+  { kind: "training", label: "Marked for training", hint: "Only boxes tagged for training", input: { type: "flag" } },
+  { kind: "not-training", label: "Not marked for training", hint: "Only boxes not tagged for training", input: { type: "flag" } },
+  { kind: "signed-off", label: "Signed off for", hint: "Frames checked for every one of these exact concepts", input: pick("concepts"), column: "signed_off_for" },
+  { kind: "not-signed-off", label: "Not signed off for", hint: "Frames still to check for these exact concepts, or changed since", input: pick("concepts"), column: "not_signed_off_for" },
   { kind: "generator", label: "Generator", hint: "Model or tool that created the box", input: text("e.g. yolov8") },
   { kind: "depth", label: "Depth", hint: "Depth range in meters", input: { type: "range", unit: "m" }, column: "depth_meters" },
   { kind: "chief_scientist", label: "Chief scientist", hint: "Exact name", input: text("Name"), column: "chief_scientist" },
@@ -96,6 +100,10 @@ export function toConstraints(filter: QueryFilter): Constraint[] {
       return [{ column: "link_value", notlike: jsonLike("verifier") }];
     case "verifier":
       return [{ column: "link_value", like: jsonLike("verifier", filter.values[0]) }];
+    case "training":
+      return [{ column: "link_value", like: jsonLike("tags", "training") }];
+    case "not-training":
+      return [{ column: "link_value", notlike: jsonLike("tags", "training") }];
     case "generator":
       return [{ column: "link_value", like: jsonLike("generator", filter.values[0]) }];
     case "depth": {

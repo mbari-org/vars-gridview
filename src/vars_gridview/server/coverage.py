@@ -17,6 +17,8 @@ import json
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
+from vars_gridview.server.registry import LocalizationRecord
+from vars_gridview.server.schemas import Constraint
 from vars_gridview.server.userdata import UserData
 
 _SCHEMA = """
@@ -97,6 +99,31 @@ class Coverage:
                     out.setdefault(row["moment_uuid"], []).append(_signoff(row))
         return out
 
+    def signed_for(self, concepts: list[str]) -> dict[str, set[str]]:
+        """Moments signed off for every one of *concepts*, with the boxes
+        recorded for them."""
+        wanted = set(concepts)
+        found: dict[str, dict[str, list[str]]] = {}
+        unique = sorted(wanted)
+        with self._data.transaction() as db:
+            for start in range(0, len(unique), _BATCH):
+                batch = unique[start : start + _BATCH]
+                marks = ",".join("?" * len(batch))
+                rows = db.execute(
+                    "SELECT moment_uuid, concept, boxes FROM class_signoffs"
+                    f" WHERE concept IN ({marks})",
+                    batch,
+                ).fetchall()
+                for row in rows:
+                    found.setdefault(row["moment_uuid"], {})[row["concept"]] = (
+                        json.loads(row["boxes"])
+                    )
+        return {
+            m: {u for boxes in by.values() for u in boxes}
+            for m, by in found.items()
+            if set(by) == wanted
+        }
+
     def all(self) -> list[SignOff]:
         """Every sign-off, oldest first, one per moment and concept."""
         with self._data.transaction() as db:
@@ -114,3 +141,55 @@ def _signoff(row) -> SignOff:
         row["signed_at"],
         json.loads(row["boxes"]),
     )
+
+
+# Query filters on sign-offs; not Annosaurus columns, so the server applies them.
+SIGNED_OFF_FOR = "signed_off_for"
+NOT_SIGNED_OFF_FOR = "not_signed_off_for"
+
+
+@dataclass(frozen=True)
+class CoverageTerms:
+    """The sign-off filters of a query, split from its VARS constraints."""
+
+    constraints: list[Constraint]
+    signed: list[str]
+    unsigned: list[str]
+
+
+def split_terms(constraints: list[Constraint]) -> CoverageTerms:
+    rest: list[Constraint] = []
+    signed: list[str] = []
+    unsigned: list[str] = []
+    for c in constraints:
+        values = [c.equals] if c.equals is not None else list(c.in_ or [])
+        if c.column == SIGNED_OFF_FOR:
+            signed.extend(values)
+        elif c.column == NOT_SIGNED_OFF_FOR:
+            unsigned.extend(values)
+        else:
+            rest.append(c)
+    return CoverageTerms(rest, sorted(set(signed)), sorted(set(unsigned)))
+
+
+def drop_covered(
+    records: list[LocalizationRecord],
+    concepts: list[str],
+    signed: dict[str, set[str]],
+) -> list[LocalizationRecord]:
+    """Leave out boxes on moments signed off for all *concepts*, unless a box
+    of one of them there was not recorded at sign-off (the frame changed)."""
+    wanted = set(concepts)
+    changed = {
+        m
+        for r in records
+        if (m := str(r.association.observation.imaged_moment_uuid)) in signed
+        and r.association.concept in wanted
+        and str(r.association.uuid) not in signed[m]
+    }
+    return [
+        r
+        for r in records
+        if (m := str(r.association.observation.imaged_moment_uuid)) not in signed
+        or m in changed
+    ]

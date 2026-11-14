@@ -125,6 +125,8 @@ class QueryPage(BaseModel):
     localizations: list[Localization]
     skipped: int
     skipped_boxes: list[SkippedBox] = Field(default_factory=list)
+    # Boxes left out as on frames already signed off for the query's classes.
+    covered: int = 0
 
 
 class SelectionRequest(BaseModel):
