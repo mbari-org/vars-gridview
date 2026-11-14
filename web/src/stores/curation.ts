@@ -11,8 +11,10 @@ import {
 } from "@/lib/coverage";
 import { groupPairs } from "@/lib/duplicates";
 import { plural } from "@/lib/labels";
+import { load, save } from "@/lib/storage";
 import { usePrefs } from "@/stores/prefs";
 import { useQuery } from "@/stores/query";
+import { useSession } from "@/stores/session";
 import { useResults } from "@/stores/results";
 import { useStage } from "@/stores/stage";
 import { useToasts } from "@/stores/toasts";
@@ -34,6 +36,19 @@ export const useCuration = defineStore("curation", () => {
    */
   const classes = ref<string[]>([]);
   let queryClasses = "";
+  // Per user, like the query being built; a reload keeps the campaign.
+  const session = useSession();
+  const key = () => `${session.username}:coverageClasses`;
+  watch(
+    () => session.username,
+    () => {
+      classes.value = load<string[]>(key(), []);
+      // Only a change to the query's concepts replaces what was kept.
+      queryClasses = conceptKey();
+    },
+    { immediate: true },
+  );
+  watch(classes, (v) => save(key(), v));
 
   /** Sign-offs by imaged moment and concept, for moments of loaded boxes. */
   const signoffs = shallowRef<SignOffs>({});
@@ -83,10 +98,9 @@ export const useCuration = defineStore("curation", () => {
       signoffs.value = {};
       asked = new Set();
       nearPairs.value = [];
-      const named = query.filters.filter((f) => f.kind === "concept").flatMap((f) => f.values);
-      const key = [...new Set(named)].sort().join("\n");
-      if (key && key !== queryClasses) classes.value = key.split("\n");
-      queryClasses = key;
+      const named = conceptKey();
+      if (named && named !== queryClasses) classes.value = named.split("\n");
+      queryClasses = named;
     },
   );
   // New boxes (pages, whole frames, copies) may sit on signed-off frames.
@@ -97,6 +111,12 @@ export const useCuration = defineStore("curation", () => {
       timer = setTimeout(lookup, 150);
     },
   );
+
+  /** The query's exact concepts, as one comparable string. */
+  function conceptKey(): string {
+    const named = query.filters.filter((f) => f.kind === "concept").flatMap((f) => f.values);
+    return [...new Set(named)].sort().join("\n");
+  }
 
   function status(sourceId: string): FrameStatus {
     return frameStatus(results.onSameFrame(sourceId), signoffs.value, classes.value, stage.loaded.has(sourceId));
