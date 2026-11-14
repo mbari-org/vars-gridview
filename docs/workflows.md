@@ -73,6 +73,23 @@ detectors and classifiers fail when the data is wrong, not from taste.
 - *Checking for a class can mean finding none.* **Done:** a sign-off with
   no boxes of the class is a negative: the class was looked for and is
   absent. Negatives matter as much as boxes for a detector.
+- *A campaign has to find the frames where a class was missed.* A query for
+  a class's boxes only returns frames that already have one, so it can
+  never show a frame where every one was missed. **Done:** campaigns start
+  from frames instead: query a dive, a time range, or the boxes *Marked for
+  training*, and add *Not signed off for* with the classes being checked.
+  That filter leaves out frames already signed off for all of them (unless
+  a box of one appeared since), so paging walks only unfinished frames;
+  the page says how many boxes it left out. *Signed off for* opens the
+  finished ones. The classes being checked follow the filter, and are
+  remembered across reloads.
+- *Some animals come in swarms too thick to box one by one.* VARS records a
+  box around a group with `population-quantity` on the observation (999
+  for "a bunch"). For training that is a crowd region (COCO's `iscrowd`):
+  neither one instance nor background. **Done:** tiles show *many* or the
+  count, the observation panel sets a count, a bunch, or one animal, and
+  the context menu toggles it, all undoable. A class sign-off counts such
+  boxes as boxed; the stage says how many there are.
 - *I want to know how far along a set is.* **Done:** the Coverage filter
   counts the page's frames still to do and done for the classes being
   checked, and shows only one or the other. Frame tiles carry a shield:
@@ -117,10 +134,23 @@ detectors and classifiers fail when the data is wrong, not from taste.
 
 ### Review someone's work (reviewer)
 
-- *Show me what changed today, or what a person verified.* Observer and
-  Verified by filters cover part of it. **Not done:** a persistent activity
-  log (GridView only keeps undo history per session). Worth doing next; see
-  below.
+- *Show me what changed today, or what a person verified.* Undo history
+  is per session and gone on sign-out. **Done:** an activity log kept by
+  the server for everyone: every change that changed something (label,
+  verify, training, accept, move, draw, delete, individual, group, undo,
+  redo, sign-off, reopen), with who, when and the boxes. The Activity
+  dialog (top bar) filters by person, kind and period, and opens one
+  entry's boxes or all of them as a list noted with what was done.
+  `GET /api/activity` serves the same.
+
+### Know what the training set holds (curator)
+
+- *Which classes are over- and under-represented?* Page counts only cover
+  the page. **Done:** the Training set dialog (top bar) counts training
+  boxes per concept across all of VARS, or within the query's filters,
+  with how many are verified and how many frames are signed off for each
+  (boxed, or checked and absent). Concepts far below the median are marked
+  rare; each opens its training boxes.
 
 ### Share and repeat work (everyone)
 
@@ -128,23 +158,18 @@ detectors and classifiers fail when the data is wrong, not from taste.
 
 ## Not done yet
 
-Ranked by what they would save.
-
-1. **Activity log.** Persist each user's edits (what, when, which boxes) in
-   GridView's database, so "my edits today" and "boxes Susan verified this
-   week" open as lists. Needed for review and for saying what went into a
-   training set.
-2. **Twin imaged moments.** A frame's boxes are found through the imaged
-   moments the query returned. Boxes on a second moment a few milliseconds
-   away on the same video are the same frame to a person, but GridView shows
-   them as a different frame. Finding them needs a time-window query per
-   frame; merging them needs moving observations between moments in VARS.
-3. **Coverage in queries.** Sign-offs filter the loaded page. A query filter
-   ("frames not yet signed off for Nanomia bijuga") would let a coverage
-   campaign page through the archive without loading finished frames.
-4. **Background frames.** Negatives cover frames that have some box on
+1. **Twin imaged moments.** A frame's boxes are found through the imaged
+   moments the query returned. Two imaged moments a few milliseconds apart
+   on the same video (two annotators, or a detector and a person, each
+   creating their own) are one frame to a person but two frames to
+   GridView, so a sign-off or a duplicate check sees half the boxes.
+   Finding them needs a time-window query per frame; merging them needs
+   moving observations between moments in VARS. On hold.
+2. **Background frames.** Negatives cover frames that have some box on
    them. Frames with nothing on them at all have no box for a query to
    find; signing those off needs frames to come from somewhere other than a
    box query (a video and time, or an image reference).
-5. **Class balance.** Counts of training boxes per concept across the
-   archive (not just the page), to see what is over- and under-represented.
+3. **Finding misses.** Before signing off a class on a frame, show regions
+   that look like the class but have no box (vector search over unboxed
+   crops, or a detector's proposals). Depends on how well unboxed crops
+   embed.
