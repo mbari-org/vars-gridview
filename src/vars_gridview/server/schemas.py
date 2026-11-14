@@ -230,6 +230,21 @@ class ActivityPage(BaseModel):
     users: list[str]
 
 
+class BalanceRequest(BaseModel):
+    """Count training boxes within these constraints (none: all of VARS)."""
+
+    constraints: list[Constraint] = Field(default_factory=list)
+
+
+class ConceptBalanceInfo(BaseModel):
+    concept: str
+    training: int
+    verified: int
+    # Frames (imaged moments) signed off for the concept: boxed, or absent.
+    exhaustive: int = 0
+    negative: int = 0
+
+
 class SignOffRequest(BaseModel):
     """Concepts checked on a frame, each matched exactly."""
 
@@ -446,8 +461,10 @@ __all__ = [
     "ActivityPage",
     "Arrangement",
     "AssociationInfo",
+    "BalanceRequest",
     "Box",
     "ClassifyRequest",
+    "ConceptBalanceInfo",
     "ConceptRemap",
     "Constraint",
     "CoverageLookup",

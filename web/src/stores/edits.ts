@@ -22,6 +22,7 @@ export type Dialog =
   | { kind: "settings" }
   | { kind: "identity" }
   | { kind: "activity" }
+  | { kind: "balance" }
   | null;
 
 /** What to do with observations a delete leaves without boxes. */

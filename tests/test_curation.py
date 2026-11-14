@@ -266,3 +266,35 @@ def test_population_takes_a_count_only(world) -> None:
         headers=HEADERS,
     )
     assert response.status_code == 422
+
+
+def test_balance_counts_training_boxes_per_concept(world) -> None:
+    client = _signed_in(world)
+    page = _query(client, limit=10)["localizations"]
+    a = next(x for x in page if x["uuid"] == A)
+    _post(client, "/api/localizations/training", {"uuids": [A, B, C], "training": True})
+    _post(client, "/api/localizations/verify", {"uuids": [A], "verified": True})
+    _post(client, "/api/localizations/label", {"uuids": [C], "concept": "Nanomia"})
+    signed = _sign(client, a["source_id"], "Aegina", "Bathochordaeus")
+    assert signed.status_code == 200, signed.text
+
+    rows = {r["concept"]: r for r in _post(client, "/api/balance", {})}
+
+    assert rows["Aegina"] == {
+        "concept": "Aegina",
+        "training": 2,
+        "verified": 1,
+        "exhaustive": 1,
+        "negative": 0,
+    }
+    assert (rows["Nanomia"]["training"], rows["Nanomia"]["exhaustive"]) == (1, 0)
+    # Checked for, none there, nothing in training.
+    batho = rows["Bathochordaeus"]
+    assert (batho["training"], batho["negative"]) == (0, 1)
+
+    scoped = _post(
+        client,
+        "/api/balance",
+        {"constraints": [{"column": "concept", "equals": "Nanomia"}]},
+    )
+    assert [r["concept"] for r in scoped] == ["Nanomia"]

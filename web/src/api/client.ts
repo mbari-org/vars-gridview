@@ -1,5 +1,6 @@
 import type {
   ActivityPage,
+  ConceptBalance,
   Box,
   Constraint,
   DiveIdentities,
@@ -123,6 +124,7 @@ export const api = {
     if (filter.limit) params.set("limit", String(filter.limit));
     return request<ActivityPage>("GET", `/activity?${params}`);
   },
+  balance: (constraints: Constraint[]) => request<ConceptBalance[]>("POST", "/balance", { constraints }),
   metrics: (uuids: string[]) =>
     request<Record<string, Record<string, number>>>("POST", "/metrics", { uuids }),
   vectorStatus: () => request<VectorStatus>("GET", "/vectors/status"),

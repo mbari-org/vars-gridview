@@ -245,3 +245,12 @@ export interface ActivityPage {
   entries: ActivityEntry[];
   users: string[];
 }
+
+/** Training boxes for one concept, and frames signed off for it. */
+export interface ConceptBalance {
+  concept: string;
+  training: number;
+  verified: number;
+  exhaustive: number;
+  negative: number;
+}

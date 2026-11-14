@@ -124,6 +124,24 @@ class Coverage:
             if set(by) == wanted
         }
 
+    def counts(self) -> dict[str, tuple[int, int]]:
+        """Per concept: moments signed off exhaustive (with boxes), and
+        negative (none there)."""
+        with self._data.transaction() as db:
+            rows = db.execute(
+                "SELECT concept, boxes = '[]' AS negative, COUNT(*) AS n"
+                " FROM class_signoffs GROUP BY concept, negative"
+            ).fetchall()
+        out: dict[str, tuple[int, int]] = {}
+        for r in rows:
+            exhaustive, negative = out.get(r["concept"], (0, 0))
+            if r["negative"]:
+                negative += r["n"]
+            else:
+                exhaustive += r["n"]
+            out[r["concept"]] = (exhaustive, negative)
+        return out
+
     def all(self) -> list[SignOff]:
         """Every sign-off, oldest first, one per moment and concept."""
         with self._data.transaction() as db:

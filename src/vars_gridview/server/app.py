@@ -29,6 +29,7 @@ from fastapi.staticfiles import StaticFiles
 
 from vars_gridview import __version__
 from vars_gridview.server.activity import ACTIONS, Activity
+from vars_gridview.server.balance import training_balance
 from vars_gridview.server.config import ServerConfig
 from vars_gridview.server.coverage import Coverage, SignOff, drop_covered, split_terms
 from vars_gridview.server.deps import SESSION_COOKIE, Session
@@ -47,8 +48,10 @@ from vars_gridview.server.schemas import (
     ActivityPage,
     Arrangement,
     AssociationInfo,
+    BalanceRequest,
     Box,
     ClassifyRequest,
+    ConceptBalanceInfo,
     ConceptRemap,
     Constraint,
     CoverageLookup,
@@ -665,6 +668,46 @@ def create_app(
             body.value or "one",
         )
         return MutationResult(populations=after, failures=failures, change=change_id)
+
+    # Class balance
+
+    @api.post("/balance")
+    def balance(body: BalanceRequest, session: Session) -> list[ConceptBalanceInfo]:
+        """Training boxes per concept, with how many frames are signed off."""
+        terms = split_terms(body.constraints)
+        constraints = terms.constraints
+        if terms.signed:
+            moments = coverage.signed_for(terms.signed)
+            if not moments:
+                return []
+            constraints = [
+                *constraints,
+                Constraint(column="imaged_moment_uuid", in_=sorted(moments)),
+            ]
+        counts = _upstream(training_balance, session.services.annosaurus, constraints)
+        signed = coverage.counts()
+        out = [
+            ConceptBalanceInfo(
+                concept=b.concept,
+                training=b.training,
+                verified=b.verified,
+                exhaustive=signed.get(b.concept, (0, 0))[0],
+                negative=signed.get(b.concept, (0, 0))[1],
+            )
+            for b in counts
+        ]
+        if body.constraints:
+            return out
+        # Across all of VARS, classes checked for but not yet in training count too.
+        seen = {b.concept for b in counts}
+        out += [
+            ConceptBalanceInfo(
+                concept=c, training=0, verified=0, exhaustive=e, negative=n
+            )
+            for c, (e, n) in sorted(signed.items())
+            if c not in seen
+        ]
+        return out
 
     # Activity
 
