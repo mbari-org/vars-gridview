@@ -70,6 +70,16 @@ export const usePrefs = defineStore("prefs", () => {
   let synced = "";
   let timer: ReturnType<typeof setTimeout> | undefined;
 
+  /**
+   * Replace the values in place. Components hold the prefs object itself
+   * (`const { prefs } = usePrefs()`), so it must never be swapped out.
+   */
+  function replace(next: Prefs) {
+    const target = prefs.value as Record<string, unknown>;
+    for (const k of Object.keys(target)) if (!(k in next)) delete target[k];
+    Object.assign(target, next);
+  }
+
   function fromBrowser(): Partial<Prefs> {
     const stored = upgradePrefs(load<Record<string, unknown>>(key(), {}));
     // Kept on its own before it was a preference.
@@ -82,7 +92,7 @@ export const usePrefs = defineStore("prefs", () => {
     try {
       const remote = upgradePrefs(await api.prefs());
       if (Object.keys(remote).length) {
-        prefs.value = { ...DEFAULTS, ...remote };
+        replace({ ...DEFAULTS, ...remote });
         synced = JSON.stringify(prefs.value);
       } else if (Object.keys(local).length) {
         // First sign-in since prefs moved to the server: bring this browser's.
@@ -109,7 +119,7 @@ export const usePrefs = defineStore("prefs", () => {
   watch(
     () => [session.status, session.username] as const,
     ([status]) => {
-      prefs.value = { ...DEFAULTS, ...fromBrowser() };
+      replace({ ...DEFAULTS, ...fromBrowser() });
       synced = "";
       if (status === "signed-in") fromServer();
     },
@@ -149,7 +159,7 @@ export const usePrefs = defineStore("prefs", () => {
   }
 
   function reset() {
-    prefs.value = { ...DEFAULTS, favorites: prefs.value.favorites };
+    replace({ ...DEFAULTS, favorites: prefs.value.favorites });
   }
 
   return { prefs, reset, resetDisplay, cropFx, frameFx, imageFilter, DEFAULTS };
