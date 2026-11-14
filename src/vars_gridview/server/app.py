@@ -128,6 +128,8 @@ IMAGE_CACHE = "private, max-age=604800, immutable"
 # A frame that has not loaded by then fails, rather than holding a worker
 # while Beholder or the image host is shedding load.
 FRAME_DEADLINE_SECONDS = 20.0
+# Requests and frame loads slower than this are logged with their time.
+SLOW_SECONDS = 1.0
 
 
 def _utc(when: datetime | None) -> str | None:
@@ -174,6 +176,15 @@ def create_app(
         ):
             return JSONResponse({"detail": "Missing X-GridView header"}, 403)
         return await call_next(request)
+
+    @app.middleware("http")
+    async def log_slow(request: Request, call_next):
+        start = time.monotonic()
+        response = await call_next(request)
+        took = time.monotonic() - start
+        if took > SLOW_SECONDS and request.url.path.startswith("/api/"):
+            _log.info("slow %s %s: %.1fs", request.method, request.url.path, took)
+        return response
 
     api = APIRouter(prefix="/api")
 
@@ -1048,12 +1059,23 @@ def create_app(
         roi = session.services.roi
 
         def fetch():
-            deadline = time.monotonic() + FRAME_DEADLINE_SECONDS
-            return roi.fetch_full_image(
+            start = time.monotonic()
+            deadline = start + FRAME_DEADLINE_SECONDS
+            frame = roi.fetch_full_image(
                 source.url,
                 source.elapsed_time_millis,
                 should_cancel=lambda: time.monotonic() > deadline,
             )
+            took = time.monotonic() - start
+            if took > SLOW_SECONDS or frame is None:
+                _log.info(
+                    "frame %s (%s) %s in %.1fs",
+                    source.id,
+                    "video" if source.is_video else "image",
+                    "failed" if frame is None else "loaded",
+                    took,
+                )
+            return frame
 
         frame = frames.get(source.id, fetch)
         if frame is None:

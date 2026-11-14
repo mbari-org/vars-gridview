@@ -7,6 +7,7 @@ download, parse, resolve proxy videos, then build one record per box.
 from __future__ import annotations
 
 import logging
+import time
 from collections.abc import Callable
 from datetime import datetime
 from uuid import UUID
@@ -93,10 +94,13 @@ def run_vector_query(
         raise VectorServiceError(
             "Those boxes are no longer loaded; run the query again"
         )
+    start = time.monotonic()
     query = vectors.query_vector(vector.model, crop, text=vector.text, anchors=anchors)
+    embedded = time.monotonic()
     hits = vectors.search(
         query, vector.model, vector.limit, payload_filter(constraints)
     )
+    searched = time.monotonic()
     if vector.min_score is not None:
         hits = [h for h in hits if h.score >= vector.min_score]
     scores = {h.id.lower(): h.score for h in hits}
@@ -113,6 +117,13 @@ def run_vector_query(
     # box; the UUID list bounds the result anyway.
     request = build_request(narrowed, len(scores) * ROWS_PER_BOX, 0)
     found, skips, rows = fetch_records(session, request, generation)
+    _log.info(
+        "vector query: %d hits; embed %.1fs, search %.1fs, VARS %.1fs",
+        len(hits),
+        embedded - start,
+        searched - embedded,
+        time.monotonic() - searched,
+    )
     records = keep(found) if keep else found
     localizations = []
     for record in records:
