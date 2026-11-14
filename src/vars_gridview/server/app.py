@@ -65,6 +65,7 @@ from vars_gridview.server.schemas import (
     MapRequest,
     MutationResult,
     ObservationInfo,
+    PopulationRequest,
     QueryPage,
     QueryRequest,
     RepairResult,
@@ -102,6 +103,8 @@ from vars_gridview.services.display import (
 from vars_gridview.services.display import sharpen as display_sharpen
 from vars_gridview.services.identity import as_number, load_identities, set_identities
 from vars_gridview.services.image_metrics import measure
+from vars_gridview.services.observation_links import set_links
+from vars_gridview.services.population import POPULATION_LINK
 from vars_gridview.services.skips import repair_box
 from vars_gridview.services.vectors import (
     EmbeddingClient,
@@ -403,14 +406,21 @@ def create_app(
             for obs, before, after in change.identities
         }
         result = _upstream(
-            set_identities, session.services.operations.annotations, values
+            set_links, session.services.operations.annotations, change.link, values
         )
-        return MutationResult(
-            identities={
-                str(o): v for o, v in values.items() if o not in result.failures
-            },
-            failures=[Failure(uuid=o, error=e) for o, e in result.failures.items()],
-        )
+        done = {str(o): v for o, v in values.items() if o not in result.failures}
+        failures = [Failure(uuid=o, error=e) for o, e in result.failures.items()]
+        if change.link == POPULATION_LINK:
+            remember_populations(session, done)
+            return MutationResult(populations=done, failures=failures)
+        return MutationResult(identities=done, failures=failures)
+
+    def remember_populations(
+        session: UserSession, values: dict[str, str | None]
+    ) -> None:
+        for obs, value in values.items():
+            for record in session.registry.on_observation(UUID(obs)):
+                record.population = value
 
     @api.post("/history/{change_id}/undo")
     def undo(change_id: str, session: Session) -> MutationResult:
@@ -544,6 +554,50 @@ def create_app(
             failures=failures,
             change=change_id,
         )
+
+    @api.post("/localizations/population")
+    def set_population(body: PopulationRequest, session: Session) -> MutationResult:
+        """Mark boxes as drawn around a group of N (999: a bunch), or not."""
+        records, missing = session.registry.records(body.uuids)
+        if not records:
+            raise HTTPException(
+                404, "None of those boxes are loaded; run the query again"
+            )
+        ops = session.services.operations
+        observations = list(
+            dict.fromkeys(r.association.observation.uuid for r in records)
+        )
+        with session.edit_lock:
+            result = _upstream(
+                set_links,
+                ops.annotations,
+                POPULATION_LINK,
+                dict.fromkeys(observations, body.value),
+            )
+            after = {str(o): a for o, (_, a) in result.changed.items()}
+            remember_populations(session, after)
+            steps = [(o, b, a) for o, (b, a) in result.changed.items() if b != a]
+            change_id = (
+                session.history.add(
+                    Change(
+                        kind="identity",
+                        records={},
+                        identities=steps,
+                        link=POPULATION_LINK,
+                    )
+                )
+                if steps
+                else None
+            )
+        failures = [
+            Failure(
+                uuid=r.association.uuid,
+                error=result.failures[r.association.observation.uuid],
+            )
+            for r in records
+            if r.association.observation.uuid in result.failures
+        ] + [Failure(uuid=u, error="Not loaded; run the query again") for u in missing]
+        return MutationResult(populations=after, failures=failures, change=change_id)
 
     # Frames
 

@@ -5,7 +5,7 @@ import type { Localization, ObservationInfo } from "@/api/types";
 import Icon from "@/components/Icon.vue";
 import { describeAssociation, ORDER, type ShownAssociation } from "@/lib/associations";
 import { conceptColor } from "@/lib/color";
-import { formatTimestamp, plural } from "@/lib/labels";
+import { formatTimestamp, groupOf, MANY, plural } from "@/lib/labels";
 import { useEdits } from "@/stores/edits";
 import { useIdentity } from "@/stores/identity";
 import { useResults } from "@/stores/results";
@@ -61,6 +61,27 @@ const shown = computed<ShownAssociation[]>(() => {
   return list.sort((a, b) => ORDER.indexOf(a.kind) - ORDER.indexOf(b.kind));
 });
 const of = (kind: ShownAssociation["kind"]) => shown.value.filter((a) => a.kind === kind);
+// population-quantity has its own row; the box keeps it current after edits.
+const counts = computed(() => of("count").filter((a) => a.name !== "population-quantity"));
+
+/** Group size being typed. */
+const count = ref("");
+watch(
+  () => props.loc.uuid,
+  () => (count.value = ""),
+);
+
+/** Mark this box, or the selection it is part of, as drawn around a group. */
+function setGroup(value: string | null) {
+  const uuids = selection.selected.has(props.loc.uuid) ? selection.ordered : [props.loc.uuid];
+  edits.setPopulation(uuids, value);
+  count.value = "";
+}
+
+function setCount() {
+  const n = Number(count.value.trim());
+  if (Number.isInteger(n) && n >= 1 && n <= 999999) setGroup(String(n));
+}
 const number = computed(() => identity.of(props.loc) ?? of("identity")[0]?.value ?? null);
 const certainty = computed(() => of("certainty")[0]?.value ?? null);
 
@@ -126,6 +147,20 @@ const duration = computed(() => {
       </button>
     </div>
 
+    <div class="group" :class="{ on: loc.population }">
+      <span class="faint what">{{ loc.population ? `Box around ${groupOf(loc.population)}` : "Box around one animal" }}</span>
+      <input
+        v-model="count"
+        class="input"
+        inputmode="numeric"
+        placeholder="How many"
+        title="population-quantity: how many animals the box holds; Enter to set"
+        @keydown.enter.prevent="setCount"
+      />
+      <button class="btn sm" title="population-quantity 999: a bunch, not counted" @click="setGroup(MANY)">A bunch</button>
+      <button v-if="loc.population" class="btn sm ghost" title="Remove population-quantity" @click="setGroup(null)">One</button>
+    </div>
+
     <blockquote v-for="(a, i) in of('text')" :key="`t${i}`" :title="a.name">
       {{ a.value }}
     </blockquote>
@@ -139,8 +174,8 @@ const duration = computed(() => {
       </span>
     </div>
 
-    <div v-if="of('descriptor').length || of('behavior').length || of('count').length" class="chips">
-      <span v-for="(a, i) in of('count')" :key="`c${i}`" class="chip count">
+    <div v-if="of('descriptor').length || of('behavior').length || counts.length" class="chips">
+      <span v-for="(a, i) in counts" :key="`c${i}`" class="chip count">
         {{ a.name }} <strong>{{ a.value ?? "yes" }}</strong>
       </span>
       <span v-for="(a, i) in of('descriptor')" :key="`d${i}`" class="chip">
@@ -188,6 +223,23 @@ const duration = computed(() => {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+}
+.group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.group .what {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.group.on .what {
+  color: var(--warn);
+}
+.group .input {
+  width: 84px;
+  padding: 2px 6px;
+  font-size: 12px;
 }
 .identity {
   display: flex;

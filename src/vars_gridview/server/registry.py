@@ -39,6 +39,7 @@ class LocalizationRecord:
     video: dict[str, Any] = field(default_factory=dict)
     ancillary: dict[str, Any] = field(default_factory=dict)
     generation: int = 0
+    population: str | None = None
 
     def to_schema(self) -> Localization:
         assoc = self.association
@@ -74,6 +75,7 @@ class LocalizationRecord:
             elapsed_time_millis=self.video.get("elapsed_time_millis"),
             ancillary=self.ancillary,
             media_url=self.source.url or None,
+            population=self.population,
         )
 
 

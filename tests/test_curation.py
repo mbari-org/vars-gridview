@@ -229,3 +229,40 @@ def test_query_leaves_out_frames_signed_off_unless_changed(world) -> None:
     again = _coverage_query(client, "not_signed_off_for", "Aegina")
     assert again["covered"] == 0
     assert len(again["localizations"]) == 4
+
+
+def _population(client) -> dict[str, str | None]:
+    return {
+        x["uuid"]: x["population"] for x in _query(client, limit=10)["localizations"]
+    }
+
+
+def test_population_marks_a_crowd_box_and_undoes(world) -> None:
+    client = _signed_in(world)
+    assert set(_population(client).values()) == {None}
+
+    done = _post(
+        client, "/api/localizations/population", {"uuids": [A], "value": "999"}
+    )
+
+    assert list(done["populations"].values()) == ["999"]
+    assert _population(client)[A] == "999"
+    assert _population(client)[B] is None  # its own observation
+    # A count replaces "a bunch" rather than adding a second association.
+    _post(client, "/api/localizations/population", {"uuids": [A], "value": "12"})
+    assert _population(client)[A] == "12"
+
+    undone = _post(client, f"/api/history/{done['change']}/undo")
+    assert list(undone["populations"].values()) == [None]
+    assert _population(client)[A] is None
+
+
+def test_population_takes_a_count_only(world) -> None:
+    client = _signed_in(world)
+    _query(client, limit=10)
+    response = client.post(
+        "/api/localizations/population",
+        json={"uuids": [A], "value": "lots"},
+        headers=HEADERS,
+    )
+    assert response.status_code == 422

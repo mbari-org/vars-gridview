@@ -112,6 +112,8 @@ export const api = {
     request<DiveIdentities>("GET", `/identities?sequence=${encodeURIComponent(sequence)}`),
   setIdentity: (uuids: string[], value: string | null, isNew = false) =>
     request<MutationResult>("POST", "/localizations/identity", { uuids, value, new: isNew }),
+  setPopulation: (uuids: string[], value: string | null) =>
+    request<MutationResult>("POST", "/localizations/population", { uuids, value }),
   metrics: (uuids: string[]) =>
     request<Record<string, Record<string, number>>>("POST", "/metrics", { uuids }),
   vectorStatus: () => request<VectorStatus>("GET", "/vectors/status"),

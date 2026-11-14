@@ -11,14 +11,13 @@ concept; an existing one is picked from the numbers already used there.
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Sequence
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from uuid import UUID
 
 from vars_gridview.lib.common.tsv import parse_tsv
 from vars_gridview.lib.m3.query import QueryConstraint, QueryRequest
 from vars_gridview.services.annotation_service import AnnotationService
+from vars_gridview.services.observation_links import LinkResult, set_links
 
 IDENTITY_LINK = "identity-reference"
 
@@ -87,60 +86,17 @@ def load_identities(annosaurus, sequence: str) -> DiveIdentities:
     return dive
 
 
-@dataclass
-class IdentityResult:
-    """Outcome of setting identities: (before, after) per observation."""
-
-    changed: dict[UUID, tuple[str | None, str | None]] = field(default_factory=dict)
-    failures: dict[UUID, str] = field(default_factory=dict)
+# Kept for callers; identities are one kind of observation link.
+IdentityResult = LinkResult
 
 
 def set_identities(
     annotations: AnnotationService,
     values: dict[UUID, str | None],
     max_workers: int = 8,
-) -> IdentityResult:
-    """Give observations these identity references (None removes them).
-
-    Reads each observation first, so an existing reference is updated in
-    place rather than duplicated, and extra copies are removed.
-    """
-    result = IdentityResult()
-
-    def one(observation_uuid: UUID) -> tuple[str | None, str | None]:
-        value = values[observation_uuid]
-        current = annotations.get_observation(observation_uuid)
-        refs = [
-            a
-            for a in current.get("associations", [])
-            if a.get("link_name") == IDENTITY_LINK
-        ]
-        before = (refs[0].get("link_value") or None) if refs else None
-        extras = [UUID(str(a["uuid"])) for a in refs[1:]] if value is not None else []
-        if value is None:
-            if refs:
-                annotations.delete_associations([UUID(str(a["uuid"])) for a in refs])
-        elif refs:
-            if before != value:
-                annotations.set_association_value(UUID(str(refs[0]["uuid"])), value)
-        else:
-            annotations.create_association(
-                observation_uuid,
-                {"link_name": IDENTITY_LINK, "to_concept": "self", "link_value": value},
-            )
-        if extras:
-            annotations.delete_associations(extras)
-        return before, value
-
-    uuids: Sequence[UUID] = list(values)
-    with ThreadPoolExecutor(max(1, min(max_workers, len(uuids)))) as pool:
-        futures = {u: pool.submit(one, u) for u in uuids}
-        for uuid, future in futures.items():
-            try:
-                result.changed[uuid] = future.result()
-            except Exception as exc:  # noqa: BLE001
-                result.failures[uuid] = str(exc)
-    return result
+) -> LinkResult:
+    """Give observations these identity references (None removes them)."""
+    return set_links(annotations, IDENTITY_LINK, values, max_workers)
 
 
 __all__ = [

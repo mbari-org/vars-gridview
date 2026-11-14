@@ -4,7 +4,7 @@ import { api, ApiError } from "@/api/client";
 import type { Box, Localization, MutationResult } from "@/api/types";
 import { newId } from "@/lib/browser";
 import { MOD } from "@/lib/keys";
-import { labelOf, plural } from "@/lib/labels";
+import { groupOf, labelOf, plural } from "@/lib/labels";
 import * as P from "@/lib/predict";
 import { usePrefs } from "@/stores/prefs";
 import { type Removed, useResults } from "@/stores/results";
@@ -28,7 +28,7 @@ export type DanglingPolicy = "ask" | "keep" | "delete";
 
 /** One undoable change, as this tab sees it. */
 interface Entry {
-  kind: "edit" | "delete" | "create" | "identity";
+  kind: "edit" | "delete" | "create" | "identity" | "population";
   summary: string;
   /** Server id; null until the server answers (or if nothing changed). */
   change: string | null;
@@ -38,7 +38,7 @@ interface Entry {
   /** Deletes and creates: the boxes taken away or added, and where. */
   removed: Removed[];
   resultSet: number;
-  /** Identity edits: each observation's reference before and after. */
+  /** Identity and population edits: each observation's value before and after. */
   identities?: { before: Record<string, string | null>; after: Record<string, string | null> };
   /** Toast offering to undo it, closed once it is undone some other way. */
   toast?: number;
@@ -411,7 +411,7 @@ export const useEdits = defineStore("edits", () => {
    * takes them away.
    */
   function travel(entry: Entry, direction: "undo" | "redo") {
-    if (entry.kind === "identity") return travelIdentity(entry, direction);
+    if (entry.kind === "identity" || entry.kind === "population") return travelLinks(entry, direction);
     const undoing = direction === "undo";
     const effect =
       entry.kind === "edit" ? "states" : (entry.kind === "delete") === undoing ? "back" : "away";
@@ -477,15 +477,22 @@ export const useEdits = defineStore("edits", () => {
     });
   }
 
-  function travelIdentity(entry: Entry, direction: "undo" | "redo") {
+  /** Show observation-level values (identity or population) at once. */
+  function applyLinks(kind: Entry["kind"], values: Record<string, string | null>) {
+    if (kind === "population") results.setPopulations(values);
+    else identity.apply(values);
+  }
+
+  function travelLinks(entry: Entry, direction: "undo" | "redo") {
     const undoing = direction === "undo";
     const { before, after } = entry.identities!;
-    identity.apply(undoing ? before : after);
+    const apply = (values: Record<string, string | null>) => applyLinks(entry.kind, values);
+    apply(undoing ? before : after);
     return enqueue(async () => {
       if (!entry.change) return;
       try {
         const result = await (undoing ? api.undo : api.redo)(entry.change);
-        identity.apply(result.identities ?? {});
+        apply((entry.kind === "population" ? result.populations : result.identities) ?? {});
         const stack = undoing ? redoStack : undoStack;
         stack.value = [...stack.value, entry];
         report(result, null);
@@ -493,7 +500,7 @@ export const useEdits = defineStore("edits", () => {
           toasts.push("info", `${undoing ? "Undid" : "Redid"}: ${entry.summary}`);
         }
       } catch (error) {
-        identity.apply(undoing ? after : before);
+        apply(undoing ? after : before);
         if (!(error instanceof ApiError && [404, 409].includes(error.status))) {
           const stack = undoing ? undoStack : redoStack;
           stack.value = [...stack.value, entry];
@@ -554,6 +561,48 @@ export const useEdits = defineStore("edits", () => {
     });
   }
 
+  // Groups (population-quantity)
+
+  /**
+   * Mark boxes as drawn around a group of *value* animals ("999": a bunch,
+   * not counted), or as single animals (null).
+   */
+  function setPopulation(uuids: string[], value: string | null) {
+    const locs = uuids.map((u) => results.items[u]).filter(Boolean);
+    if (!locs.length) return;
+    const before: Record<string, string | null> = {};
+    for (const l of locs) before[l.observation_uuid] = l.population ?? null;
+    const after = Object.fromEntries(Object.keys(before).map((o) => [o, value]));
+    results.setPopulations(after);
+    const what = n(locs.length);
+    const entry: Entry = {
+      kind: "population",
+      summary: value === null ? `Marked ${what} as single animals` : `Marked ${what} as ${groupOf(value)}`,
+      change: null,
+      before: [],
+      after: [],
+      removed: [],
+      resultSet: results.resultSet,
+      identities: { before, after },
+    };
+    remember(entry);
+    return enqueue(async () => {
+      try {
+        const result = await api.setPopulation(uuids, value);
+        results.setPopulations(result.populations ?? {});
+        entry.change = result.change;
+        if (!result.change) forget(entry);
+        report(result, entry.summary, entry);
+        return result;
+      } catch (error) {
+        results.setPopulations(before);
+        forget(entry);
+        failed("Marking groups", error);
+        return null;
+      }
+    });
+  }
+
   // Drawing
 
   /** Boxes drawn but not yet saved, shown on the stage meanwhile. */
@@ -598,7 +647,7 @@ export const useEdits = defineStore("edits", () => {
 
   return {
     dialog, saving, pending, danglingPolicy, canUndo, canRedo, nextUndo, nextRedo,
-    drafts, label, labelEach, setIdentity, verify, training, verifyAndTrain, moveBox, askDelete, confirmDelete, create,
+    drafts, label, labelEach, setIdentity, setPopulation, verify, training, verifyAndTrain, moveBox, askDelete, confirmDelete, create,
     undo, redo, reset,
   };
 });

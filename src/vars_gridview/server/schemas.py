@@ -94,6 +94,9 @@ class Localization(BaseModel):
     ancillary: dict[str, Any]
     # The still image, or the (web-playable) video the frame comes from.
     media_url: str | None = None
+    # population-quantity on the observation: a box around a group ("999" is
+    # "a bunch"). None for a single animal.
+    population: str | None = None
     # How well it matched a description or example search, when there was one.
     score: float | None = None
 
@@ -260,6 +263,13 @@ class IdentityRequest(SelectionRequest):
     new: bool = False
 
 
+class PopulationRequest(SelectionRequest):
+    """Mark boxes' observations as groups of this many (999: a bunch), or
+    as single animals (None)."""
+
+    value: str | None = Field(default=None, pattern=r"^[1-9][0-9]{0,5}$")
+
+
 class IdentityNumber(BaseModel):
     value: str
     concepts: dict[str, int]
@@ -334,6 +344,8 @@ class MutationResult(BaseModel):
     concept_remapped: ConceptRemap | None = None
     # Identity references now on observations, after an identity change.
     identities: dict[str, str | None] = Field(default_factory=dict)
+    # Population quantities now on observations, after a population change.
+    populations: dict[str, str | None] = Field(default_factory=dict)
     # Id to undo (or redo) this change with; None when nothing changed.
     change: str | None = None
 
@@ -440,6 +452,7 @@ __all__ = [
     "MutationResult",
     "NewQuery",
     "ObservationInfo",
+    "PopulationRequest",
     "PrefsPatch",
     "QueryBody",
     "QueryFilterDoc",

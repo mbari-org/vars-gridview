@@ -4,7 +4,7 @@ import { cropUrl } from "@/api/client";
 import type { Localization } from "@/api/types";
 import Icon from "@/components/Icon.vue";
 import { conceptColor } from "@/lib/color";
-import { labelOf } from "@/lib/labels";
+import { groupBadge, groupOf, labelOf } from "@/lib/labels";
 import { usePrefs } from "@/stores/prefs";
 
 const props = defineProps<{
@@ -80,6 +80,12 @@ const tooltip = computed(() =>
         :title="copy.best ? `Group ${copy.n}: the copy to keep (verified, by a person, most confident)` : `Group ${copy.n}: an extra copy`"
       >{{ copy.n }}{{ copy.best ? " keep" : "" }}</span>
       <span v-if="outside" key="o" class="badge outside" title="Not in your query's results: found on the same frame or as a copy">+</span>
+      <span
+        v-if="loc.population"
+        key="g"
+        class="badge group"
+        :title="`Drawn around ${groupOf(loc.population)} (population-quantity): a crowd region for training`"
+      >{{ groupBadge(loc.population) }}</span>
       <span v-if="identity" key="i" class="badge ident" :title="`Individual #${identity} in this dive`">#{{ identity }}</span>
       <span v-if="loc.training" key="t" class="badge training" title="Marked for training"><Icon name="train" :size="12" /></span>
       <span v-if="loc.verifier" key="v" class="badge verified" :title="`Verified by ${loc.verifier}`"><Icon name="check" :size="12" /></span>
@@ -211,6 +217,13 @@ img {
   padding: 0 6px;
   border-radius: 999px;
   color: var(--accent-strong);
+  font: 600 11px var(--mono);
+}
+.badge.group {
+  width: auto;
+  padding: 0 6px;
+  border-radius: 999px;
+  color: var(--warn);
   font: 600 11px var(--mono);
 }
 .badge.verified {

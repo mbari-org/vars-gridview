@@ -172,6 +172,20 @@ export const useResults = defineStore("results", () => {
     items.value = next;
   }
 
+  /** Set population quantities by observation on every loaded box. */
+  function setPopulations(byObservation: Record<string, string | null>) {
+    const next = { ...items.value };
+    let changed = false;
+    for (const [uuid, loc] of Object.entries(next)) {
+      if (!(loc.observation_uuid in byObservation)) continue;
+      const value = byObservation[loc.observation_uuid];
+      if ((loc.population ?? null) === value) continue;
+      next[uuid] = { ...loc, population: value };
+      changed = true;
+    }
+    if (changed) items.value = next;
+  }
+
   /** Add boxes seen on a frame; page boxes among them are refreshed. */
   function addContext(locs: Localization[]) {
     if (!locs.length) return;
@@ -249,7 +263,7 @@ export const useResults = defineStore("results", () => {
 
   return {
     items, order, list, total, offset, limit, skipped, covered, skippedBoxes, loading, error, hasQueried, resultSet,
-    inPage, page, pages, load, reload, step, goTo, cancel, apply, patch, addContext, remove, reinsert, replace,
+    inPage, page, pages, load, reload, step, goTo, cancel, apply, patch, setPopulations, addContext, remove, reinsert, replace,
     onSameFrame, clear,
   };
 });

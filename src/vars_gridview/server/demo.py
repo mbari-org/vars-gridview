@@ -28,6 +28,7 @@ from vars_gridview.server.session import Services
 from vars_gridview.server.vectors import VectorService
 from vars_gridview.services.annotation_operations import AnnotationOperations
 from vars_gridview.services.annotation_service import AnnotationService
+from vars_gridview.services.population import MANY, POPULATION_LINK
 
 _NS = UUID("6f1c2d3e-0000-4000-8000-000000000000")
 CONCEPTS = [
@@ -202,6 +203,20 @@ class DemoAnnosaurus(InMemoryAnnosaurus):
         self._break_some()
         self._decorate()
         self._copy_some(seeded, rng)
+        self._crowd_some(seeded)
+
+    def _crowd_some(self, rows: list[dict]) -> None:
+        """A few boxes drawn around a group: counted, or just "a bunch"."""
+        for n, row in enumerate(rows[7:120:23]):
+            self.add_row(
+                {
+                    **row,
+                    "association_uuid": _id("crowd", n),
+                    "link_name": POPULATION_LINK,
+                    "to_concept": "self",
+                    "link_value": MANY if n % 2 == 0 else str(5 + n),
+                }
+            )
 
     def _copy_some(self, rows: list[dict], rng: random.Random) -> None:
         """Duplicates real archives have: boxes drawn twice on one frame

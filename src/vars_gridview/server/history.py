@@ -17,6 +17,7 @@ from uuid import UUID
 
 from vars_gridview.server.registry import LocalizationRecord
 from vars_gridview.services.annotation_operations import Deletion, EditStep
+from vars_gridview.services.identity import IDENTITY_LINK
 
 
 @dataclass
@@ -38,8 +39,9 @@ class Change:
     steps: list[EditStep] = field(default_factory=list)
     deletion: Deletion | None = None
     delete_dangling: bool = False
-    # identity: (observation, before, after) for each observation.
+    # identity: (observation, before, after) for each observation, of *link*.
     identities: list[tuple[UUID, str | None, str | None]] = field(default_factory=list)
+    link: str = IDENTITY_LINK
     undone: bool = False
 
 

@@ -27,6 +27,8 @@ from vars_gridview.server.schemas import (
 from vars_gridview.server.session import UserSession
 from vars_gridview.server.vectors import CropLoader, VectorService, payload_filter
 from vars_gridview.services.localization_store import LocalizationStore
+from vars_gridview.services.observation_links import load_links
+from vars_gridview.services.population import POPULATION_LINK
 from vars_gridview.services.query_rows import QUERY_SELECT_COLUMNS, Row
 from vars_gridview.services.roi_loader import RoiLoader
 from vars_gridview.services.skips import Skip, repair_box
@@ -345,6 +347,16 @@ def fetch_records(
             generation=generation,
         )
         records.append(record)
+    if records:
+        populations = load_links(
+            services.annosaurus,
+            POPULATION_LINK,
+            (r.association.observation.uuid for r in records),
+        )
+        for record in records:
+            record.population = populations.get(
+                str(record.association.observation.uuid).lower()
+            )
     return records, skips, rows
 
 

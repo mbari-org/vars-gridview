@@ -39,7 +39,9 @@ function describe(c: ClassStatus): string {
     const what = [c.added ? `${c.added} new` : "", c.removed ? `${c.removed} gone` : ""].filter(Boolean).join(", ");
     return `changed since signed off (${what}) · ${by}`;
   }
-  return `${c.count ? `all ${plural(c.count, "box", "boxes")}` : "none here"} · ${by}`;
+  const groups = boxes.value.filter((b) => b.concept === c.concept && b.population).length;
+  const crowd = groups ? ` (${groups} around groups)` : "";
+  return `${c.count ? `all ${plural(c.count, "box", "boxes")}${crowd}` : "none here"} · ${by}`;
 }
 
 function trainAll() {

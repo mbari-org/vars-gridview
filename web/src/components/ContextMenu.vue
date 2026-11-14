@@ -2,7 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import Icon from "@/components/Icon.vue";
 import { copyText } from "@/lib/browser";
-import { plural } from "@/lib/labels";
+import { MANY, plural } from "@/lib/labels";
 import { reopenStage, signOffStage } from "@/composables/coverage";
 import { useAnalysis } from "@/stores/analysis";
 import { listed, useCuration } from "@/stores/curation";
@@ -50,6 +50,7 @@ const suggested = computed(() => {
 });
 const allVerified = computed(() => boxes.value.every((b) => b.verifier));
 const allTraining = computed(() => boxes.value.every((b) => b.training));
+const anyGroup = computed(() => boxes.value.some((b) => b.population));
 const media = computed(() => {
   const b = one.value;
   if (!b?.media_url) return null;
@@ -155,6 +156,22 @@ onBeforeUnmount(() => {
     </button>
     <button role="menuitem" @click="run(() => query.findSimilar(boxes, true))">
       <Icon name="search" :size="14" /> Find similar, same label
+    </button>
+    <button
+      v-if="anyGroup"
+      role="menuitem"
+      title="Remove population-quantity: each box is one animal"
+      @click="run(() => edits.setPopulation(selection.ordered, null))"
+    >
+      <Icon name="x" :size="14" /> Not a group: one animal each
+    </button>
+    <button
+      v-else
+      role="menuitem"
+      title="population-quantity 999: one box around a bunch of animals, a crowd region for training"
+      @click="run(() => edits.setPopulation(selection.ordered, MANY))"
+    >
+      <Icon name="copy" :size="14" /> Box around a group (a bunch)
     </button>
     <button role="menuitem" @click="run(findCopies)">
       <Icon name="copy" :size="14" /> Find copies across VARS
