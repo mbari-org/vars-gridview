@@ -4,6 +4,7 @@ import { cropUrl } from "@/api/client";
 import type { Localization } from "@/api/types";
 import Icon from "@/components/Icon.vue";
 import { conceptColor } from "@/lib/color";
+import { paintCorrected } from "@/lib/colorCorrection";
 import { groupBadge, groupOf, labelOf } from "@/lib/labels";
 import { usePrefs } from "@/stores/prefs";
 
@@ -39,6 +40,22 @@ const src = computed(() =>
 );
 watch(src, () => (state.value = "loading"));
 
+// Color correction runs here, on the crop, so crop URLs stay cacheable.
+const img = ref<HTMLImageElement>();
+const canvas = ref<HTMLCanvasElement>();
+const corrected = ref(false);
+function paint() {
+  corrected.value = !!(prefsStore.prefs.fxColor && img.value && canvas.value && paintCorrected(img.value, canvas.value));
+}
+function loaded() {
+  state.value = "ready";
+  paint();
+}
+watch(
+  () => prefsStore.prefs.fxColor,
+  () => state.value === "ready" && paint(),
+);
+
 const label = computed(() => labelOf(props.loc));
 const color = computed(() => conceptColor(props.loc.concept));
 const tooltip = computed(() =>
@@ -59,14 +76,17 @@ const tooltip = computed(() =>
     :style="{ '--concept': color }"
   >
     <img
+      ref="img"
       :src="src"
+      :class="{ hidden: corrected }"
       :style="{ filter: prefsStore.imageFilter || undefined }"
       alt=""
       draggable="false"
       decoding="async"
-      @load="state = 'ready'"
+      @load="loaded"
       @error="state = 'error'"
     />
+    <canvas v-show="corrected && state === 'ready'" ref="canvas" :style="{ filter: prefsStore.imageFilter || undefined }" />
     <div v-if="state === 'error'" class="placeholder">
       <Icon name="image" :size="22" />
       <span>No image</span>
@@ -144,8 +164,16 @@ img {
 .ready img {
   opacity: 1;
 }
-.error img {
+.error img,
+img.hidden {
   display: none;
+}
+canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
 }
 .placeholder {
   position: absolute;

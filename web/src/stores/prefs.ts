@@ -135,8 +135,8 @@ export const usePrefs = defineStore("prefs", () => {
     { deep: true },
   );
 
-  /** The fx parameter for crop URLs. Crops come from Skimmer; color
-   * correction needs the whole frame, so it applies to the frame only. */
+  /** The fx parameter for crop URLs. Color correction on crops runs in the
+   * browser (see Tile), so it never changes the URL. */
   const cropFx = computed(() =>
     [prefs.value.fxFringes && "fringes", prefs.value.fxSharpen && "sharpen"].filter(Boolean).join(","),
   );
