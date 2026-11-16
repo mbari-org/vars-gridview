@@ -1,6 +1,13 @@
 import { defineStore } from "pinia";
 import { ref } from "vue";
-import { api, ApiError, onUnauthorized } from "@/api/client";
+import { api, ApiError, onUnauthorized, type SessionDetails } from "@/api/client";
+import { setConnection } from "@/backend/connection";
+
+/** Connect to the M3 services the server listed for this user. */
+function use(details: SessionDetails): string {
+  setConnection(details.endpoints, details.vectors, details.username);
+  return details.username;
+}
 
 export const useSession = defineStore("session", () => {
   const status = ref<"checking" | "signed-out" | "signed-in">("checking");
@@ -10,11 +17,12 @@ export const useSession = defineStore("session", () => {
   onUnauthorized(() => {
     if (status.value === "signed-in") expired.value = true;
     status.value = "signed-out";
+    setConnection(null);
   });
 
   async function check() {
     try {
-      username.value = (await api.session()).username;
+      username.value = use(await api.session());
       status.value = "signed-in";
     } catch (error) {
       if (!(error instanceof ApiError) || error.status !== 401) throw error;
@@ -23,13 +31,14 @@ export const useSession = defineStore("session", () => {
   }
 
   async function signIn(user: string, password: string) {
-    username.value = (await api.signIn(user, password)).username;
+    username.value = use(await api.signIn(user, password));
     expired.value = false;
     status.value = "signed-in";
   }
 
   async function signOut() {
     await api.signOut().catch(() => undefined);
+    setConnection(null);
     status.value = "signed-out";
   }
 

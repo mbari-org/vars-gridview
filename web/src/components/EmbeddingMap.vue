@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { cropUrl } from "@/api/client";
+import { tileUrl } from "@/backend/tiles";
 import type { Localization } from "@/api/types";
 import Icon from "@/components/Icon.vue";
 import { conceptColor } from "@/lib/color";
@@ -214,7 +214,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKey));
 
     <div v-if="hover" class="peek" :style="{ left: `${hover.x + 14}px`, top: `${hover.y + 14}px` }">
       <img
-        :src="cropUrl(hover.loc.source_id, hover.loc.box, 160, prefsStore.cropFx)"
+        :src="tileUrl(hover.loc) ?? undefined"
         :style="{ filter: prefsStore.imageFilter || undefined }"
         alt=""
       />

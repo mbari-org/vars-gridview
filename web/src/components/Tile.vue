@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
-import { cropUrl } from "@/api/client";
 import type { Localization } from "@/api/types";
+import { anyFx, paintTile } from "@/backend/tileFx";
+import { tileUrl } from "@/backend/tiles";
 import Icon from "@/components/Icon.vue";
 import { conceptColor } from "@/lib/color";
-import { paintCorrected } from "@/lib/colorCorrection";
 import { groupBadge, groupOf, labelOf } from "@/lib/labels";
 import { usePrefs } from "@/stores/prefs";
 
@@ -30,31 +30,40 @@ const props = defineProps<{
 
 const prefsStore = usePrefs();
 const state = ref<"loading" | "ready" | "error">("loading");
-const src = computed(() =>
-  cropUrl(
-    props.loc.source_id,
-    props.loc.box,
-    Math.ceil(props.size * (window.devicePixelRatio || 1)),
-    prefsStore.cropFx,
-  ),
-);
+// Straight from Skimmer, which allows reading the pixels (for the effects).
+const src = computed(() => tileUrl(props.loc) ?? "");
 watch(src, () => (state.value = "loading"));
 
-// Color correction runs here, on the crop, so crop URLs stay cacheable.
+// Effects run here, on the crop, so crop URLs stay the same and cache well.
 const img = ref<HTMLImageElement>();
 const canvas = ref<HTMLCanvasElement>();
 const corrected = ref(false);
-function paint() {
-  corrected.value = !!(prefsStore.prefs.fxColor && img.value && canvas.value && paintCorrected(img.value, canvas.value));
+const fx = computed(() => ({
+  color: prefsStore.prefs.fxColor,
+  fringes: prefsStore.prefs.fxFringes,
+  sharpen: prefsStore.prefs.fxSharpen,
+}));
+let painting = 0;
+async function paint() {
+  const turn = ++painting;
+  const wanted = fx.value;
+  if (!anyFx(wanted) || !img.value || !canvas.value) {
+    corrected.value = false;
+    return;
+  }
+  const target = Math.ceil(props.size * (window.devicePixelRatio || 1));
+  try {
+    const ok = await paintTile(img.value, canvas.value, wanted, target);
+    if (turn === painting) corrected.value = ok;
+  } catch {
+    if (turn === painting) corrected.value = false;
+  }
 }
 function loaded() {
   state.value = "ready";
   paint();
 }
-watch(
-  () => prefsStore.prefs.fxColor,
-  () => state.value === "ready" && paint(),
-);
+watch(fx, () => state.value === "ready" && paint());
 
 const label = computed(() => labelOf(props.loc));
 const color = computed(() => conceptColor(props.loc.concept));
@@ -77,7 +86,8 @@ const tooltip = computed(() =>
   >
     <img
       ref="img"
-      :src="src"
+      :src="src || undefined"
+      crossorigin="anonymous"
       :class="{ hidden: corrected }"
       :style="{ filter: prefsStore.imageFilter || undefined }"
       alt=""

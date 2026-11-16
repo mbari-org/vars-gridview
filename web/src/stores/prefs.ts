@@ -135,12 +135,6 @@ export const usePrefs = defineStore("prefs", () => {
     { deep: true },
   );
 
-  /** The fx parameter for crop URLs. Color correction on crops runs in the
-   * browser (see Tile), so it never changes the URL. */
-  const cropFx = computed(() =>
-    [prefs.value.fxFringes && "fringes", prefs.value.fxSharpen && "sharpen"].filter(Boolean).join(","),
-  );
-  const frameFx = computed(() => (prefs.value.fxColor ? "color" : ""));
   /** CSS filter for brightness and contrast. */
   const imageFilter = computed(() => {
     const { brightness, contrast } = prefs.value;
@@ -161,5 +155,5 @@ export const usePrefs = defineStore("prefs", () => {
     replace({ ...DEFAULTS, favorites: prefs.value.favorites });
   }
 
-  return { prefs, reset, resetDisplay, cropFx, frameFx, imageFilter, DEFAULTS };
+  return { prefs, reset, resetDisplay, imageFilter, DEFAULTS };
 });

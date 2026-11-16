@@ -1,23 +1,24 @@
 import type {
   ActivityPage,
-  ConceptBalance,
   Box,
-  Constraint,
-  DiveIdentities,
-  DuplicatesResult,
-  Localization,
   MutationResult,
-  ObservationInfo,
   QueryLibraryInfo,
-  QueryPage,
   RepairResult,
   SignOff,
   StoredQuery,
-  Suggestion,
-  VectorQuery,
-  VectorStatus,
 } from "@/api/types";
+import { makeBackendApi } from "@/backend/api";
+import { type Endpoint, M3Error, type VectorConfig } from "@/backend/m3";
+import { BackendError } from "@/backend/session";
+import { cropMetrics } from "@/backend/tileFx";
 import type { NamedBody, QueryBody } from "@/lib/querydoc";
+
+/** Who is signed in, and the M3 services (with keys) Raziel lists for them. */
+export interface SessionDetails {
+  username: string;
+  endpoints: Endpoint[];
+  vectors: VectorConfig | null;
+}
 
 export class ApiError extends Error {
   constructor(
@@ -78,44 +79,34 @@ async function request<T>(
   return payload as T;
 }
 
+/** Errors from the browser's own M3 work, as the app expects them. */
+function asApiError(error: unknown): unknown {
+  if (error instanceof ApiError || (error instanceof DOMException && error.name === "AbortError")) return error;
+  if (error instanceof BackendError) return new ApiError(error.status, error.message);
+  if (error instanceof M3Error) return new ApiError(error.status === 404 ? 404 : 502, error.message);
+  return new ApiError(502, (error as Error)?.message ?? String(error));
+}
+
+function browser<A extends unknown[], R>(fn: (...args: A) => Promise<R>): (...args: A) => Promise<R> {
+  return async (...args: A) => {
+    try {
+      return await fn(...args);
+    } catch (error) {
+      throw asApiError(error);
+    }
+  };
+}
+
+function wrapAll<T extends Record<string, (...args: never[]) => Promise<unknown>>>(fns: T): T {
+  return Object.fromEntries(Object.entries(fns).map(([k, f]) => [k, browser(f as (...a: unknown[]) => Promise<unknown>)])) as unknown as T;
+}
+
 export const api = {
-  session: () => request<{ username: string }>("GET", "/session"),
+  session: () => request<SessionDetails>("GET", "/session"),
   signIn: (username: string, password: string) =>
-    request<{ username: string }>("POST", "/session", { username, password }),
+    request<SessionDetails>("POST", "/session", { username, password }),
   signOut: () => request<void>("DELETE", "/session"),
 
-  concepts: () => request<string[]>("GET", "/kb/concepts"),
-  parts: () => request<string[]>("GET", "/kb/parts"),
-  descendants: (concept: string) =>
-    request<string[]>(
-      "GET",
-      `/kb/concepts/${encodeURIComponent(concept)}/descendants`,
-    ),
-  videoSequences: () => request<string[]>("GET", "/video-sequences"),
-  users: () => request<string[]>("GET", "/users"),
-
-  query: (
-    constraints: Constraint[],
-    limit: number,
-    offset: number,
-    previousTotal?: number,
-    vector?: VectorQuery | null,
-    signal?: AbortSignal,
-  ) =>
-    request<QueryPage>(
-      "POST",
-      "/query",
-      { constraints, limit, offset, previous_total: previousTotal ?? null, vector: vector ?? null },
-      signal,
-    ),
-
-  observation: (uuid: string) => request<ObservationInfo>("GET", `/localizations/${uuid}/observation`),
-  identities: (sequence: string) =>
-    request<DiveIdentities>("GET", `/identities?sequence=${encodeURIComponent(sequence)}`),
-  setIdentity: (uuids: string[], value: string | null, isNew = false) =>
-    request<MutationResult>("POST", "/localizations/identity", { uuids, value, new: isNew }),
-  setPopulation: (uuids: string[], value: string | null) =>
-    request<MutationResult>("POST", "/localizations/population", { uuids, value }),
   activity: (filter: { username?: string; action?: string[]; since?: string; limit?: number }) => {
     const params = new URLSearchParams();
     if (filter.username) params.set("username", filter.username);
@@ -124,29 +115,20 @@ export const api = {
     if (filter.limit) params.set("limit", String(filter.limit));
     return request<ActivityPage>("GET", `/activity?${params}`);
   },
-  balance: (constraints: Constraint[]) => request<ConceptBalance[]>("POST", "/balance", { constraints }),
-  metrics: (uuids: string[]) =>
-    request<Record<string, Record<string, number>>>("POST", "/metrics", { uuids }),
-  vectorStatus: () => request<VectorStatus>("GET", "/vectors/status"),
-  similarity: (uuids: string[], anchors: string[], model: string, text?: string) =>
-    request<Record<string, number>>("POST", "/vectors/similarity", {
-      uuids,
-      anchors,
-      model,
-      text: text ?? null,
+  signOffs: (moments: string[]) => request<Record<string, SignOff[]>>("POST", "/coverage/lookup", { moments }),
+  setIdentity: (uuids: string[], value: string | null, isNew = false) =>
+    request<MutationResult>("POST", "/localizations/identity", { uuids, value, new: isNew }),
+  setPopulation: (uuids: string[], value: string | null) =>
+    request<MutationResult>("POST", "/localizations/population", { uuids, value }),
+  metrics: (uuids: string[]) => browser(cropMetrics)(uuids) as Promise<Record<string, Record<string, number>>>,
+  ...wrapAll(
+    makeBackendApi({
+      signedFor: (concepts) => request("POST", "/coverage/signed", { concepts }),
+      counts: () => request("GET", "/coverage/counts"),
+      sign: (moments, boxes) => request("PUT", "/coverage/frames", { moments, boxes }),
+      reopen: (moments, concepts, boxes) => request("POST", "/coverage/reopen", { moments, concepts, boxes }),
     }),
-  classify: (uuids: string[], model: string, k: number, threshold: number) =>
-    request<Record<string, Suggestion>>("POST", "/vectors/classify", { uuids, model, k, threshold }),
-  arrange: (uuids: string[], model: string) =>
-    request<Record<string, { outlier: number | null; order: number; cluster: number }>>(
-      "POST",
-      "/vectors/arrange",
-      { uuids, model },
-    ),
-  embeddingMap: (uuids: string[], model: string) =>
-    request<Record<string, [number, number]>>("POST", "/vectors/map", { uuids, model }),
-  nearDuplicates: (uuids: string[], model: string, threshold: number) =>
-    request<DuplicatesResult>("POST", "/vectors/duplicates", { uuids, model, threshold }),
+  ),
 
   label: (uuids: string[], concept: string | null, part: string | null) =>
     request<MutationResult>("POST", "/localizations/label", {
@@ -179,17 +161,6 @@ export const api = {
       uuids,
       delete_dangling_observations: deleteDanglingObservations,
     }),
-  frameBoxes: (sourceId: string) => request<Localization[]>("GET", `/sources/${sourceId}/boxes`),
-  framesBoxes: (sourceIds: string[]) =>
-    request<Record<string, Localization[]>>("POST", "/frames/boxes", { source_ids: sourceIds }),
-  signOffs: (moments: string[]) => request<Record<string, SignOff[]>>("POST", "/coverage/lookup", { moments }),
-  signOff: (sourceId: string, concepts: string[]) =>
-    request<SignOff[]>("PUT", `/coverage/frames/${sourceId}`, { concepts }),
-  reopen: (sourceId: string, concepts: string[]) =>
-    request<void>(
-      "DELETE",
-      `/coverage/frames/${sourceId}?${new URLSearchParams(concepts.map((c) => ["concept", c]))}`,
-    ),
   create: (sourceId: string, box: Box, concept: string, part: string | null) =>
     request<MutationResult>("POST", "/localizations", { source_id: sourceId, box, concept, part }),
   repairSkipped: (uuids: string[]) =>
@@ -211,15 +182,3 @@ export const api = {
   redo: (change: string) =>
     request<MutationResult>("POST", `/history/${encodeURIComponent(change)}/redo`),
 };
-
-/** Crop URL; *size* is bucketed so the browser cache gets reused. */
-export function cropUrl(sourceId: string, box: Box, size: number, fx = ""): string {
-  const bucket = size <= 160 ? 160 : size <= 320 ? 320 : 640;
-  const q = `x=${box.x}&y=${box.y}&w=${box.width}&h=${box.height}&max=${bucket}`;
-  return `/api/sources/${sourceId}/crop?${q}${fx ? `&fx=${fx}` : ""}`;
-}
-
-export function frameUrl(sourceId: string, max?: number, fx = ""): string {
-  const q = [max ? `max=${max}` : "", fx ? `fx=${fx}` : ""].filter(Boolean).join("&");
-  return `/api/sources/${sourceId}/frame${q ? `?${q}` : ""}`;
-}

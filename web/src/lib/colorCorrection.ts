@@ -113,19 +113,3 @@ export function correctColor(rgba: Uint8ClampedArray, params: ColorParams): void
     rgba[o + 2] = b;
   }
 }
-
-/** Paint *img*, color-corrected, onto *canvas* at the image's own size. */
-export function paintCorrected(img: HTMLImageElement, canvas: HTMLCanvasElement): boolean {
-  const { naturalWidth: w, naturalHeight: h } = img;
-  const ctx = canvas.getContext("2d", { willReadFrequently: true });
-  if (!w || !h || !ctx) return false;
-  canvas.width = w;
-  canvas.height = h;
-  ctx.drawImage(img, 0, 0);
-  const data = ctx.getImageData(0, 0, w, h);
-  const params = measureColor(data.data);
-  if (!params) return false;
-  correctColor(data.data, params);
-  ctx.putImageData(data, 0, 0);
-  return true;
-}

@@ -1,5 +1,6 @@
 import { defineStore } from "pinia";
 import { computed, ref, watch } from "vue";
+import { tileUrl } from "@/backend/tiles";
 import type { Localization, VectorQuery } from "@/api/types";
 import type { BoxList } from "@/lib/boxlist";
 import { api } from "@/api/client";
@@ -113,11 +114,12 @@ export const useQuery = defineStore("query", () => {
       : [];
     vector.value = {
       model: usePrefs().prefs.similarityModel,
-      examples: examples.slice(0, 50).map(({ uuid, source_id, box, concept }) => ({
-        uuid,
-        source_id,
-        box,
-        concept,
+      examples: examples.slice(0, 50).map((e) => ({
+        uuid: e.uuid,
+        source_id: e.source_id,
+        box: e.box,
+        concept: e.concept,
+        crop: tileUrl(e),
       })),
     };
     return run();

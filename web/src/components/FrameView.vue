@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { frameUrl } from "@/api/client";
+import { m3 } from "@/backend/connection";
+import { loadFrame } from "@/backend/frames";
 import type { Box, Localization } from "@/api/types";
 import Icon from "@/components/Icon.vue";
 import {
@@ -68,7 +69,22 @@ watch(autoZoom, (v) => save("autoZoom", v));
 
 // Shown dashed until the server has it; edits queue, so dragging stays live.
 const saving = computed(() => !!props.active && edits.pending.has(props.active.uuid));
-const src = computed(() => frameUrl(props.anchor.source_id, undefined, prefsStore.frameFx));
+const src = ref("");
+// Loaded in the browser: the image host for stills, Beholder for video.
+watch(
+  () => [props.anchor.source_id, prefsStore.prefs.fxColor] as const,
+  async ([sourceId, color]) => {
+    src.value = "";
+    status.value = "loading";
+    try {
+      const loaded = await loadFrame(m3(), props.anchor, null, color);
+      if (props.anchor.source_id === sourceId) src.value = loaded.url;
+    } catch {
+      if (props.anchor.source_id === sourceId) status.value = "error";
+    }
+  },
+  { immediate: true },
+);
 const box = computed(() => draft.value ?? props.active?.box ?? null);
 /** Source pixels per screen pixel (meet scaling uses the larger ratio). */
 const unit = computed(() => Math.max(view.value.w / viewport.value.w, view.value.h / viewport.value.h));
@@ -452,6 +468,7 @@ const labelSize = computed(() => 12 * unit.value);
       @contextmenu.prevent="onMenu"
     >
       <image
+        v-if="src"
         :key="src"
         :href="src"
         x="0"

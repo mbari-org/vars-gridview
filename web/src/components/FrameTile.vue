@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
-import { frameUrl } from "@/api/client";
+import { m3 } from "@/backend/connection";
+import { type LoadedFrame, loadFrame } from "@/backend/frames";
 import Icon from "@/components/Icon.vue";
 import { conceptColor } from "@/lib/color";
 import { formatTimestamp, labelOf, plural } from "@/lib/labels";
@@ -20,7 +21,7 @@ const prefsStore = usePrefs();
 const curation = useCuration();
 const coverage = computed(() => curation.status(props.group.sourceId));
 const partial = computed(() => curation.training(props.group.sourceId) === "partial");
-const thumb = ref<Thumb | null>(null);
+const thumb = ref<LoadedFrame | null>(null);
 const failed = ref(false);
 
 const size = computed(() => (props.width * (window.devicePixelRatio || 1) <= 480 ? 480 : 960));
@@ -38,12 +39,12 @@ const caption = computed(() =>
 );
 
 watch(
-  () => [props.group.sourceId, size.value, prefsStore.frameFx] as const,
-  async ([sourceId, max, fx]) => {
+  () => [props.group.sourceId, size.value, prefsStore.prefs.fxColor] as const,
+  async ([sourceId, max, color]) => {
     thumb.value = null;
     failed.value = false;
     try {
-      const loaded = await loadThumb(sourceId, max, fx);
+      const loaded = await loadFrame(m3(), first.value, max, color);
       if (props.group.sourceId === sourceId) thumb.value = loaded;
     } catch {
       if (props.group.sourceId === sourceId) failed.value = true;
@@ -51,40 +52,6 @@ watch(
   },
   { immediate: true },
 );
-</script>
-
-<script lang="ts">
-interface Thumb {
-  url: string;
-  w: number;
-  h: number;
-}
-
-// Thumbnails are fetched (not <img src>) to read the frame's full size
-// from the headers; blob URLs are kept so scrolling back is instant.
-const cache = new Map<string, Promise<Thumb>>();
-const CACHE_LIMIT = 300;
-
-function loadThumb(sourceId: string, max: number, fx: string): Promise<Thumb> {
-  const key = `${sourceId}@${max}:${fx}`;
-  let entry = cache.get(key);
-  if (!entry) {
-    entry = fetch(frameUrl(sourceId, max, fx), { credentials: "same-origin" }).then(async (r) => {
-      if (!r.ok) throw new Error(`${r.status}`);
-      const w = Number(r.headers.get("X-Frame-Width"));
-      const h = Number(r.headers.get("X-Frame-Height"));
-      return { url: URL.createObjectURL(await r.blob()), w, h };
-    });
-    entry.catch(() => cache.delete(key));
-    cache.set(key, entry);
-    if (cache.size > CACHE_LIMIT) {
-      const [oldest, promise] = cache.entries().next().value!;
-      cache.delete(oldest);
-      promise.then((t) => URL.revokeObjectURL(t.url)).catch(() => undefined);
-    }
-  }
-  return entry;
-}
 </script>
 
 <template>

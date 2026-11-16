@@ -6,7 +6,6 @@ import { newId } from "@/lib/browser";
 import { describe, FILTERS, filterDef, toConstraints, type QueryFilter } from "@/lib/filters";
 import { rankMatches } from "@/lib/fuzzy";
 import { MOD } from "@/lib/keys";
-import { cropUrl } from "@/api/client";
 import { conceptColor } from "@/lib/color";
 import { describeVector, useQuery } from "@/stores/query";
 import { usePrefs } from "@/stores/prefs";
@@ -172,9 +171,9 @@ const noConstraints = computed(
       <div v-if="query.vector?.examples?.length" class="examples">
         <div class="thumbs">
           <img
-            v-for="e in query.vector.examples.filter((x) => x.source_id && x.box).slice(0, 6)"
+            v-for="e in query.vector.examples.filter((x) => x.crop).slice(0, 6)"
             :key="e.uuid"
-            :src="cropUrl(e.source_id!, e.box!, 160)"
+            :src="e.crop!"
             :style="{ borderColor: conceptColor(e.concept) }"
             alt=""
           />

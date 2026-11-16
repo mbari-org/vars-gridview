@@ -18,9 +18,10 @@ export const MAX_LINK = 8000;
 export interface Example {
   uuid: string;
   concept: string;
-  /** Only good for thumbnails while the box's frame is known to the server. */
   source_id?: string | null;
   box?: Box | null;
+  /** Skimmer URL of the box's crop, for a thumbnail. */
+  crop?: string | null;
 }
 
 /** Find by meaning: a description, or boxes like some examples. */
@@ -64,11 +65,12 @@ export function describeVector(v: VectorClause): string {
 function vectorOf(v: VectorClause | null | undefined): VectorClause | null {
   if (!v?.model) return null;
   if (v.text) return { model: v.model, text: v.text };
-  const examples = (v.examples ?? []).map(({ uuid, concept, source_id, box }) => ({
+  const examples = (v.examples ?? []).map(({ uuid, concept, source_id, box, crop }) => ({
     uuid,
     concept: concept ?? "",
     ...(source_id ? { source_id } : {}),
     ...(box ? { box } : {}),
+    ...(crop ? { crop } : {}),
   }));
   return examples.length ? { model: v.model, examples } : null;
 }
