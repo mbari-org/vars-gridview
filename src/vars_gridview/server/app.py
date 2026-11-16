@@ -33,7 +33,14 @@ from vars_gridview.server.balance import training_balance
 from vars_gridview.server.config import ServerConfig
 from vars_gridview.server.coverage import Coverage, SignOff, drop_covered, split_terms
 from vars_gridview.server.deps import SESSION_COOKIE, Session
-from vars_gridview.server.frames import FrameCache, FrameSource, crop_frame, encode_jpeg
+from vars_gridview.server.frames import (
+    FrameCache,
+    FrameSource,
+    crop_frame,
+    encode_jpeg,
+    fit,
+    frame_box,
+)
 from vars_gridview.server.history import Change
 from vars_gridview.server.registry import LocalizationRecord
 from vars_gridview.server.results import (
@@ -1091,16 +1098,44 @@ def create_app(
             raise HTTPException(502, "Could not load this frame")
         return frame
 
+    def skim(
+        session: UserSession,
+        source: FrameSource,
+        x: int,
+        y: int,
+        w: int,
+        h: int,
+        max_side: int,
+    ) -> np.ndarray | None:
+        """A box's crop from Skimmer, fit within *max_side*.
+
+        Skimmer caches frames and crops for every client, and fetches video
+        frames through Beholder itself.
+        """
+        box = frame_box(source, x, y, w, h)
+        if box is None:
+            return None
+        start = time.monotonic()
+        roi = session.services.roi.fetch_crop(
+            source.url, *box, elapsed_time_millis=source.elapsed_time_millis
+        )
+        took = time.monotonic() - start
+        if took > SLOW_SECONDS or roi is None:
+            _log.info(
+                "skimmer %s (%s) %s in %.1fs",
+                source.id,
+                "video" if source.is_video else "image",
+                "failed" if roi is None else "cropped",
+                took,
+            )
+        return None if roi is None or not roi.size else fit(roi, max_side)
+
     def cropper(session: UserSession) -> CropLoader:
         """Tight crops of boxes, cut like those in Qdrant, for embedding."""
 
         def crop(record: LocalizationRecord) -> bytes | None:
-            try:
-                image = frame_of(session, record.source)
-            except HTTPException:
-                return None
             a = record.association
-            roi = crop_frame(image, record.source, a.x, a.y, a.width, a.height, 1024)
+            roi = skim(session, record.source, a.x, a.y, a.width, a.height, 1024)
             if roi is None:
                 return None
             ok, png = cv2.imencode(".png", roi)
@@ -1285,19 +1320,20 @@ def create_app(
         max: Annotated[int, Query(ge=16, le=1024)] = 320,
         fx: str | None = None,
     ) -> Response:
-        """A box's crop; *fx* adds display-only ``color``, ``fringes``,
-        ``sharpen`` (see services.display)."""
+        """A box's crop, from Skimmer; *fx* adds display-only ``fringes`` and
+        ``sharpen`` (see services.display). ``color`` needs the whole frame,
+        so it applies to the frame view only."""
         effects = parse_effects(fx)
 
         def render() -> bytes:
-            source, image = load_frame(session, source_id)
-            roi = crop_frame(image, source, x, y, w, h, max)
-            if roi is None:
+            source = session.registry.source(source_id)
+            if source is None:
+                raise HTTPException(404, "Unknown frame; run the query again")
+            if frame_box(source, x, y, w, h) is None:
                 raise HTTPException(422, "Box is outside the frame")
-            if "color" in effects:
-                # Measured on the whole frame, so the crop keeps its color
-                # relative to its surroundings.
-                roi = correct_color(roi, color_of(source.id, image))
+            roi = skim(session, source, x, y, w, h, max)
+            if roi is None:
+                raise HTTPException(502, "Skimmer could not crop this box")
             if "fringes" in effects:
                 roi = fix_fringes(roi)
             if "sharpen" in effects:
@@ -1325,13 +1361,9 @@ def create_app(
         def compute() -> dict[str, dict[str, float]]:
             out = {}
             for record in records:
-                try:
-                    image = frame_of(session, record.source)
-                except HTTPException:
-                    continue
                 a = record.association
-                roi = crop_frame(image, record.source, a.x, a.y, a.width, a.height, 512)
-                if roi is not None and roi.size:
+                roi = skim(session, record.source, a.x, a.y, a.width, a.height, 512)
+                if roi is not None:
                     out[str(a.uuid)] = measure(roi)
             return out
 

@@ -86,7 +86,7 @@ Put it behind HTTPS. Sessions live in memory, so run a single process; restartin
 | `GRIDVIEW_SESSION_TTL_SECONDS` | `43200` | Idle time before a session expires |
 | `GRIDVIEW_FRAME_CACHE_MB` | `768` | Memory for decoded frames shared by all users |
 | `GRIDVIEW_MAX_PAGE_SIZE` | `20000` | Largest page a client may request |
-| `GRIDVIEW_IMAGE_WORKERS` | `16` | Threads fetching and cropping frames for all users |
+| `GRIDVIEW_IMAGE_WORKERS` | `16` | Threads, shared by all users, waiting on Skimmer for box crops and on Beholder or the image host for full frames |
 | `GRIDVIEW_STATIC_DIR` | packaged build | Serve a different web build |
 | `GRIDVIEW_DB_PATH` | `~/.local/share/vars-gridview/gridview.db` | SQLite file of users' saved queries and preferences (`:memory:` keeps nothing; the demo uses `demo.db` beside the default) |
 

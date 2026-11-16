@@ -33,7 +33,8 @@ describe("prefs", () => {
     expect(prefs.fxColor).toBe(true);
     expect(prefs.searchLimit).toBe(200);
     prefs.fxSharpen = true;
-    expect(store.cropFx).toBe("color,sharpen");
+    expect(store.cropFx).toBe("sharpen");
+    expect(store.frameFx).toBe("color");
     store.reset();
     expect(prefs.fxColor).toBe(false);
   });

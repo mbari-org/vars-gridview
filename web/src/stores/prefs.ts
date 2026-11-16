@@ -135,11 +135,10 @@ export const usePrefs = defineStore("prefs", () => {
     { deep: true },
   );
 
-  /** The fx parameter for crop and frame URLs. */
+  /** The fx parameter for crop URLs. Crops come from Skimmer; color
+   * correction needs the whole frame, so it applies to the frame only. */
   const cropFx = computed(() =>
-    [prefs.value.fxColor && "color", prefs.value.fxFringes && "fringes", prefs.value.fxSharpen && "sharpen"]
-      .filter(Boolean)
-      .join(","),
+    [prefs.value.fxFringes && "fringes", prefs.value.fxSharpen && "sharpen"].filter(Boolean).join(","),
   );
   const frameFx = computed(() => (prefs.value.fxColor ? "color" : ""));
   /** CSS filter for brightness and contrast. */

@@ -130,18 +130,40 @@ def crop_frame(
     Returns ``None`` when the box lies entirely outside the frame.
     """
     frame_h, frame_w = frame.shape[:2]
-    left = max(round(x / source.scale_x), 0)
-    top = max(round(y / source.scale_y), 0)
-    right = min(round((x + width) / source.scale_x), frame_w)
-    bottom = min(round((y + height) / source.scale_y), frame_h)
+    box = frame_box(source, x, y, width, height)
+    if box is None:
+        return None
+    left, top, right, bottom = box
+    right, bottom = min(right, frame_w), min(bottom, frame_h)
     if right <= left or bottom <= top:
         return None
-    roi = frame[top:bottom, left:right]
-    longest = max(roi.shape[:2])
-    if longest > max_side:
-        factor = max_side / longest
-        roi = cv2.resize(roi, None, fx=factor, fy=factor, interpolation=cv2.INTER_AREA)
-    return roi
+    return fit(frame[top:bottom, left:right], max_side)
+
+
+def frame_box(
+    source: FrameSource, x: int, y: int, width: int, height: int
+) -> tuple[int, int, int, int] | None:
+    """A box in source pixels as (left, top, right, bottom) in frame pixels.
+
+    A proxy video's frame is ``1/scale`` the source size. ``None`` when the
+    box has no area.
+    """
+    left = max(round(x / source.scale_x), 0)
+    top = max(round(y / source.scale_y), 0)
+    right = round((x + width) / source.scale_x)
+    bottom = round((y + height) / source.scale_y)
+    if right <= left or bottom <= top:
+        return None
+    return left, top, right, bottom
+
+
+def fit(image: np.ndarray, max_side: int) -> np.ndarray:
+    """Shrink *image* so its longest side is at most *max_side*."""
+    longest = max(image.shape[:2])
+    if longest <= max_side:
+        return image
+    factor = max_side / longest
+    return cv2.resize(image, None, fx=factor, fy=factor, interpolation=cv2.INTER_AREA)
 
 
 def encode_jpeg(image: np.ndarray, quality: int = 88) -> bytes:
@@ -151,4 +173,4 @@ def encode_jpeg(image: np.ndarray, quality: int = 88) -> bytes:
     return buffer.tobytes()
 
 
-__all__ = ["FrameCache", "FrameSource", "crop_frame", "encode_jpeg"]
+__all__ = ["FrameCache", "FrameSource", "crop_frame", "encode_jpeg", "fit", "frame_box"]

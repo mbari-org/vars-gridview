@@ -363,6 +363,10 @@ class DemoFrames:
     def __init__(self, annosaurus: DemoAnnosaurus) -> None:
         self._annosaurus = annosaurus
 
+    def fetch_crop(self, url, left, top, right, bottom, elapsed_time_millis=None):
+        """Skimmer: a crop of the drawn frame."""
+        return self.fetch_full_image(url, elapsed_time_millis)[top:bottom, left:right]
+
     def fetch_full_image(self, url, elapsed_time_millis=None, should_cancel=None):
         url = url.split("?")[0]  # A copy draws the same picture.
         seed = zlib.crc32(url.encode())

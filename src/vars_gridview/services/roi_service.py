@@ -121,8 +121,42 @@ class RoiService:
             _log.error(f"Unexpected error fetching ROI for {assoc.uuid}: {exc}")
             return None
 
+    def fetch_crop(
+        self,
+        url: str,
+        left: int,
+        top: int,
+        right: int,
+        bottom: int,
+        elapsed_time_millis: int | None = None,
+    ) -> np.ndarray | None:
+        """A crop from Skimmer, in the frame's own pixels.
+
+        Skimmer fetches the frame (through Beholder for video) and caches
+        both frames and crops, so many boxes on one frame cost one fetch.
+
+        Returns:
+            BGR uint8 array, or ``None`` on error.
+        """
+        try:
+            response = self._crop_with_busy_retry(
+                url, left, top, right, bottom, elapsed_time_millis
+            )
+            response.raise_for_status()
+            arr = np.frombuffer(response.content, np.uint8)
+            return cv2.imdecode(arr, cv2.IMREAD_COLOR)
+        except Exception as exc:  # noqa: BLE001
+            _log.error(f"Skimmer crop failed for {url}: {exc}")
+            return None
+
     def _crop_with_busy_retry(
-        self, url: str, left: int, top: int, right: int, bottom: int
+        self,
+        url: str,
+        left: int,
+        top: int,
+        right: int,
+        bottom: int,
+        ms: int | None = None,
     ) -> requests.Response:
         """Call :meth:`SkimmerClient.crop`, retrying a 503 (crop pool busy).
 
@@ -131,7 +165,7 @@ class RoiService:
         the caller's own handling -- only 503 is retried here.
         """
         for attempt in range(_BUSY_MAX_RETRIES + 1):
-            response = self._skimmer.crop(url, left, top, right, bottom)
+            response = self._skimmer.crop(url, left, top, right, bottom, ms)
             if response.status_code != 503:
                 self._throttle.record_success()
                 return response

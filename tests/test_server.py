@@ -34,10 +34,19 @@ class _FakeUsers:
 class _FakeRoi:
     def __init__(self) -> None:
         self.fetches: list[tuple] = []
+        self.crops: list[tuple] = []
 
     def fetch_full_image(self, url, elapsed_time_millis=None, should_cancel=None):
         self.fetches.append((url, elapsed_time_millis))
+        return self.frame(url, elapsed_time_millis)
+
+    def frame(self, url, elapsed_time_millis=None):
         return np.full((200, 300, 3), 127, dtype=np.uint8)
+
+    def fetch_crop(self, url, left, top, right, bottom, elapsed_time_millis=None):
+        """Skimmer: crops the frame it fetches itself."""
+        self.crops.append((url, (left, top, right, bottom), elapsed_time_millis))
+        return self.frame(url, elapsed_time_millis)[top:bottom, left:right]
 
 
 class _World:
@@ -158,7 +167,7 @@ def test_query_page_size_is_capped(world) -> None:
     assert response.status_code == 422
 
 
-def test_crop_serves_jpeg_and_shares_one_fetch_per_frame(world) -> None:
+def test_crop_comes_from_skimmer(world) -> None:
     client = _signed_in(world)
     a, b, _ = _query(client, limit=10)["localizations"]
 
@@ -178,7 +187,12 @@ def test_crop_serves_jpeg_and_shares_one_fetch_per_frame(world) -> None:
         image = cv2.imdecode(np.frombuffer(response.content, np.uint8), 1)
         assert image.shape[:2] == (box["height"], box["width"])
 
-    assert len(world.roi.fetches) == 1
+    # Skimmer fetches and caches the frame; the server fetches none itself.
+    assert world.roi.fetches == []
+    assert [c[1] for c in world.roi.crops] == [
+        (b["x"], b["y"], b["x"] + b["width"], b["y"] + b["height"])
+        for b in (a["box"], b["box"])
+    ]
 
 
 def test_sources_are_private_to_the_session_that_loaded_them(world) -> None:
@@ -314,7 +328,7 @@ def test_box_on_proxy_video_crops_the_right_region(world) -> None:
     }
     frame = np.zeros((540, 960, 3), dtype=np.uint8)
     frame[100:150, 200:260] = 255
-    world.roi.fetch_full_image = lambda url, ms=None, should_cancel=None: frame
+    world.roi.frame = lambda url, ms=None: frame
     client = _signed_in(world)
     world_vs = _FakeVampireSquid()
     world_vs.get_video_sequence_by_name = lambda name: FakeResponse(sequence)
@@ -332,6 +346,10 @@ def test_box_on_proxy_video_crops_the_right_region(world) -> None:
     image = cv2.imdecode(np.frombuffer(crop.content, np.uint8), 1)
     assert image.shape[:2] == (50, 60)
     assert image.min() > 240
+    # Skimmer gets the box in proxy pixels, at the frame's time.
+    ((_url, box, ms),) = world.roi.crops
+    assert box == (200, 100, 260, 150)
+    assert ms is not None
 
 
 def test_edit_does_not_undo_another_users_change(world) -> None:

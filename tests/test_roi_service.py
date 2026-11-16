@@ -47,8 +47,9 @@ class _FakeSkimmer:
         # letting tests script a sequence like [503, 503, 200].
         self._responses = list(responses) if responses is not None else None
 
-    def crop(self, image_url, x, y, xf, yf):
-        self.calls.append((image_url, x, y, xf, yf))
+    def crop(self, image_url, x, y, xf, yf, ms=None):
+        call = (image_url, x, y, xf, yf)
+        self.calls.append(call if ms is None else (*call, ms))
         if self.raise_http_error:
             raise requests.HTTPError("crop failed")
         if self._responses is not None:
@@ -488,3 +489,27 @@ def test_fetch_full_image_retries_static_image_503(monkeypatch) -> None:
 
     assert result == "decoded"
     assert responses == []
+
+
+def test_fetch_crop_asks_skimmer_for_video_frames_too(monkeypatch) -> None:
+    skimmer = _FakeSkimmer()
+    beholder = _FakeBeholder()
+    service = RoiService(skimmer=skimmer, beholder=beholder)
+    monkeypatch.setattr(
+        "vars_gridview.services.roi_service.cv2.imdecode",
+        lambda *_args, **_kwargs: "decoded",
+    )
+
+    result = service.fetch_crop("https://example/proxy.mp4", 1, 2, 3, 4, 1500)
+
+    assert skimmer.calls == [("https://example/proxy.mp4", 1, 2, 3, 4, 1500)]
+    assert beholder.calls == []
+    assert result == "decoded"
+
+
+def test_fetch_crop_returns_none_when_skimmer_fails() -> None:
+    service = RoiService(
+        skimmer=_FakeSkimmer(raise_http_error=True), beholder=_FakeBeholder()
+    )
+
+    assert service.fetch_crop("https://example/image.jpg", 1, 2, 3, 4) is None
