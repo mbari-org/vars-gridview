@@ -28,6 +28,7 @@ dependencies = [
     "fastapi>=0.162.4",
     "uvicorn[standard]>=0.54.0",
     "umap-learn>=0.6.0",
+    "python-multipart>=0.0.32",
 ]
 readme = "README.md"
 requires-python = ">=3.10"

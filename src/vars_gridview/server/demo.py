@@ -24,10 +24,6 @@ from vars_gridview.server.memory_vectors import (
     MemoryStore,
     image_features,
 )
-from vars_gridview.server.session import Services
-from vars_gridview.server.vectors import VectorService
-from vars_gridview.services.annotation_operations import AnnotationOperations
-from vars_gridview.services.annotation_service import AnnotationService
 from vars_gridview.services.population import MANY, POPULATION_LINK
 
 _NS = UUID("6f1c2d3e-0000-4000-8000-000000000000")
@@ -329,34 +325,6 @@ class DemoAnnosaurus(InMemoryAnnosaurus):
         return super().get_observation(uuid)
 
 
-class DemoKnowledgeBase:
-    def get_concepts(self) -> dict[str, str | None]:
-        return dict.fromkeys(CONCEPTS)
-
-    def get_concept_name(self, concept: str) -> str | None:
-        lookup = {c.lower(): c for c in CONCEPTS}
-        return lookup.get(concept.strip().lower())
-
-    def get_parts(self) -> list[str]:
-        return list(PARTS)
-
-    def get_descendants(self, concept: str) -> list[str]:
-        return [c for c in CONCEPTS if c.split()[0] == concept.split()[0]]
-
-    def get_video_sequence_names(self) -> list[str]:
-        return list(SEQUENCES)
-
-
-class DemoVampireSquid:
-    def get_video_sequence_by_name(self, name: str) -> MemoryResponse:
-        return MemoryResponse(None, 404)
-
-
-class DemoUsers:
-    def get_all_users(self) -> MemoryResponse:
-        return MemoryResponse([{"username": u} for u in USERS])
-
-
 class DemoFrames:
     """Draws a deterministic midwater-looking frame for each demo image."""
 
@@ -474,37 +442,15 @@ def _index_demo_boxes(
             )
 
 
-def demo_vectors(login) -> VectorService:
-    """Embeddings and a vector store for the demo boxes (built on first use)."""
-    annosaurus, frames = login.annosaurus, login.frames
-    store = MemoryStore(lambda s: _index_demo_boxes(annosaurus, frames, s))
-    return VectorService(MemoryEmbedder(store), store)
-
-
-def demo_login():
-    """Return a login function whose users all share one demo dataset."""
+def demo_services() -> tuple[DemoAnnosaurus, DemoFrames, MemoryStore, MemoryEmbedder]:
+    """One shared demo dataset: VARS, its frames, and their embeddings."""
     # GRIDVIEW_DEMO_LATENCY_MS simulates a slow VARS per request.
     annosaurus = DemoAnnosaurus(
         latency_ms=int(os.environ.get("GRIDVIEW_DEMO_LATENCY_MS", "0"))
     )
-    kb = DemoKnowledgeBase()
     frames = DemoFrames(annosaurus)
-
-    def login(_raziel_url: str, username: str, _password: str) -> Services:
-        return Services(
-            annosaurus=annosaurus,
-            vampire_squid=DemoVampireSquid(),
-            users=DemoUsers(),
-            knowledge_base=kb,
-            roi=frames,
-            operations=AnnotationOperations(
-                AnnotationService(annosaurus, default_observer=username), kb
-            ),
-        )
-
-    login.annosaurus = annosaurus
-    login.frames = frames
-    return login
+    store = MemoryStore(lambda s: _index_demo_boxes(annosaurus, frames, s))
+    return annosaurus, frames, store, MemoryEmbedder(store)
 
 
-__all__ = ["demo_login", "demo_vectors"]
+__all__ = ["demo_services"]

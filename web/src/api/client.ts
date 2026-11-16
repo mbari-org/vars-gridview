@@ -1,13 +1,13 @@
 import type {
   ActivityPage,
   Box,
-  MutationResult,
   QueryLibraryInfo,
-  RepairResult,
   SignOff,
   StoredQuery,
 } from "@/api/types";
 import { makeBackendApi } from "@/backend/api";
+import { backend } from "@/backend/connection";
+import * as edits from "@/backend/edits";
 import { type Endpoint, M3Error, type VectorConfig } from "@/backend/m3";
 import { BackendError } from "@/backend/session";
 import { cropMetrics } from "@/backend/tileFx";
@@ -116,10 +116,9 @@ export const api = {
     return request<ActivityPage>("GET", `/activity?${params}`);
   },
   signOffs: (moments: string[]) => request<Record<string, SignOff[]>>("POST", "/coverage/lookup", { moments }),
-  setIdentity: (uuids: string[], value: string | null, isNew = false) =>
-    request<MutationResult>("POST", "/localizations/identity", { uuids, value, new: isNew }),
-  setPopulation: (uuids: string[], value: string | null) =>
-    request<MutationResult>("POST", "/localizations/population", { uuids, value }),
+  /** Tell the server's activity log about a change made in VARS. */
+  recordActivity: (action: string, boxes: string[], detail: string) =>
+    request<void>("POST", "/activity", { action, boxes, detail }),
   metrics: (uuids: string[]) => browser(cropMetrics)(uuids) as Promise<Record<string, Record<string, number>>>,
   ...wrapAll(
     makeBackendApi({
@@ -130,41 +129,25 @@ export const api = {
     }),
   ),
 
-  label: (uuids: string[], concept: string | null, part: string | null) =>
-    request<MutationResult>("POST", "/localizations/label", {
-      uuids,
-      concept,
-      part,
-    }),
-  verify: (uuids: string[], verified: boolean) =>
-    request<MutationResult>("POST", "/localizations/verify", {
-      uuids,
-      verified,
-    }),
-  training: (uuids: string[], training: boolean) =>
-    request<MutationResult>("POST", "/localizations/training", {
-      uuids,
-      training,
-    }),
-  verifyAndTrain: (uuids: string[]) =>
-    request<MutationResult>("POST", "/localizations/verify-train", { uuids }),
-  moveBox: (uuid: string, box: Box) =>
-    request<MutationResult>("PUT", `/localizations/${uuid}/box`, box),
-  deletePlan: (uuids: string[]) =>
-    request<{ dangling_observations: number }>(
-      "POST",
-      "/localizations/delete-plan",
-      { uuids },
-    ),
-  delete: (uuids: string[], deleteDanglingObservations: boolean) =>
-    request<MutationResult>("POST", "/localizations/delete", {
-      uuids,
-      delete_dangling_observations: deleteDanglingObservations,
-    }),
-  create: (sourceId: string, box: Box, concept: string, part: string | null) =>
-    request<MutationResult>("POST", "/localizations", { source_id: sourceId, box, concept, part }),
-  repairSkipped: (uuids: string[]) =>
-    request<RepairResult>("POST", "/skipped/repair", { uuids }),
+  ...wrapAll({
+    label: (uuids: string[], concept: string | null, part: string | null) =>
+      edits.label(backend(), { uuids, concept, part }),
+    verify: (uuids: string[], verified: boolean) => edits.verify(backend(), { uuids, verified }),
+    training: (uuids: string[], training: boolean) => edits.training(backend(), { uuids, training }),
+    verifyAndTrain: (uuids: string[]) => edits.verifyTrain(backend(), { uuids }),
+    moveBox: (uuid: string, box: Box) => edits.moveBox(backend(), uuid, box),
+    deletePlan: (uuids: string[]) => edits.deletePlan(backend(), { uuids }),
+    delete: (uuids: string[], deleteDanglingObservations: boolean) =>
+      edits.deleteBoxes(backend(), { uuids, delete_dangling_observations: deleteDanglingObservations }),
+    create: (sourceId: string, box: Box, concept: string, part: string | null) =>
+      edits.createBox(backend(), { source_id: sourceId, box, concept, part }),
+    repairSkipped: (uuids: string[]) => edits.repairSkipped(backend(), { uuids }),
+    setIdentity: (uuids: string[], value: string | null, isNew = false) =>
+      edits.setIdentity(backend(), { uuids, value, new: isNew }),
+    setPopulation: (uuids: string[], value: string | null) => edits.setPopulation(backend(), { uuids, value }),
+    undo: (change: string) => edits.undo(backend(), change),
+    redo: (change: string) => edits.redo(backend(), change),
+  }),
   library: () => request<QueryLibraryInfo>("GET", "/me/queries"),
   saveQuery: (q: NamedBody) => request<StoredQuery>("POST", "/me/queries", q),
   importQueries: (queries: NamedBody[]) => request<StoredQuery[]>("POST", "/me/queries/import", { queries }),
@@ -177,8 +160,4 @@ export const api = {
   prefs: () => request<Record<string, unknown>>("GET", "/me/prefs"),
   setPrefs: (values: Record<string, unknown>) => request<Record<string, unknown>>("PATCH", "/me/prefs", { values }),
 
-  undo: (change: string) =>
-    request<MutationResult>("POST", `/history/${encodeURIComponent(change)}/undo`),
-  redo: (change: string) =>
-    request<MutationResult>("POST", `/history/${encodeURIComponent(change)}/redo`),
 };

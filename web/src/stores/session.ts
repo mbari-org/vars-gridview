@@ -5,7 +5,9 @@ import { setConnection } from "@/backend/connection";
 
 /** Connect to the M3 services the server listed for this user. */
 function use(details: SessionDetails): string {
-  setConnection(details.endpoints, details.vectors, details.username);
+  setConnection(details.endpoints, details.vectors, details.username, (action, boxes, detail) =>
+    api.recordActivity(action, boxes, detail),
+  );
   return details.username;
 }
 

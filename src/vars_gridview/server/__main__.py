@@ -11,7 +11,6 @@ import uvicorn
 
 from vars_gridview.server.app import create_app
 from vars_gridview.server.config import ServerConfig
-from vars_gridview.server.vectors import warm_up
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -35,13 +34,23 @@ def main(argv: list[str] | None = None) -> None:
         # Demo users are made up; keep their queries apart from real ones.
         if "GRIDVIEW_DB_PATH" not in os.environ and config.db_path is not None:
             config = replace(config, db_path=config.db_path.with_name("demo.db"))
-        from vars_gridview.server.demo import demo_login, demo_vectors
+        from vars_gridview.server.demo import demo_services
+        from vars_gridview.server.demo_m3 import PREFIX, demo_endpoints, demo_router
+        from vars_gridview.server.schemas import VectorSettings
 
-        login = demo_login()
-        app = create_app(config, login=login, vectors=demo_vectors(login))
+        annosaurus, frames, store, embedder = demo_services()
+        app = create_app(
+            config,
+            login=lambda _url, _user, _password: demo_endpoints(),
+            extra_routers=[demo_router(annosaurus, frames, store, embedder)],
+            vector_settings=VectorSettings(
+                qdrant_url=f"{PREFIX}/qdrant",
+                qdrant_collection="memory",
+                embeddings_url=f"{PREFIX}/embed",
+            ),
+        )
     else:
         app = create_app(config)
-    warm_up()
     uvicorn.run(
         app,
         host=args.host,

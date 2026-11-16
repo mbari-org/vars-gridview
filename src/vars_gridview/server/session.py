@@ -1,4 +1,8 @@
-"""User sessions: one set of authenticated M3 clients per signed-in user."""
+"""User sessions: who is signed in, and the M3 endpoints Raziel gave them.
+
+The browser talks to the M3 services itself; the server only signs users in
+through Raziel and hands the endpoints (with their keys) to the browser.
+"""
 
 from __future__ import annotations
 
@@ -7,66 +11,30 @@ import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any
 
 from vars_gridview.lib.auth.raziel import authenticate
-from vars_gridview.lib.m3 import M3Context
-from vars_gridview.server.history import History
-from vars_gridview.server.registry import ResultRegistry
-from vars_gridview.services.annotation_operations import AnnotationOperations
-from vars_gridview.services.annotation_service import AnnotationService
-from vars_gridview.services.knowledge_base_service import KnowledgeBaseService
-from vars_gridview.services.roi_service import RoiService
+
+# Raziel endpoint descriptors: {"name", "url", "secret", ...}.
+Endpoints = list[dict]
 
 
-@dataclass
-class Services:
-    """Everything a session talks to; built at sign-in."""
-
-    annosaurus: Any
-    vampire_squid: Any
-    users: Any
-    knowledge_base: Any
-    roi: Any
-    operations: AnnotationOperations
-
-
-def services_from_context(context: M3Context, username: str) -> Services:
-    knowledge_base = KnowledgeBaseService(context.vars_kb_server, context.vampire_squid)
-    annotations = AnnotationService(context.annosaurus, default_observer=username)
-    return Services(
-        annosaurus=context.annosaurus,
-        vampire_squid=context.vampire_squid,
-        users=context.vars_user_server,
-        knowledge_base=knowledge_base,
-        roi=RoiService(skimmer=context.skimmer, beholder=context.beholder),
-        operations=AnnotationOperations(annotations, knowledge_base),
-    )
-
-
-def login_with_raziel(raziel_url: str, username: str, password: str) -> Services:
-    """Authenticate through Raziel and build the user's services.
+def login_with_raziel(raziel_url: str, username: str, password: str) -> Endpoints:
+    """Authenticate through Raziel and return the user's M3 endpoints.
 
     Raises:
         requests.HTTPError: On bad credentials or an unreachable service.
     """
-    endpoints = authenticate(raziel_url, username, password)
-    return services_from_context(M3Context.from_endpoint_data(endpoints), username)
+    return authenticate(raziel_url, username, password)
 
 
-Login = Callable[[str, str, str], Services]
+Login = Callable[[str, str, str], Endpoints]
 
 
 @dataclass
 class UserSession:
     id: str
     username: str
-    services: Services
-    registry: ResultRegistry = field(default_factory=ResultRegistry)
-    history: History = field(default_factory=History)
-    video_sequences: dict[str, dict | None] = field(default_factory=dict)
-    # Edits to one user's associations run one at a time.
-    edit_lock: threading.Lock = field(default_factory=threading.Lock)
+    endpoints: Endpoints = field(default_factory=list)
     last_seen: float = 0.0
 
 
@@ -85,17 +53,16 @@ class SessionStore:
         self._sessions: dict[str, UserSession] = {}
         self._lock = threading.Lock()
 
-    def create(self, username: str, services: Services) -> UserSession:
+    def create(self, username: str, endpoints: Endpoints) -> UserSession:
         session = UserSession(
             id=secrets.token_urlsafe(32),
             username=username,
-            services=services,
+            endpoints=endpoints,
             last_seen=self._clock(),
         )
         with self._lock:
             self._expire()
-            # Each sign-in makes a session; keep only a user's most recent
-            # few so lost cookies don't pile up memory until they expire.
+            # Keep only a user's most recent few, so lost cookies don't pile up.
             mine = sorted(
                 (s for s in self._sessions.values() if s.username == username),
                 key=lambda s: s.last_seen,
@@ -129,11 +96,4 @@ class SessionStore:
             del self._sessions[sid]
 
 
-__all__ = [
-    "Login",
-    "Services",
-    "SessionStore",
-    "UserSession",
-    "login_with_raziel",
-    "services_from_context",
-]
+__all__ = ["Endpoints", "Login", "SessionStore", "UserSession", "login_with_raziel"]

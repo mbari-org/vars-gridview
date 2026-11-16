@@ -1,8 +1,11 @@
 from __future__ import annotations
 
 import pytest
-from test_server import HEADERS, _signed_in, _World
+from fastapi.testclient import TestClient
+from test_server import HEADERS, _login
 
+from vars_gridview.server.app import create_app
+from vars_gridview.server.config import ServerConfig
 from vars_gridview.server.userdata import (
     RECENT_LIMIT,
     QueryNotFound,
@@ -14,8 +17,21 @@ BODY = {"filters": [{"kind": "concept", "values": ["Aegina"]}], "page_size": 500
 
 
 @pytest.fixture
-def world() -> _World:
-    return _World()
+def world() -> TestClient:
+    return TestClient(
+        create_app(
+            ServerConfig(db_path=None, embeddings_url="", qdrant_url=""), login=_login
+        )
+    )
+
+
+def _signed_in(app: TestClient, user: str = "kevin") -> TestClient:
+    client = TestClient(app.app)
+    response = client.post(
+        "/api/session", json={"username": user, "password": "right"}, headers=HEADERS
+    )
+    assert response.status_code == 200
+    return client
 
 
 @pytest.fixture

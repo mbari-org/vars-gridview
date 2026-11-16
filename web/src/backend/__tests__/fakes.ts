@@ -12,6 +12,7 @@ import {
   type M3,
   type QueryRequest,
 } from "../m3";
+import { BoundingBoxAssociation, Observation } from "../association";
 import { QUERY_SELECT_COLUMNS } from "../rows";
 
 export type FixtureRow = Record<string, string | number | null | undefined>;
@@ -148,13 +149,168 @@ export class FakeAnnosaurus extends Annosaurus {
     return `${lines.join("\n")}\n`;
   }
 
-  override async observation<T>(uuid: string): Promise<T> {
-    const o = this.observations.get(uuid);
-    if (!o) throw new M3Error("Annosaurus", 404, "Annosaurus: 404");
+  // Writes, as server/memory.py models them. UUIDs in *fail* get a 500.
+
+  /** Every write seen: [kind, uuid, data]. */
+  writes: [string, string, unknown][] = [];
+  fail = new Set<string>();
+  deletedMoments = new Set<string>();
+  private nextId = 0;
+
+  private newUuid(): string {
+    this.nextId += 1;
+    return `00000000-0000-4000-8000-${this.nextId.toString(16).padStart(12, "0")}`;
+  }
+
+  private beforeWrite(kind: string, uuid: string, data: unknown = null): void {
+    this.writes.push([kind, uuid, data]);
+    if (this.fail.has(uuid)) throw new M3Error("Annosaurus", 500, "Annosaurus: 500 Internal Server Error");
+  }
+
+  private observationJson(uuid: string): Record<string, unknown> {
+    const { activity, ...o } = this.observations.get(uuid)!;
     const associations = [...this.associations]
       .filter(([, a]) => a.observation_uuid === uuid)
       .map(([key, a]) => ({ uuid: key, link_name: a.link_name, to_concept: a.to_concept, link_value: a.link_value, mime_type: a.mime_type }));
-    return { uuid, ...o, associations } as T;
+    return { uuid, ...o, ...(activity == null ? {} : { activity }), associations };
+  }
+
+  override async observation<T>(uuid: string): Promise<T> {
+    if (!this.observations.has(uuid)) throw new M3Error("Annosaurus", 404, "Annosaurus: 404");
+    return this.observationJson(uuid) as T;
+  }
+
+  override async imagedMoment<T>(uuid: string): Promise<T> {
+    const statics = this.moments.get(uuid);
+    if (!statics || this.deletedMoments.has(uuid)) throw new M3Error("Annosaurus", 404, "Annosaurus: 404");
+    const image = statics.image_reference_uuid;
+    return {
+      uuid,
+      video_reference_uuid: statics.video_reference_uuid ?? null,
+      recorded_timestamp: statics.index_recorded_timestamp ?? null,
+      elapsed_time_millis: statics.index_elapsed_time_millis || null,
+      observations: [...this.observations].filter(([, o]) => o.imaged_moment_uuid === uuid).map(([k]) => this.observationJson(k)),
+      image_references: image ? [{ uuid: image, url: statics.image_url }] : [],
+    } as T;
+  }
+
+  override async updateObservation(uuid: string, data: Record<string, string | null | undefined>): Promise<Record<string, unknown>> {
+    this.beforeWrite("update_observation", uuid, data);
+    const o = this.observations.get(uuid);
+    if (!o) throw new M3Error("Annosaurus", 404, "Annosaurus: 404");
+    if (data.concept != null) o.concept = data.concept;
+    if (data.observer != null) o.observer = data.observer;
+    if (data.group != null) o.group = data.group;
+    if (data.activity != null) o.activity = data.activity;
+    // Annosaurus does this too: no timestamp sent means now.
+    o.observation_timestamp = data.observation_timestamp || new Date().toISOString();
+    return this.observationJson(uuid);
+  }
+
+  override async updateAssociation(uuid: string, data: Record<string, string | null | undefined>): Promise<Record<string, unknown>> {
+    this.beforeWrite("update_association", uuid, data);
+    const a = this.associations.get(uuid);
+    if (!a) throw new M3Error("Annosaurus", 404, "Annosaurus: 404");
+    if (data.to_concept != null) a.to_concept = data.to_concept;
+    if (data.link_value != null) a.link_value = data.link_value;
+    return { uuid, ...a };
+  }
+
+  override async createAssociation(data: Record<string, string | null | undefined>): Promise<Record<string, unknown>> {
+    const observation = String(data.observation_uuid);
+    this.beforeWrite("create_association", observation, data);
+    if (!this.observations.has(observation)) throw new M3Error("Annosaurus", 404, "Annosaurus: 404");
+    const key = this.newUuid();
+    this.associations.set(key, {
+      observation_uuid: observation,
+      link_name: String(data.link_name),
+      to_concept: data.to_concept || "self",
+      link_value: data.link_value ?? "",
+      mime_type: data.mime_type ?? "",
+    });
+    return { uuid: key, ...this.associations.get(key) };
+  }
+
+  override async deleteAssociations(uuids: string[]): Promise<void> {
+    uuids.forEach((u) => this.beforeWrite("delete_association", u));
+    uuids.forEach((u) => this.associations.delete(u));
+  }
+
+  override async deleteObservations(uuids: string[]): Promise<void> {
+    uuids.forEach((u) => this.beforeWrite("delete_observation", u));
+    for (const uuid of uuids) {
+      const o = this.observations.get(uuid);
+      if (!o) continue;
+      this.observations.delete(uuid);
+      for (const [k, a] of [...this.associations]) if (a.observation_uuid === uuid) this.associations.delete(k);
+      const others = [...this.observations.values()].some((x) => x.imaged_moment_uuid === o.imaged_moment_uuid);
+      if (!others && !this.moments.get(o.imaged_moment_uuid)?.image_reference_uuid) this.deletedMoments.add(o.imaged_moment_uuid);
+    }
+  }
+
+  /** Like Annosaurus: UUIDs sent are ignored, and the reply lists every observation on the moments touched. */
+  override async createAnnotations(annotations: Record<string, unknown>[]): Promise<Record<string, unknown>[]> {
+    for (const a of annotations) this.beforeWrite("create_annotation", String(a.observation_uuid ?? ""), a);
+    const touched: string[] = [];
+    for (const a of annotations) {
+      const moment = String(a.imaged_moment_uuid ?? "");
+      if (!this.moments.has(moment)) throw new M3Error("Annosaurus", 400, "Annosaurus: 400 Unknown imaged moment");
+      this.deletedMoments.delete(moment);
+      const observation = this.newUuid();
+      this.observations.set(observation, {
+        imaged_moment_uuid: moment,
+        concept: String(a.concept),
+        observer: String(a.observer ?? ""),
+        group: String(a.group ?? ""),
+        activity: (a.activity as string | undefined) ?? null,
+        observation_timestamp: String(a.observation_timestamp ?? new Date().toISOString()),
+      });
+      for (const link of (a.associations ?? []) as Record<string, string>[]) {
+        this.associations.set(this.newUuid(), {
+          observation_uuid: observation,
+          link_name: link.link_name,
+          to_concept: link.to_concept || "self",
+          link_value: link.link_value ?? "",
+          mime_type: link.mime_type ?? "",
+        });
+      }
+      if (!touched.includes(moment)) touched.push(moment);
+    }
+    return touched.flatMap((moment) =>
+      [...this.observations]
+        .filter(([, o]) => o.imaged_moment_uuid === moment)
+        .map(([key]) => {
+          const { uuid: _, ...rest } = this.observationJson(key);
+          return { observation_uuid: key, ...rest };
+        }),
+    );
+  }
+
+  /** The concept of a box's observation. */
+  conceptOf(associationUuid: string): string {
+    return this.observations.get(this.associations.get(associationUuid)!.observation_uuid)!.concept;
+  }
+
+  /** Parsed link_value of a box. */
+  box(associationUuid: string): Record<string, unknown> {
+    return JSON.parse(this.associations.get(associationUuid)!.link_value);
+  }
+
+  /** Make the server know these locally built associations. */
+  track(...associations: BoundingBoxAssociation[]): void {
+    for (const a of associations) {
+      this.addRow({
+        imaged_moment_uuid: a.observation.imagedMomentUuid,
+        observation_uuid: a.observation.uuid,
+        association_uuid: a.uuid,
+        observer: a.observation.observer,
+        concept: a.concept,
+        observation_group: a.observation.group,
+        to_concept: a.part,
+        link_value: JSON.stringify(a.data),
+        image_reference_uuid: "00000000-0000-0000-0000-0000000000d0",
+      });
+    }
   }
 
   override async imageReference<T>(uuid: string): Promise<T> {
@@ -220,14 +376,18 @@ export class FakeUsers extends Users {
   }
 }
 
-export function fakeM3(annosaurus = new FakeAnnosaurus(), vampireSquid = new FakeVampireSquid()): M3 & {
+export function fakeM3(
+  annosaurus = new FakeAnnosaurus(),
+  vampireSquid = new FakeVampireSquid(),
+  kb: KnowledgeBase = new FakeKnowledgeBase(),
+): M3 & {
   annosaurus: FakeAnnosaurus;
   vampireSquid: FakeVampireSquid;
 } {
   return {
     annosaurus,
     vampireSquid,
-    kb: new FakeKnowledgeBase(),
+    kb,
     users: new FakeUsers(),
     skimmer: new Skimmer("http://skimmer.test"),
     beholder: new Beholder("http://beholder.test", null),
@@ -276,4 +436,19 @@ export function worldRows(): FixtureRow[] {
     imageRow(B, { box: { x: 5, y: 5, width: 50, height: 60 } }),
     imageRow(C, { moment: "00000000-0000-0000-0000-0000000000c2", imageReference: "00000000-0000-0000-0000-0000000000d2" }),
   ];
+}
+
+/** A box built locally, as tests/fakes.py make_association does. */
+export function makeAssociation(
+  uuid: string,
+  options: { observation?: string; concept?: string; box?: Record<string, unknown> } = {},
+): BoundingBoxAssociation {
+  const observation = new Observation({
+    uuid: options.observation ?? "00000000-0000-0000-0000-0000000000b0",
+    concept: options.concept ?? "Aegina",
+    observer: "someone",
+    group: "ROV",
+    imagedMomentUuid: "00000000-0000-0000-0000-0000000000c0",
+  });
+  return new BoundingBoxAssociation(uuid, { ...(options.box ?? { x: 10, y: 20, width: 30, height: 40 }) }, observation, "self");
 }
