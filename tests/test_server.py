@@ -130,11 +130,19 @@ def test_sign_off_round_trip(client: TestClient) -> None:
     assert [s["concept"] for s in after[MOMENT]] == ["Aegina"]
 
 
-def test_embedding_relay_only_when_configured(client: TestClient) -> None:
+def test_no_vector_settings_without_qdrant(client: TestClient) -> None:
     _sign_in(client)
 
-    assert client.get("/api/embed/health").status_code == 404
     assert client.get("/api/session").json()["vectors"] is None
+
+
+def test_browser_gets_the_model_server_itself() -> None:
+    config = ServerConfig(db_path=None, embeddings_url="http://models:5000")
+    client = TestClient(create_app(config, login=_login))
+    vectors = _sign_in(client)["vectors"]
+
+    assert vectors["embeddings_url"] == "http://models:5000"
+    assert client.get("/api/embed/health").status_code == 404
 
 
 @pytest.fixture(scope="module")

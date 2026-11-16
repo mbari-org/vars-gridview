@@ -1,10 +1,10 @@
 """FastAPI application: sign-in, shared data, and the built web app.
 
 The browser talks to the M3 services (Annosaurus, Skimmer, Beholder, the
-knowledge base, Qdrant) itself. The server signs users in through Raziel
-and hands the browser its endpoints, keeps what everyone shares (saved
-queries, preferences, sign-offs, the activity log) in SQLite, and relays
-the embedding model server, which does not allow browser requests (CORS).
+knowledge base), Qdrant and the embedding model server itself. The server
+signs users in through Raziel and hands the browser its endpoints, and
+keeps what everyone shares (saved queries, preferences, sign-offs, the
+activity log) in SQLite.
 """
 
 from __future__ import annotations
@@ -15,7 +15,6 @@ from dataclasses import asdict
 from datetime import datetime, timezone
 from typing import Annotated
 
-import httpx
 import requests
 from fastapi import APIRouter, FastAPI, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse, JSONResponse
@@ -49,10 +48,6 @@ _log = logging.getLogger(__name__)
 
 CSRF_HEADER = "X-GridView"
 SLOW_SECONDS = 1.0
-EMBED_TIMEOUT_SECONDS = 120.0
-# Paths the embedding relay passes through; nothing else of that host.
-EMBED_PATHS = ("health", "models")
-EMBED_PREFIXES = ("embed/image/", "embed/text/")
 
 
 def _utc(when: datetime | None) -> str | None:
@@ -281,37 +276,6 @@ def create_app(
             },
         )
 
-    # Embedding relay: the model server sends no CORS headers.
-
-    if config.embeddings_url:
-        upstream = httpx.AsyncClient(
-            base_url=config.embeddings_url.rstrip("/"),
-            timeout=EMBED_TIMEOUT_SECONDS,
-        )
-
-        @api.api_route("/embed/{path:path}", methods=["GET", "POST"])
-        async def embed(path: str, request: Request, session: Session) -> Response:
-            if path not in EMBED_PATHS and not path.startswith(EMBED_PREFIXES):
-                raise HTTPException(404)
-            try:
-                reply = await upstream.request(
-                    request.method,
-                    f"/{path}",
-                    content=await request.body(),
-                    headers={
-                        k: v
-                        for k, v in request.headers.items()
-                        if k.lower() == "content-type"
-                    },
-                )
-            except httpx.HTTPError as exc:
-                raise HTTPException(502, f"Embedding server: {exc}") from exc
-            return Response(
-                reply.content,
-                status_code=reply.status_code,
-                media_type=reply.headers.get("content-type"),
-            )
-
     @api.get("/health")
     def health() -> dict:
         return {"status": "ok", "version": __version__}
@@ -331,7 +295,7 @@ def _vector_settings(config: ServerConfig) -> VectorSettings | None:
         qdrant_url=config.qdrant_url,
         qdrant_collection=config.qdrant_collection,
         qdrant_api_key=config.qdrant_api_key,
-        embeddings_url="/api/embed" if config.embeddings_url else "",
+        embeddings_url=config.embeddings_url,
     )
 
 

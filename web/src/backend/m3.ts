@@ -12,7 +12,7 @@ export interface VectorConfig {
   qdrant_url: string;
   qdrant_collection: string;
   qdrant_api_key: string | null;
-  /** Embedding model server, or a same-origin relay of it. */
+  /** Embedding model server. */
   embeddings_url: string;
 }
 

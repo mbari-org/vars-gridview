@@ -184,7 +184,6 @@ class VectorSettings(BaseModel):
     qdrant_url: str
     qdrant_collection: str
     qdrant_api_key: str | None = None
-    # The model server, or this server's relay of it (no CORS upstream).
     embeddings_url: str
 
 

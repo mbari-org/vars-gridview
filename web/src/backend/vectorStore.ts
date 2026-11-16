@@ -1,5 +1,5 @@
 // Box embeddings for the browser: stored vectors from Qdrant, and the
-// embedding model server (through the GridView relay) for boxes Qdrant does
+// embedding model server for boxes Qdrant does
 // not hold as they are now. Vectors are cached per model by box geometry,
 // so moving a box naturally invalidates its vector.
 import type { Constraint, Localization, VectorStatus } from "@/api/types";
@@ -108,13 +108,7 @@ export class VectorStore {
   private async embedder<T>(path: string, init: RequestInit = {}): Promise<T> {
     const base = this.config?.embeddings_url;
     if (!base) throw new VectorError("The embedding server is not configured");
-    const headers: Record<string, string> =
-      init.method && init.method !== "GET" && base.startsWith("/api/") ? { "X-GridView": "1" } : {};
-    const response = await http("Embedding server", `${base.replace(/\/+$/, "")}${path}`, {
-      ...init,
-      headers: { ...headers, ...(init.headers as Record<string, string>) },
-      credentials: "same-origin",
-    });
+    const response = await http("Embedding server", `${base.replace(/\/+$/, "")}${path}`, init);
     return response.json();
   }
 

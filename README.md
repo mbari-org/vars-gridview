@@ -46,7 +46,7 @@ You will first be prompted to log in. Enter your VARS username and password.
 
 A browser-based GridView is in development: a Vue 3 app (`web/`) and a small FastAPI server (`src/vars_gridview/server`). It covers the core review loop: query, grid, label, verify, mark for training, delete, and box editing. Each person signs in with their own VARS account, and edits are recorded under their username.
 
-The browser does the work. It talks to the M3 services directly: Annosaurus for queries and edits, the knowledge base and Vampire Squid, Skimmer for box crops, the image host (stills) or Beholder (video) for whole frames, and Qdrant for embeddings. Image effects, sort metrics and the vector math (map, look-alike order, copies) run in the browser, in Web Workers. The server only signs people in through Raziel (handing the browser the endpoints it lists), keeps what everyone shares in SQLite (saved queries, preferences, sign-offs, the activity log), and relays the embedding model server, which does not allow browser requests (CORS).
+The browser does the work. It talks to the M3 services directly: Annosaurus for queries and edits, the knowledge base and Vampire Squid, Skimmer for box crops, the image host (stills) or Beholder (video) for whole frames, and Qdrant and the embedding model server for embeddings. Image effects, sort metrics and the vector math (map, look-alike order, copies) run in the browser, in Web Workers. The server only signs people in through Raziel (handing the browser the endpoints it lists), and keeps what everyone shares in SQLite (saved queries, preferences, sign-offs, the activity log).
 
 Boxes can be reviewed one tile per box or one tile per frame (G); either way you select boxes, and clicking a frame selects all of its boxes. The side panel shows the focused box's whole frame with every box VARS has on it, including ones your query did not return (dashed), all editable; drag its edge to make it as wide as you like, and step through frames with J and K. Press B on the frame to draw new boxes; each becomes a new observation, verified by you.
 
@@ -89,7 +89,7 @@ Put it behind HTTPS. Sessions live in memory, so run a single process; restartin
 | `GRIDVIEW_STATIC_DIR` | packaged build | Serve a different web build |
 | `GRIDVIEW_DB_PATH` | `~/.local/share/vars-gridview/gridview.db` | SQLite file of saved queries, preferences, sign-offs and the activity log (`:memory:` keeps nothing; the demo uses `demo.db` beside the default) |
 
-The M3 services must allow requests from the app's origin (CORS). Annosaurus, the knowledge base, Vampire Squid (reads), Raziel, Skimmer and Qdrant do. Still images on the image host can be shown but not read, so color correction works on tiles and video frames but not on still frames. Beholder must allow it too, for video frames.
+The M3 services must allow requests from the app's origin (CORS). Annosaurus, the knowledge base, Vampire Squid (reads), Raziel, Skimmer, Qdrant and the embedding model server do. Still images on the image host can be shown but not read, so color correction works on tiles and video frames but not on still frames. Beholder must allow it too, for video frames.
 
 ### Saved queries
 
@@ -136,7 +136,7 @@ Models are chosen per user in Settings (Ctrl+,). The services are set on the ser
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `GRIDVIEW_EMBEDDINGS_URL` | `http://scirocco.shore.mbari.org:5000` | Embedding model server, relayed at `/api/embed` (empty disables) |
+| `GRIDVIEW_EMBEDDINGS_URL` | `http://scirocco.shore.mbari.org:5000` | Embedding model server, which the browser calls directly (empty disables) |
 | `GRIDVIEW_QDRANT_URL` | `http://scirocco.shore.mbari.org:6333` | Qdrant, which the browser queries directly (empty disables) |
 | `GRIDVIEW_QDRANT_COLLECTION` | `vars_annotations` | Collection of box embeddings |
 | `GRIDVIEW_QDRANT_API_KEY` | none | Qdrant API key, if required; it is handed to signed-in browsers, so use a read-only key |
