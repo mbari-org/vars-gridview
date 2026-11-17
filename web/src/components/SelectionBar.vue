@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import Icon from "@/components/Icon.vue";
+import { useFit } from "@/composables/fit";
 import { conceptColor } from "@/lib/color";
 import { useAnalysis } from "@/stores/analysis";
 import { usePrefs } from "@/stores/prefs";
@@ -48,6 +49,29 @@ const allVerified = computed(() =>
 const allTraining = computed(() =>
   selection.ordered.every((u) => results.items[u]?.training),
 );
+
+/** "Saving" shows only for saves that take a moment. */
+const saving = ref(false);
+let savingTimer: ReturnType<typeof setTimeout> | undefined;
+watch(
+  () => edits.saving,
+  (on) => {
+    clearTimeout(savingTimer);
+    if (on) savingTimer = setTimeout(() => (saving.value = true), 300);
+    else saving.value = false;
+  },
+);
+onBeforeUnmount(() => clearTimeout(savingTimer));
+
+// Drop key hints, then words, then padding, then "selected", then wrap.
+const bar = ref<HTMLElement>();
+const { level: fit } = useFit(bar, 5, () => [
+  String(selection.count).length,
+  allVerified.value,
+  allTraining.value,
+  saving.value,
+  prefs.favorites.length,
+]);
 </script>
 
 <template>
@@ -66,9 +90,18 @@ const allTraining = computed(() =>
     </div>
   </Transition>
   <Transition name="rise">
-    <div v-if="selection.count" class="bar" role="toolbar" aria-label="Selection actions">
-      <span class="count">
-        <strong>{{ selection.count.toLocaleString() }}</strong> selected
+    <div
+      v-if="selection.count"
+      ref="bar"
+      class="bar"
+      :class="`fit-${fit}`"
+      role="toolbar"
+      aria-label="Selection actions"
+    >
+      <span class="count" aria-live="polite">
+        <strong>{{ selection.count.toLocaleString() }}</strong>
+        <template v-if="saving"> <Icon name="spinner" :size="13" class="saving" /> <span class="word">saving</span></template>
+        <template v-else> <span class="word">selected</span></template>
       </span>
       <span class="sep" />
       <button class="btn ghost" @click="edits.dialog = { kind: 'label' }" title="Label (L)">
@@ -81,7 +114,7 @@ const allTraining = computed(() =>
         <Icon name="check" /> <span class="text">Verify</span> <kbd>V</kbd>
       </button>
       <button v-else class="btn ghost" @click="edits.verify(false)" title="Unverify (Shift+V)">
-        <Icon name="undo" /> <span class="text">Unverify</span> <kbd>&#x21E7;V</kbd>
+        <span class="slashed"><Icon name="check" /></span> <span class="text">Unverify</span> <kbd>&#x21E7;V</kbd>
       </button>
       <button
         v-if="!allTraining"
@@ -90,7 +123,7 @@ const allTraining = computed(() =>
         <Icon name="train" /> <span class="text">Train</span> <kbd>T</kbd>
       </button>
       <button v-else class="btn ghost" @click="edits.training(false)" title="Unmark for training (Shift+T)">
-        <Icon name="undo" /> <span class="text">Untrain</span> <kbd>&#x21E7;T</kbd>
+        <span class="slashed"><Icon name="train" /></span> <span class="text">Untrain</span> <kbd>&#x21E7;T</kbd>
       </button>
       <button
         class="btn ghost accept"
@@ -138,9 +171,6 @@ const allTraining = computed(() =>
       <button class="btn ghost danger" @click="edits.askDelete()" title="Delete (Del)">
         <Icon name="trash" /> <span class="text">Delete</span> <kbd>Del</kbd>
       </button>
-      <span class="busy" :class="{ on: edits.saving }" aria-live="polite">
-        <Icon name="spinner" :size="14" /> Saving
-      </span>
       <button class="btn ghost icon close" title="Clear selection (Esc)" @click="selection.clear()">
         <Icon name="x" />
       </button>
@@ -169,6 +199,9 @@ const allTraining = computed(() =>
   white-space: nowrap;
 }
 .count {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   padding-right: 6px;
   color: var(--text-dim);
 }
@@ -187,22 +220,23 @@ const allTraining = computed(() =>
 .accept {
   color: var(--verified);
 }
-.busy {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  width: 0;
-  overflow: hidden;
-  color: var(--accent);
-  font-size: 12px;
-  opacity: 0;
-  transition: opacity 0.2s, width 0.2s;
+/* "Un-" actions: the same icon, struck through, so icons alone differ. */
+.slashed {
+  position: relative;
+  display: inline-grid;
 }
-.busy.on {
-  width: 72px;
-  padding-left: 8px;
-  opacity: 1;
-  transition-delay: 0.3s;
+.slashed::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: -2px;
+  right: -2px;
+  height: 1.5px;
+  background: currentColor;
+  transform: rotate(45deg);
+}
+.saving {
+  color: var(--accent);
 }
 .close {
   margin-left: 4px;
@@ -290,34 +324,38 @@ const allTraining = computed(() =>
   opacity: 0;
   transform: translate(-50%, 4px);
 }
-/* Narrow gallery: drop key hints, then words; titles still say it all. */
-@container (max-width: 820px) {
-  .bar kbd {
-    display: none;
-  }
+/* Measured fit (see useFit): drop key hints, then words, then padding,
+   then the count's word, and wrap as a last resort. */
+.bar:is(.fit-1, .fit-2, .fit-3, .fit-4, .fit-5) kbd,
+.bar:is(.fit-2, .fit-3, .fit-4, .fit-5) .text,
+.bar:is(.fit-4, .fit-5) .word {
+  display: none;
 }
-@container (max-width: 600px) {
-  .bar .text,
-  .busy {
-    display: none;
-  }
-  .bar {
-    padding-left: 10px;
-  }
+.bar.fit-2 {
+  padding-left: 10px;
 }
-/* Phones: icons only, edge to edge, nothing to spare. */
+.bar:is(.fit-3, .fit-4, .fit-5) {
+  gap: 0;
+  padding: 4px 4px 4px 8px;
+}
+.bar:is(.fit-3, .fit-4) .sep {
+  margin: 0 1px;
+}
+.bar:is(.fit-3, .fit-4, .fit-5) .btn {
+  padding-left: 7px;
+  padding-right: 7px;
+}
+.bar.fit-5 {
+  flex-wrap: wrap;
+  justify-content: center;
+}
+.bar.fit-5 .sep {
+  display: none;
+}
+/* Phones: closer to the edge, favorites just above. */
 @container (max-width: 480px) {
   .bar {
     bottom: 8px;
-    gap: 0;
-    padding: 4px 4px 4px 8px;
-  }
-  .bar .sep {
-    margin: 0 1px;
-  }
-  .bar .btn {
-    padding-left: 7px;
-    padding-right: 7px;
   }
   .favorites {
     bottom: 56px;

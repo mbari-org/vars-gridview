@@ -10,7 +10,7 @@ import ContextMenu from "@/components/ContextMenu.vue";
 import IdentityDialog from "@/components/IdentityDialog.vue";
 import ActivityDialog from "@/components/ActivityDialog.vue";
 import MobileNav from "@/components/MobileNav.vue";
-import { compact, narrow } from "@/composables/layout";
+import { compact, MIN_GALLERY, narrow, QUERY_WIDTH } from "@/composables/layout";
 import BalanceDialog from "@/components/BalanceDialog.vue";
 import SettingsDialog from "@/components/SettingsDialog.vue";
 import SkippedDialog from "@/components/SkippedDialog.vue";
@@ -198,7 +198,9 @@ onBeforeUnmount(() => {
       narrow,
       drawer: compact && !narrow && view.queryOpen,
     }"
-    :style="{ '--inspector-width': `min(${view.inspectorWidth}px, calc(100vw - ${view.queryOpen && !compact ? 540 : 240}px))` }"
+    :style="{
+      '--inspector-width': `min(${view.inspectorWidth}px, calc(100vw - ${(view.queryOpen && !compact ? QUERY_WIDTH : 0) + MIN_GALLERY}px))`,
+    }"
   >
     <TopBar class="top" />
     <QueryPanel v-if="narrow ? view.pane === 'query' : view.queryOpen" class="query" />

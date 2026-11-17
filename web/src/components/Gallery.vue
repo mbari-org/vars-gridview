@@ -239,7 +239,7 @@ function onSortChange() {
 </script>
 
 <template>
-  <main class="gallery" :style="{ '--tile-label': `${prefs.labelSize}px` }">
+  <main class="gallery" :class="{ phone: narrow }" :style="{ '--tile-label': `${prefs.labelSize}px` }">
     <div class="toolbar">
       <button
         v-if="coarse"
@@ -685,17 +685,22 @@ function onSortChange() {
 .sort {
   margin-left: auto;
   display: flex;
+  flex-wrap: wrap;
+  min-width: 0;
   align-items: center;
   gap: 4px;
 }
 .sort select {
   width: auto;
+  min-width: 0;
+  max-width: 180px;
   padding-right: 4px;
 }
 .filterbar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
+  gap: 4px 10px;
   padding: 6px 16px;
   border-bottom: 1px solid var(--line);
   background: var(--accent-soft);
@@ -753,30 +758,31 @@ function onSortChange() {
     opacity: 0.45;
   }
 }
-/* Phones: one strip that scrolls sideways, search and select first. */
+/* Phones: one strip that scrolls sideways, search and select first. A
+   desktop gallery squeezed this narrow by its panels wraps instead, since a
+   mouse can't swipe a strip with no scrollbar. */
 @container (max-width: 600px) {
-  .toolbar {
+  .phone .toolbar {
     flex-wrap: nowrap;
     overflow-x: auto;
     padding: 6px 8px;
     scrollbar-width: none;
   }
-  .toolbar > *,
-  .filters > * {
+  .phone .toolbar > *,
+  .phone .filters > * {
     flex: none;
   }
-  .filters {
+  .phone .filters {
     flex-wrap: nowrap;
   }
-  .search {
+  .phone .search {
     order: -1;
     width: 170px;
   }
-  .select-mode {
+  .phone .select-mode {
     order: -2;
   }
-  .filterbar {
-    flex-wrap: wrap;
+  .phone .filterbar {
     padding: 6px 10px;
   }
 }

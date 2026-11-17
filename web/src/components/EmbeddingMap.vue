@@ -257,6 +257,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKey));
   position: relative;
   height: 100%;
   overflow: hidden;
+  container-type: size;
   background: radial-gradient(circle at 50% 40%, #0c151b, var(--bg) 70%);
 }
 /* A class, not "svg": scoped styles also reach child components' root
@@ -386,6 +387,16 @@ circle.focused {
 }
 .bar > * {
   pointer-events: auto;
+}
+/* Narrow map: the legend leaves room for the button alone. */
+@container (max-width: 560px) {
+  .bar {
+    left: auto;
+    max-width: calc(100% - 20px);
+  }
+  .bar .faint {
+    display: none;
+  }
 }
 .bar .btn {
   display: inline-flex;

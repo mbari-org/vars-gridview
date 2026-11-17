@@ -6,6 +6,7 @@ import FrameView from "@/components/FrameView.vue";
 import ObservationPanel from "@/components/ObservationPanel.vue";
 import SuggestionPanel from "@/components/SuggestionPanel.vue";
 import Icon from "@/components/Icon.vue";
+import { compact, MIN_GALLERY, QUERY_WIDTH } from "@/composables/layout";
 import { conceptColor } from "@/lib/color";
 import { formatTimestamp, labelOf, plural } from "@/lib/labels";
 import { useResults } from "@/stores/results";
@@ -138,7 +139,6 @@ async function copy(text: string) {
 // for width, the bar under the frame for height, or the corner for both.
 // Double-click a handle to reset it.
 const MIN_WIDTH = 320;
-const MIN_GALLERY = 240;
 const MIN_STAGE = 180;
 const MIN_DETAILS = 96;
 const HEADER_HEIGHT = 53; // 52px header plus its border
@@ -170,7 +170,9 @@ let resizing: { axis: Axis; x: number; y: number; width: number; height: number 
 const dragging = ref<Axis | null>(null);
 
 function maxWidth() {
-  return Math.max(MIN_WIDTH, window.innerWidth - (view.queryOpen ? 300 : 0) - MIN_GALLERY);
+  // A compact screen's query panel slides over rather than taking room.
+  const query = view.queryOpen && !compact.value ? QUERY_WIDTH : 0;
+  return Math.max(MIN_WIDTH, window.innerWidth - query - MIN_GALLERY);
 }
 
 function startResize(event: PointerEvent, axis: Axis) {
@@ -555,6 +557,8 @@ h2 {
   margin: 6px 0 0;
   padding: 8px;
   overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
   border-radius: var(--radius-sm);
   background: var(--bg-input);
   color: var(--text-dim);

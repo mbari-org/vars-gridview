@@ -16,3 +16,9 @@ export const narrow = media("(max-width: 899px)");
 export const compact = media("(max-width: 1199px)");
 /** A finger, not a mouse: no hover, long-press for menus, taps for selection. */
 export const coarse = media("(pointer: coarse)");
+
+/** Width of the docked query panel (keep in step with Workspace's grid). */
+export const QUERY_WIDTH = 300;
+/** Narrowest the gallery may get when the inspector is dragged wide: two
+ * tiles across and room for its toolbars. */
+export const MIN_GALLERY = 360;
