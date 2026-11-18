@@ -144,3 +144,20 @@ export function classify(hits: readonly Hit[], options: ClassifyOptions = {}): S
   }
   return result;
 }
+
+/** Labels to offer for a new box, best first: the suggestion (which may be
+ * a taxon above species), then the concepts with the most votes. */
+export function topLabels(s: Suggestion | null, n = 4): Vote[] {
+  if (!s) return [];
+  const out: Vote[] = s.suggestion ? [s.suggestion] : [];
+  for (const v of s.concepts) if (!out.some((o) => o.name === v.name)) out.push(v);
+  return out.slice(0, n);
+}
+
+/** The label to use when one must be picked: the suggestion, else the
+ * concept with the most votes, marked weak. Null with no neighbors. */
+export function bestGuess(s: Suggestion | null): (Vote & { weak: boolean }) | null {
+  if (s?.suggestion) return { ...s.suggestion, weak: false };
+  const top = s?.concepts[0];
+  return top ? { ...top, weak: true } : null;
+}

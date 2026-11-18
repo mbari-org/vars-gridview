@@ -1,6 +1,7 @@
 // The app's reads, queries and vector features, run in the browser against
 // M3; the GridView server is only asked for what it keeps (sign-offs).
 import type {
+  Box,
   ConceptBalance,
   Constraint,
   DuplicatesResult,
@@ -16,7 +17,7 @@ import { dropCovered, type SignedMoments, splitTerms } from "@/backend/coverage"
 import * as endpoints from "@/backend/endpoints";
 import type { LocalizationRecord } from "@/backend/records";
 import { loadBoxes, runQuery, runVectorQuery } from "@/backend/results";
-import { BackendError } from "@/backend/session";
+import { BackendError, type Session } from "@/backend/session";
 import {
   arrangeBoxes,
   classifyBoxes,
@@ -25,6 +26,7 @@ import {
   scoreSimilarity,
   searchVector,
 } from "@/backend/vectorOps";
+import { newId } from "@/lib/browser";
 import type { Arrangement } from "@/lib/vectorMath";
 
 /** Largest page a client may ask for (the server's old cap). */
@@ -158,18 +160,33 @@ export function makeBackendApi(server: CoverageServer) {
     vectorStatus: () => vectorStore().status(),
     similarity: (uuids: string[], anchors: string[], model: string, text?: string) =>
       scoreSimilarity(vectorStore(), loaded(uuids), anchors.length ? loaded(anchors) : [], model, text),
-    classify: (uuids: string[], model: string, k: number, threshold: number): Promise<Record<string, Suggestion>> => {
+    classify: (uuids: string[], model: string, k: number, threshold: number): Promise<Record<string, Suggestion>> =>
+      classifyBoxes(vectorStore(), loaded(uuids), model, k, threshold, conceptTree(backend())),
+    /** What the neighbors say boxes not yet in VARS are (a box being drawn,
+     * object proposals): crops of a loaded frame, in order. */
+    async suggestFor(sourceId: string, boxes: Box[], model: string, k: number, threshold: number): Promise<(Suggestion | null)[]> {
       const session = backend();
-      return classifyBoxes(vectorStore(), loaded(uuids), model, k, threshold, {
-        isConcept: async (name) => !!(await session.kb.getConceptName(name)),
-        descendants: (name) => session.kb.getDescendants(name),
-      });
+      const template = session.registry.onSource(sourceId)[0];
+      if (!template) throw new BackendError(404, "Unknown frame; run the query again");
+      const base = template.toLocalization();
+      // Fresh ids: no stored vector matches, and no neighbor is excluded.
+      const drafts = boxes.map((box) => ({ ...base, uuid: newId(), observation_uuid: newId(), concept: "", part: "self", box }));
+      const out = await classifyBoxes(vectorStore(), drafts, model, k, threshold, conceptTree(session));
+      return drafts.map((d) => out[d.uuid] ?? null);
     },
     arrange: (uuids: string[], model: string): Promise<Record<string, Arrangement>> =>
       arrangeBoxes(vectorStore(), loaded(uuids), model),
     embeddingMap: (uuids: string[], model: string) => mapBoxes(vectorStore(), loaded(uuids), model),
     nearDuplicates: (uuids: string[], model: string, threshold: number): Promise<DuplicatesResult> =>
       findDuplicates(vectorStore(), loaded(uuids), model, threshold, 10, (others) => loadBoxes(backend(), others)),
+  };
+}
+
+/** The knowledge base as classification needs it. */
+function conceptTree(session: Session) {
+  return {
+    isConcept: async (name: string) => !!(await session.kb.getConceptName(name)),
+    descendants: (name: string) => session.kb.getDescendants(name),
   };
 }
 

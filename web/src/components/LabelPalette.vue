@@ -1,6 +1,9 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from "vue";
 import Icon from "@/components/Icon.vue";
+import { api } from "@/api/client";
+import type { Box } from "@/api/types";
+import { topLabels } from "@/lib/classify";
 import { conceptColor } from "@/lib/color";
 import { rankMatches } from "@/lib/fuzzy";
 import { labelOf } from "@/lib/labels";
@@ -32,7 +35,24 @@ onMounted(() => {
   conceptInput.value?.focus();
   reference.ensure("concepts").catch((e) => (error.value = e.message));
   reference.ensure("parts").catch(() => undefined);
+  if (creating.value) suggestNew(creating.value.sourceId, creating.value.box);
 });
+
+/** For a box just drawn: what its nearest neighbors across VARS are, best
+ * first, so Enter takes the top one without typing. */
+const suggested = ref<{ name: string; p: number }[]>([]);
+const suggesting = ref(false);
+async function suggestNew(sourceId: string, box: Box) {
+  suggesting.value = true;
+  try {
+    const [s] = await api.suggestFor(sourceId, [box], prefs.classifyModel, prefs.neighbors, prefs.threshold);
+    suggested.value = topLabels(s);
+  } catch {
+    // No vector search here, or it failed: the palette works as before.
+  } finally {
+    suggesting.value = false;
+  }
+}
 
 /** The selection's current labels, most common first. */
 const current = computed(() => {
@@ -46,6 +66,9 @@ const current = computed(() => {
   return [...counts.entries()].sort((a, b) => b[1] - a[1]).map(([c]) => c);
 });
 
+/** Vote shares of suggested labels shown in the list, by name. */
+const shares = computed(() => new Map(suggested.value.map((s) => [s.name, s.p])));
+
 const options = computed(() => {
   if (field.value === "part") {
     const parts = reference.parts ?? [];
@@ -54,10 +77,14 @@ const options = computed(() => {
   const concepts = reference.concepts ?? [];
   if (!text.value.trim()) {
     const seen = new Set<string>();
-    return [...recents.value, ...current.value].filter((c) => !seen.has(c) && seen.add(c)).slice(0, 12);
+    return [...suggested.value.map((s) => s.name), ...recents.value, ...current.value]
+      .filter((c) => !seen.has(c) && seen.add(c))
+      .slice(0, 12 + suggested.value.length);
   }
   return rankMatches(concepts, text.value, 40);
 });
+/** Where the list's sections start, when nothing is typed. */
+const browsing = computed(() => field.value === "concept" && !text.value.trim());
 watch(options, () => (active.value = 0));
 watch(active, async () => {
   await nextTick();
@@ -178,15 +205,18 @@ function onKey(event: KeyboardEvent) {
       </div>
       <p v-if="error" class="error">{{ error }}</p>
       <ul ref="list" class="options">
+        <li v-if="browsing && suggesting && !suggested.length" class="section faint">
+          <Icon name="spinner" :size="12" /> Asking similar boxes across VARS...
+        </li>
+        <template v-for="(option, i) in options" :key="option">
+        <li v-if="browsing && i === 0 && shares.has(option)" class="section faint">Suggested by similar boxes</li>
         <li
-          v-if="field === 'concept' && !text.trim() && options.length"
+          v-if="browsing && !shares.has(option) && (i === 0 || shares.has(options[i - 1]))"
           class="section faint"
         >
           Recent and current
         </li>
         <li
-          v-for="(option, i) in options"
-          :key="option"
           :class="{ active: i === active }"
           @mouseenter="active = i"
           @mousedown.prevent="choose(option)"
@@ -197,6 +227,7 @@ function onKey(event: KeyboardEvent) {
             :style="{ background: conceptColor(option) }"
           />
           <span class="name">{{ option }}</span>
+          <span v-if="browsing && shares.has(option)" class="share faint">{{ Math.round(shares.get(option)! * 100) }}%</span>
           <span v-if="field === 'concept' && part" class="faint">{{ labelOf({ concept: option, part }) }}</span>
           <button
             v-if="field === 'concept'"
@@ -208,6 +239,7 @@ function onKey(event: KeyboardEvent) {
             &#9733;<span v-if="favoriteKey(option)" class="key">{{ favoriteKey(option) }}</span>
           </button>
         </li>
+        </template>
         <li v-if="!options.length && (text || partText)" class="none faint">No matches</li>
         <li v-if="!reference.concepts && !error" class="none faint">
           <Icon name="spinner" :size="14" /> Loading concepts...
@@ -339,6 +371,9 @@ function onKey(event: KeyboardEvent) {
 }
 .name {
   flex: 1;
+}
+.share {
+  font: 11px var(--mono);
 }
 .dot {
   width: 9px;
