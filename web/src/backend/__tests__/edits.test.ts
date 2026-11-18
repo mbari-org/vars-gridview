@@ -332,10 +332,13 @@ describe("undo and redo", () => {
       boxes: [
         { box: { x: 10, y: 20, width: 30, height: 40 }, concept: "jelly", confidence: 0.812345 },
         { box: { x: 100, y: 120, width: 50, height: 60 }, concept: "Aegina", confidence: 0.3 },
+        { box: { x: 200, y: 220, width: 20, height: 20 }, concept: "Aegina", confidence: 0.2 },
       ],
     });
 
-    expect(done.created).toHaveLength(2);
+    // Same label, observer and moment: Annosaurus keeps all three only
+    // if their observation timestamps differ.
+    expect(done.created).toHaveLength(3);
     expect(done.failures).toEqual([]);
     for (const c of done.created) {
       expect([c.concept, c.observer, c.verifier, c.imaged_moment_uuid]).toEqual(["Aegina", "kevin", null, a.imaged_moment_uuid]);

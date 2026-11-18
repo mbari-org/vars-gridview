@@ -252,9 +252,16 @@ export class FakeAnnosaurus extends Annosaurus {
   override async createAnnotations(annotations: Record<string, unknown>[]): Promise<Record<string, unknown>[]> {
     for (const a of annotations) this.beforeWrite("create_annotation", String(a.observation_uuid ?? ""), a);
     const touched: string[] = [];
+    // Like Annosaurus: a bulk create puts a moment's new observations in a
+    // set keyed by (uuid, concept, observation timestamp, observer), with
+    // no uuid yet, so look-alikes in one request collapse into one.
+    const seen = new Set<string>();
     for (const a of annotations) {
       const moment = String(a.imaged_moment_uuid ?? "");
       if (!this.moments.has(moment)) throw new M3Error("Annosaurus", 400, "Annosaurus: 400 Unknown imaged moment");
+      const key = [moment, a.concept, a.observation_timestamp, a.observer].join("|");
+      if (annotations.length > 1 && seen.has(key)) continue;
+      seen.add(key);
       this.deletedMoments.delete(moment);
       const observation = this.newUuid();
       this.observations.set(observation, {

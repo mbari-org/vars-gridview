@@ -242,8 +242,12 @@ export class AnnotationOperations {
    * @throws M3Error on any Annosaurus error.
    */
   async createMany(specs: CreateSpec[]): Promise<{ created: (BoundingBoxAssociation | null)[] }> {
-    const now = new Date().toISOString();
-    const prepared = specs.map((spec) => {
+    // Annosaurus's bulk create keeps a moment's new observations in a set
+    // keyed by concept, observer and observation timestamp, so look-alikes
+    // in one request would collapse into one: give each its own millisecond.
+    const start = Date.now();
+    const prepared = specs.map((spec, i) => {
+      const now = new Date(start + i).toISOString();
       const data: Record<string, unknown> = { ...pickBox(spec.box), ...(spec.extra ?? {}) };
       if (spec.verified !== false) data.verifier = this.observer;
       BoundingBoxAssociation.validateData(data);
@@ -263,14 +267,14 @@ export class AnnotationOperations {
         group: spec.group ?? null,
       };
       for (const [k, v] of Object.entries(optional)) if (v != null) payload[k] = v;
-      return { spec, data, payload };
+      return { spec, data, payload, now };
     });
     if (!prepared.length) return { created: [] };
     const returned = (await this.annotations.createAnnotations(prepared.map((p) => p.payload))) ?? [];
     // Annosaurus ignores UUIDs sent on create; find each new one by content,
     // and match each returned observation once.
     const pool = [...returned];
-    const created = prepared.map(({ spec, data }) => {
+    const created = prepared.map(({ spec, data, now }) => {
       const remote = findCreated(pool, { concept: spec.concept, observer: this.observer, timestamp: now, boxes: [data] });
       const match = remote ? matchBox(remote, null, data) : null;
       if (!remote || !match) return null;
