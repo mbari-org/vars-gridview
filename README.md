@@ -119,7 +119,7 @@ The web version works on touch screens. Below 900 px wide it shows one pane at a
 - On the stage, pinch to zoom and drag to pan; tap a box to pick it. Drawing and moving boxes work with a finger.
 - Training set, Activity and the tile size are in the menu at the top right.
 
-
+### Embeddings and the vector database
 
 GridView uses two services outside the VARS stack: the multi-model embedding server and the Qdrant collection holding an embedding of every VARS box (keyed by association UUID). A box's vector comes from Qdrant when Qdrant's copy of the box is current, otherwise from its crop via the embedding server. With them, GridView can:
 
@@ -129,6 +129,7 @@ GridView uses two services outside the VARS stack: the multi-model embedding ser
 - **Check labels** (C, or for the whole page): each box's nearest neighbors vote, rank by rank (kingdom to species), weighted by similarity; the suggestion is the deepest rank they agree on, and only labels the knowledge base has. Boxes the vote disagrees with are marked and can be filtered, sorted by doubt, and relabeled in one step. Suggestions read labels from Qdrant, which can lag VARS: they are for a person to confirm.
 - **Map**: a gallery layout placing boxes by visual similarity (UMAP), colored by concept, to spot clusters and strays.
 - **Outliers in label**: label by label, the least typical boxes first; **Visual clusters** orders the page so look-alikes sit together, ready to drag-select and label.
+- **Labels while drawing**: a box just drawn (B) opens the label palette with its neighbors' labels first, so Enter takes the top one.
 
 Also from Lonny Lundsten's [mbari-ml](https://github.com/mbari-org/mbari-ml) review tool: drag across tiles to select (Ctrl adds, starting on a selected tile deselects), a detector-confidence range filter, opening a CSV/TSV list of boxes with per-box notes, and display-only image enhancement (underwater color correction, color-fringe fix, adaptive sharpen, brightness and contrast).
 
@@ -142,6 +143,21 @@ Models are chosen per user in Settings (Ctrl+,). The services are set on the ser
 | `GRIDVIEW_QDRANT_API_KEY` | none | Qdrant API key, if required; it is handed to signed-in browsers, so use a read-only key |
 
 The demo (`--demo`) uses an in-memory stand-in for both, so every feature works without them.
+
+### Object proposals
+
+With a detector configured, **Propose** (P) on the stage runs it on the whole frame in the browser: on the GPU through WebGPU where the browser has it, otherwise on the CPU through WebAssembly ([ONNX Runtime Web](https://onnxruntime.ai/docs/tutorials/web/)). The model runs once; three sliders then tune the preview live: the confidence a proposal needs, the overlap at which two proposals are one object (NMS), and the overlap with a box already on the frame (every box VARS has there, not just the page's) that leaves a proposal out. Each proposal gets its neighbors' label from the vector database, the decisive vote or else the top one (shown with a ?); click one to choose another or remove it. **Accept** saves them all as new observations in one undoable change, left **unverified** for review, with the detector's name as `generator` and its `confidence` in the box JSON. Settings holds the sliders' defaults per user.
+
+The server hands the model to signed-in browsers:
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `GRIDVIEW_DETECTOR_PATH` | none | ONNX detector file the server serves (unset disables proposals) |
+| `GRIDVIEW_DETECTOR_URL` | none | The model hosted elsewhere instead (it must allow CORS) |
+| `GRIDVIEW_DETECTOR_NAME` | file name | Recorded as each accepted box's `generator` |
+| `GRIDVIEW_DETECTOR_INPUT_SIZE` | `1280` | Longest side the model takes |
+
+Any Ultralytics-style YOLO detector exported to ONNX can be swapped in: input `float32 [1, 3, H, W]` RGB in [0, 1] at any stride-32 size (export with `dynamic=True`), output the raw head `[1, 4 + classes, anchors]` (cx, cy, w, h in input pixels, then a score per class; export with `nms=None`, no embedded NMS). Proposals are class-agnostic, so a multi-class model's best class score is used. The MBARI 1M single-class YOLO26s ([model card](https://huggingface.co/MBARI-org/mbari-1m-single-class-yolo26s)) is exported this way by its demo's `scripts/export_onnx.py`. Its weights are AGPL-3.0 (from Ultralytics YOLO26), unlike GridView's MIT code, so they stay a deployment setting rather than part of this repository.
 
 ## Credits
 

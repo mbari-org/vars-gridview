@@ -1,13 +1,17 @@
 import { defineStore } from "pinia";
 import { ref } from "vue";
-import { api, ApiError, onUnauthorized, type SessionDetails } from "@/api/client";
+import { api, ApiError, onUnauthorized, type DetectorInfo, type SessionDetails } from "@/api/client";
 import { setConnection } from "@/backend/connection";
+
+/** The object detector this server offers for proposals, if any. */
+const detectorInfo = ref<DetectorInfo | null>(null);
 
 /** Connect to the M3 services the server listed for this user. */
 function use(details: SessionDetails): string {
   setConnection(details.endpoints, details.vectors, details.username, (action, boxes, detail) =>
     api.recordActivity(action, boxes, detail),
   );
+  detectorInfo.value = details.detector ?? null;
   return details.username;
 }
 
@@ -44,5 +48,5 @@ export const useSession = defineStore("session", () => {
     status.value = "signed-out";
   }
 
-  return { status, username, expired, check, signIn, signOut };
+  return { status, username, expired, detector: detectorInfo, check, signIn, signOut };
 });

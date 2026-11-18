@@ -22,7 +22,7 @@ const KINDS: { id: string; label: string; actions: string[] }[] = [
   { id: "verify", label: "Verified or accepted", actions: ["verify", "verify-train"] },
   { id: "label", label: "Relabeled", actions: ["label"] },
   { id: "train", label: "Training flag", actions: ["train", "untrain", "verify-train"] },
-  { id: "draw", label: "Drawn or moved", actions: ["draw", "move"] },
+  { id: "draw", label: "Drawn, proposed or moved", actions: ["draw", "propose", "move"] },
   { id: "delete", label: "Deleted", actions: ["delete"] },
   { id: "signoff", label: "Signed off or reopened", actions: ["sign-off", "reopen"] },
   { id: "links", label: "Individuals and groups", actions: ["identity", "group"] },
@@ -95,6 +95,8 @@ function describe(e: ActivityEntry): string {
       return `moved or resized ${n}`;
     case "draw":
       return `drew a ${e.detail} box`;
+    case "propose":
+      return `added ${n} from ${e.detail} proposals`;
     case "delete":
       return `deleted ${n}`;
     case "identity":

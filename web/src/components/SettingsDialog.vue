@@ -6,9 +6,12 @@ import { labelOf } from "@/lib/labels";
 import { useAnalysis } from "@/stores/analysis";
 import { type DanglingPolicy, useEdits } from "@/stores/edits";
 import { usePrefs } from "@/stores/prefs";
+import { useSession } from "@/stores/session";
 
 const edits = useEdits();
 const analysis = useAnalysis();
+const session = useSession();
+const webgpu = typeof navigator !== "undefined" && "gpu" in navigator;
 const store = usePrefs();
 const prefs = store.prefs;
 const tab = ref<"analysis" | "editing" | "appearance" | "services">("analysis");
@@ -110,6 +113,28 @@ function moveFavorite(i: number, by: -1 | 1) {
               Label checks read labels from the vector database, which can lag VARS by a little.
               They are hints for a person, never applied on their own.
             </p>
+            <template v-if="session.detector">
+              <h3 class="group">Object proposals</h3>
+              <section class="sliders">
+                <label>
+                  <span>Confidence a proposal needs <strong>{{ prefs.proposalConf.toFixed(2) }}</strong></span>
+                  <input v-model.number="prefs.proposalConf" type="range" min="0.01" max="0.95" step="0.01" />
+                </label>
+                <label>
+                  <span>Overlap at which two proposals are one object <strong>{{ prefs.proposalIou.toFixed(2) }}</strong></span>
+                  <input v-model.number="prefs.proposalIou" type="range" min="0.1" max="0.95" step="0.01" />
+                </label>
+                <label>
+                  <span>Overlap with a box already there that leaves a proposal out <strong>{{ prefs.proposalOverlap.toFixed(2) }}</strong></span>
+                  <input v-model.number="prefs.proposalOverlap" type="range" min="0.05" max="0.95" step="0.01" />
+                </label>
+              </section>
+              <p class="faint note">
+                Where each frame starts; tune a frame on its own while reviewing its proposals. The detector
+                ({{ session.detector.name }}) finds objects, not taxa: start low and let people and the
+                suggested labels filter.
+              </p>
+            </template>
           </template>
 
           <template v-else-if="tab === 'editing'">
@@ -211,10 +236,23 @@ function moveFavorite(i: number, by: -1 | 1) {
                   </template>
                 </dl>
               </section>
+              <section>
+                <h3>Object detector</h3>
+                <p v-if="!session.detector" class="faint">Not configured.</p>
+                <dl v-else>
+                  <dt>Model</dt>
+                  <dd class="mono">{{ session.detector.name }}</dd>
+                  <dt>Input size</dt>
+                  <dd>{{ session.detector.input_size }} px</dd>
+                  <dt>Runs on</dt>
+                  <dd>{{ webgpu ? "WebGPU (this browser's GPU)" : "CPU (WebAssembly); this browser has no WebGPU" }}</dd>
+                </dl>
+              </section>
               <p class="faint note">
                 These live outside the VARS stack, so they are set on the GridView server:
                 <code>GRIDVIEW_EMBEDDINGS_URL</code>, <code>GRIDVIEW_QDRANT_URL</code>,
-                <code>GRIDVIEW_QDRANT_COLLECTION</code> and <code>GRIDVIEW_QDRANT_API_KEY</code>.
+                <code>GRIDVIEW_QDRANT_COLLECTION</code>, <code>GRIDVIEW_QDRANT_API_KEY</code> and
+                <code>GRIDVIEW_DETECTOR_PATH</code>.
               </p>
             </template>
           </template>
@@ -277,6 +315,9 @@ h3 {
   margin: 0 0 8px;
   color: var(--text);
   font-size: 13px;
+}
+h3.group {
+  margin-top: 20px;
 }
 h3 .faint {
   margin-left: 6px;

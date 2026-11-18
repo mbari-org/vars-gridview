@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import type { MutationResult } from "@/api/types";
 import {
   createBox,
+  createProposals,
   deleteBoxes,
   deletePlan,
   historyOf,
@@ -318,6 +319,49 @@ describe("undo and redo", () => {
     expect(await refused(createBox(session, { source_id: a.source_id, concept: "nope", box }))).toBe(422);
     expect(await refused(createBox(session, { source_id: "nope", concept: "Aegina", box }))).toBe(404);
     expect(await refused(createBox(session, { source_id: a.source_id, concept: "Aegina", part: "fin", box }))).toBe(422);
+  });
+
+  it("saves accepted proposals unverified, with their generator, as one undoable change", async () => {
+    const annosaurus = world();
+    const session = signIn(annosaurus);
+    const [a] = (await query(session, 1)).localizations;
+
+    const done = await createProposals(session, {
+      source_id: a.source_id,
+      generator: "mbari-1m",
+      boxes: [
+        { box: { x: 10, y: 20, width: 30, height: 40 }, concept: "jelly", confidence: 0.812345 },
+        { box: { x: 100, y: 120, width: 50, height: 60 }, concept: "Aegina", confidence: 0.3 },
+      ],
+    });
+
+    expect(done.created).toHaveLength(2);
+    expect(done.failures).toEqual([]);
+    for (const c of done.created) {
+      expect([c.concept, c.observer, c.verifier, c.imaged_moment_uuid]).toEqual(["Aegina", "kevin", null, a.imaged_moment_uuid]);
+    }
+    const first = annosaurus.box(done.created[0].uuid);
+    expect([first.generator, first.confidence, first.x]).toEqual(["mbari-1m", 0.8123, 10]);
+    expect(first.verifier).toBeUndefined();
+    expect(annosaurus.box(done.created[1].uuid).x).toBe(100);
+    expect(session.reported).toEqual([["propose", done.created.map((c) => c.uuid), "mbari-1m"]]);
+
+    const undone = await undo(session, done.change!);
+    expect(undone.deleted.sort()).toEqual(done.created.map((c) => c.uuid).sort());
+  });
+
+  it("needs a label on every proposal", async () => {
+    const session = signIn(world());
+    const [a] = (await query(session, 1)).localizations;
+    const box = { x: 0, y: 0, width: 5, height: 5 };
+
+    expect(await refused(createProposals(session, { source_id: a.source_id, generator: "g", boxes: [] }))).toBe(422);
+    expect(
+      await refused(createProposals(session, { source_id: a.source_id, generator: "g", boxes: [{ box, concept: "", confidence: 1 }] })),
+    ).toBe(422);
+    expect(
+      await refused(createProposals(session, { source_id: a.source_id, generator: "g", boxes: [{ box, concept: "nope", confidence: 1 }] })),
+    ).toBe(422);
   });
 
   it("undoes training", async () => {

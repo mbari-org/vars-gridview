@@ -4,6 +4,7 @@ import { copyText } from "@/lib/browser";
 import FrameCheck from "@/components/FrameCheck.vue";
 import FrameView from "@/components/FrameView.vue";
 import ObservationPanel from "@/components/ObservationPanel.vue";
+import ProposalPanel from "@/components/ProposalPanel.vue";
 import SuggestionPanel from "@/components/SuggestionPanel.vue";
 import Icon from "@/components/Icon.vue";
 import { compact, MIN_GALLERY, QUERY_WIDTH } from "@/composables/layout";
@@ -13,9 +14,11 @@ import { useResults } from "@/stores/results";
 import { DEFAULT_INSPECTOR_WIDTH, DEFAULT_STAGE_SHARE, useView } from "@/stores/view";
 import { useSelection } from "@/stores/selection";
 import { useToasts } from "@/stores/toasts";
+import { useProposals } from "@/stores/proposals";
 
 const selection = useSelection();
 const results = useResults();
+const proposals = useProposals();
 const toasts = useToasts();
 const view = useView();
 
@@ -289,6 +292,7 @@ function reset(axis: Axis) {
       </div>
 
       <div class="scroll">
+        <ProposalPanel v-if="proposals.sourceId === anchor.source_id" />
         <section v-if="mix.length" class="mix">
           <span class="eyebrow">{{ selection.count }} selected</span>
           <div class="chips">

@@ -124,9 +124,12 @@ export interface CreateSpec {
   concept: string;
   part?: string | null;
   box: Box;
-  /** More keys for the box JSON (image_reference_uuid for still images). */
+  /** More keys for the box JSON (image_reference_uuid for still images,
+   * a proposal's generator and confidence). */
   extra?: Record<string, unknown> | null;
   group?: string | null;
+  /** Verified by the current user (the default), or left for review. */
+  verified?: boolean;
 }
 
 const pickBox = (box: Box): Record<string, unknown> =>
@@ -217,46 +220,73 @@ export class AnnotationOperations {
   }
 
   /**
-   * Add a new observation with one box (verified by the current user) to an
-   * existing imaged moment.
+   * Add a new observation with one box to an existing imaged moment.
    *
    * @throws BoxDataError if the box is not valid.
    * @throws M3Error on any Annosaurus error.
    * @throws UpstreamError if Annosaurus did not return the new box.
    */
   async create(spec: CreateSpec): Promise<BoundingBoxAssociation> {
-    const data: Record<string, unknown> = { ...pickBox(spec.box), ...(spec.extra ?? {}), verifier: this.observer };
-    BoundingBoxAssociation.validateData(data);
-    const part = spec.part || "self";
+    const { created } = await this.createMany([spec]);
+    if (!created[0]) throw new UpstreamError("Annosaurus did not return the new box");
+    return created[0];
+  }
+
+  /**
+   * Add new observations, one box each, in one request. Boxes are verified
+   * by the current user unless a spec says otherwise.
+   *
+   * @returns The new boxes in spec order, null where Annosaurus did not
+   *   return one.
+   * @throws BoxDataError if any box is not valid (nothing is sent).
+   * @throws M3Error on any Annosaurus error.
+   */
+  async createMany(specs: CreateSpec[]): Promise<{ created: (BoundingBoxAssociation | null)[] }> {
     const now = new Date().toISOString();
-    const payload: Record<string, unknown> = {
-      imaged_moment_uuid: spec.imagedMomentUuid,
-      concept: spec.concept,
-      observer: this.observer,
-      observation_timestamp: now,
-      associations: [{ link_name: BOX_LINK_NAME, to_concept: part, link_value: pyJsonDumps(data), mime_type: "application/json" }],
-    };
-    const optional: Record<string, unknown> = {
-      video_reference_uuid: spec.videoReferenceUuid ? String(spec.videoReferenceUuid) : null,
-      recorded_timestamp: spec.recordedTimestamp ?? null,
-      elapsed_time_millis: spec.elapsedTimeMillis ?? null,
-      group: spec.group ?? null,
-    };
-    for (const [k, v] of Object.entries(optional)) if (v != null) payload[k] = v;
-    const created = await this.annotations.createAnnotations([payload]);
-    // Annosaurus ignores UUIDs sent on create; find the new one by content.
-    const remote = findCreated(created, { concept: spec.concept, observer: this.observer, timestamp: now, boxes: [data] });
-    const match = remote ? matchBox(remote, null, data) : null;
-    if (!remote || !match) throw new UpstreamError("Annosaurus did not return the new box");
-    const observation = new Observation({
-      uuid: remote.uuid ? String(remote.uuid) : newId(),
-      concept: spec.concept,
-      observer: this.observer,
-      group: spec.group || "",
-      imagedMomentUuid: spec.imagedMomentUuid,
-      observationTimestamp: now,
+    const prepared = specs.map((spec) => {
+      const data: Record<string, unknown> = { ...pickBox(spec.box), ...(spec.extra ?? {}) };
+      if (spec.verified !== false) data.verifier = this.observer;
+      BoundingBoxAssociation.validateData(data);
+      const payload: Record<string, unknown> = {
+        imaged_moment_uuid: spec.imagedMomentUuid,
+        concept: spec.concept,
+        observer: this.observer,
+        observation_timestamp: now,
+        associations: [
+          { link_name: BOX_LINK_NAME, to_concept: spec.part || "self", link_value: pyJsonDumps(data), mime_type: "application/json" },
+        ],
+      };
+      const optional: Record<string, unknown> = {
+        video_reference_uuid: spec.videoReferenceUuid ? String(spec.videoReferenceUuid) : null,
+        recorded_timestamp: spec.recordedTimestamp ?? null,
+        elapsed_time_millis: spec.elapsedTimeMillis ?? null,
+        group: spec.group ?? null,
+      };
+      for (const [k, v] of Object.entries(optional)) if (v != null) payload[k] = v;
+      return { spec, data, payload };
     });
-    return new BoundingBoxAssociation(String(match.uuid), JSON.parse(match.link_value || "{}"), observation, match.to_concept || "self");
+    if (!prepared.length) return { created: [] };
+    const returned = (await this.annotations.createAnnotations(prepared.map((p) => p.payload))) ?? [];
+    // Annosaurus ignores UUIDs sent on create; find each new one by content,
+    // and match each returned observation once.
+    const pool = [...returned];
+    const created = prepared.map(({ spec, data }) => {
+      const remote = findCreated(pool, { concept: spec.concept, observer: this.observer, timestamp: now, boxes: [data] });
+      const match = remote ? matchBox(remote, null, data) : null;
+      if (!remote || !match) return null;
+      const at = remote.uuid ? pool.findIndex((o) => o.observation_uuid === remote.uuid) : -1;
+      if (at >= 0) pool.splice(at, 1);
+      const observation = new Observation({
+        uuid: remote.uuid ? String(remote.uuid) : newId(),
+        concept: spec.concept,
+        observer: this.observer,
+        group: spec.group || "",
+        imagedMomentUuid: spec.imagedMomentUuid,
+        observationTimestamp: now,
+      });
+      return new BoundingBoxAssociation(String(match.uuid), JSON.parse(match.link_value || "{}"), observation, match.to_concept || "self");
+    });
+    return { created };
   }
 
   // Deletes

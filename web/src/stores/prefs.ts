@@ -37,6 +37,12 @@ const DEFAULTS = {
   fxColor: false,
   fxFringes: false,
   fxSharpen: false,
+  /** Object proposals, as each frame starts: keep detections scoring above
+   * this, NMS at this IoU, and drop any overlapping a box already there by
+   * more than this IoU. */
+  proposalConf: 0.15,
+  proposalIou: 0.5,
+  proposalOverlap: 0.5,
   /** Whether deleting a box's last box also deletes its observation. */
   danglingPolicy: "ask" as "ask" | "delete" | "keep",
 };

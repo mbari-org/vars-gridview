@@ -13,11 +13,20 @@ import { BackendError } from "@/backend/session";
 import { cropMetrics } from "@/backend/tileFx";
 import type { NamedBody, QueryBody } from "@/lib/querydoc";
 
+/** An ONNX object detector for proposals, run in the browser. */
+export interface DetectorInfo {
+  /** Recorded as each accepted proposal's generator. */
+  name: string;
+  url: string;
+  input_size: number;
+}
+
 /** Who is signed in, and the M3 services (with keys) Raziel lists for them. */
 export interface SessionDetails {
   username: string;
   endpoints: Endpoint[];
   vectors: VectorConfig | null;
+  detector?: DetectorInfo | null;
 }
 
 export class ApiError extends Error {
@@ -141,6 +150,8 @@ export const api = {
       edits.deleteBoxes(backend(), { uuids, delete_dangling_observations: deleteDanglingObservations }),
     create: (sourceId: string, box: Box, concept: string, part: string | null) =>
       edits.createBox(backend(), { source_id: sourceId, box, concept, part }),
+    createProposals: (sourceId: string, generator: string, boxes: { box: Box; concept: string; confidence: number }[]) =>
+      edits.createProposals(backend(), { source_id: sourceId, generator, boxes }),
     repairSkipped: (uuids: string[]) => edits.repairSkipped(backend(), { uuids }),
     setIdentity: (uuids: string[], value: string | null, isNew = false) =>
       edits.setIdentity(backend(), { uuids, value, new: isNew }),

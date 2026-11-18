@@ -19,6 +19,8 @@ export type Dialog =
   | { kind: "shortcuts" }
   | { kind: "skipped" }
   | { kind: "create"; sourceId: string; box: Box }
+  /** Labeling an object proposal before it is accepted. */
+  | { kind: "proposal"; key: string }
   | { kind: "settings" }
   | { kind: "identity" }
   | { kind: "activity" }
@@ -647,9 +649,45 @@ export const useEdits = defineStore("edits", () => {
     });
   }
 
+  /** Save accepted object proposals on a frame, unverified, as one change. */
+  function createProposals(sourceId: string, generator: string, boxes: { box: Box; concept: string; confidence: number }[]) {
+    if (!boxes.length) return Promise.resolve(null);
+    const mine = boxes.map((b) => ({ id: newId(), sourceId, box: { ...b.box } }));
+    drafts.value = [...drafts.value, ...mine];
+    const entry: Entry = {
+      kind: "create",
+      summary: `Added ${n(boxes.length)} from proposals`,
+      change: null,
+      before: [],
+      after: [],
+      removed: [],
+      resultSet: results.resultSet,
+    };
+    remember(entry);
+    return enqueue(async () => {
+      try {
+        const result = await api.createProposals(sourceId, generator, boxes);
+        results.apply(result, adjust);
+        entry.change = result.change;
+        entry.removed = result.created.map((loc) => ({ loc, index: -1 }));
+        entry.summary = `Added ${n(result.created.length)} from proposals`;
+        if (!result.change) forget(entry);
+        report(result, entry.summary, entry);
+        return result;
+      } catch (error) {
+        forget(entry);
+        failed("Adding the proposals", error);
+        return null;
+      } finally {
+        drafts.value = drafts.value.filter((d) => !mine.includes(d));
+      }
+    });
+  }
+
   return {
     dialog, saving, pending, danglingPolicy, canUndo, canRedo, nextUndo, nextRedo,
     drafts, label, labelEach, setIdentity, setPopulation, verify, training, verifyAndTrain, moveBox, askDelete, confirmDelete, create,
+    createProposals,
     undo, redo, reset,
   };
 });

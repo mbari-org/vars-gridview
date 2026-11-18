@@ -48,6 +48,7 @@ const groups: [string, [string, string][]][] = [
     ["J / K", "Next / previous frame"],
     ["F / Z", "Stage: whole frame / zoom to box"],
     ["B", "Stage: draw new boxes"],
+    ["P", "Stage: propose boxes with the object detector"],
   ]],
 ];
 </script>

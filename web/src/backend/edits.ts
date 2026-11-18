@@ -13,6 +13,7 @@ import { IDENTITY_LINK, POPULATION_LINK } from "./links";
 import { M3Error } from "./m3";
 import {
   AnnotationOperations,
+  type CreateSpec,
   ConflictError,
   emptyResult,
   UnknownConceptError,
@@ -211,6 +212,55 @@ async function edit(
 
 // Edits
 
+/** Where a new box on a frame goes: any box on the frame knows its moment,
+ * video and image. */
+function frameSpec(template: LocalizationRecord) {
+  const imageReference = template.association.imageReferenceUuid;
+  return {
+    imagedMomentUuid: template.association.observation.imagedMomentUuid,
+    videoReferenceUuid: template.video.video_reference_uuid ?? null,
+    recordedTimestamp: template.recordedTimestamp != null ? formatIso(template.recordedTimestamp) : null,
+    elapsedTimeMillis: template.video.elapsed_time_millis ?? null,
+    imageExtra: template.isImage && imageReference ? { image_reference_uuid: imageReference } : {},
+    group: template.association.observation.group || null,
+  };
+}
+
+function frameTemplate(session: Session, sourceId: string): LocalizationRecord {
+  const onFrame = session.registry.onSource(sourceId);
+  if (!onFrame.length) throw new BackendError(404, "Unknown frame; run the query again");
+  return onFrame[0];
+}
+
+/** New boxes as new observations on a frame, registered and undoable as one change. */
+async function createOnFrame(
+  session: Session,
+  template: LocalizationRecord,
+  specs: CreateSpec[],
+): Promise<{ records: LocalizationRecord[]; missing: number; change: string | null }> {
+  const ops = operations(session);
+  return locked(session, async () => {
+    let created: (BoundingBoxAssociation | null)[];
+    try {
+      ({ created } = await upstream(() => ops.createMany(specs)));
+    } catch (error) {
+      if (error instanceof BoxDataError) throw new BackendError(422, error.message);
+      throw error;
+    }
+    // New observations: no identity or group yet.
+    const records = created
+      .filter((a): a is BoundingBoxAssociation => a !== null)
+      .map((association) =>
+        template.with({ association, generation: session.registry.generation, identity: null, population: null }),
+      );
+    for (const record of records) session.registry.add(record);
+    const change = records.length
+      ? historyOf(session).add(newChange("create", { records: new Map(records.map((r) => [r.association.uuid, r])) }))
+      : null;
+    return { records, missing: created.length - records.length, change };
+  });
+}
+
 /** POST /localizations: draw a new box on a loaded frame, as a new observation. */
 export async function createBox(
   session: Session,
@@ -218,46 +268,57 @@ export async function createBox(
 ): Promise<MutationResult> {
   if (!body.concept) throw new BackendError(422, "Choose a concept");
   const box = checkBox(body.box);
-  const ops = operations(session);
-  const onFrame = session.registry.onSource(body.source_id);
-  if (!onFrame.length) throw new BackendError(404, "Unknown frame; run the query again");
-  const concept = await canonical(ops, body.concept);
+  const template = frameTemplate(session, body.source_id);
+  const concept = await canonical(operations(session), body.concept);
   const part = body.part || "self";
   if (part !== "self") await checkPart(session, part);
-  // Any box on the frame knows its moment, video and image.
-  const template = onFrame[0];
-  const imageReference = template.association.imageReferenceUuid;
-  const { record, change } = await locked(session, async () => {
-    let assoc: BoundingBoxAssociation;
-    try {
-      assoc = await upstream(() =>
-        ops.create({
-          imagedMomentUuid: template.association.observation.imagedMomentUuid,
-          videoReferenceUuid: template.video.video_reference_uuid ?? null,
-          recordedTimestamp: template.recordedTimestamp != null ? formatIso(template.recordedTimestamp) : null,
-          elapsedTimeMillis: template.video.elapsed_time_millis ?? null,
-          concept,
-          part,
-          box,
-          extra: template.isImage && imageReference ? { image_reference_uuid: imageReference } : null,
-          group: template.association.observation.group || null,
-        }),
-      );
-    } catch (error) {
-      if (error instanceof BoxDataError) throw new BackendError(422, error.message);
-      throw error;
-    }
-    // A new observation: no identity or group yet.
-    const record = template.with({ association: assoc, generation: session.registry.generation, identity: null, population: null });
-    session.registry.add(record);
-    const change = historyOf(session).add(newChange("create", { records: new Map([[assoc.uuid, record]]) }));
-    return { record, change };
-  });
-  report(session, "draw", [record.association.uuid], concept);
+  const { imageExtra, ...where } = frameSpec(template);
+  const { records, change } = await createOnFrame(session, template, [
+    { ...where, concept, part, box, extra: Object.keys(imageExtra).length ? imageExtra : null },
+  ]);
+  if (!records.length) throw new BackendError(502, "Annosaurus did not return the new box");
+  report(session, "draw", [records[0].association.uuid], concept);
   return emptyMutation({
-    created: [record.toLocalization()],
+    created: [records[0].toLocalization()],
     change,
     concept_remapped: concept !== body.concept ? { requested: body.concept, canonical: concept } : null,
+  });
+}
+
+/** Accepted object proposals on a loaded frame: new observations left
+ * unverified for review, with the detector and its confidence in each box. */
+export async function createProposals(
+  session: Session,
+  body: { source_id: string; generator: string; boxes: { box: Box; concept: string; confidence: number }[] },
+): Promise<MutationResult> {
+  if (!body.boxes.length) throw new BackendError(422, "No proposals to accept");
+  const boxes = body.boxes.map((b) => {
+    if (!b.concept) throw new BackendError(422, "Every proposal needs a label");
+    return { ...b, box: checkBox(b.box) };
+  });
+  const template = frameTemplate(session, body.source_id);
+  const ops = operations(session);
+  const names = [...new Set(boxes.map((b) => b.concept))];
+  const canon = new Map(await Promise.all(names.map(async (n) => [n, await canonical(ops, n)] as const)));
+  const { imageExtra, ...where } = frameSpec(template);
+  const { records, missing, change } = await createOnFrame(
+    session,
+    template,
+    boxes.map((b) => ({
+      ...where,
+      concept: canon.get(b.concept)!,
+      part: "self",
+      box: b.box,
+      extra: { ...imageExtra, generator: body.generator, confidence: Math.round(b.confidence * 1e4) / 1e4 },
+      verified: false,
+    })),
+  );
+  const uuids = records.map((r) => r.association.uuid);
+  report(session, "propose", uuids, body.generator);
+  return emptyMutation({
+    created: records.map((r) => r.toLocalization()),
+    change,
+    failures: missing ? [{ uuid: "", error: `Annosaurus did not return ${missing} of the new boxes` }] : [],
   });
 }
 

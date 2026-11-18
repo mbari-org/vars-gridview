@@ -30,6 +30,7 @@ import { useEdits } from "@/stores/edits";
 import { useIdentity } from "@/stores/identity";
 import { useMenu } from "@/stores/menu";
 import { usePrefs } from "@/stores/prefs";
+import { useProposals } from "@/stores/proposals";
 import { useResults } from "@/stores/results";
 import { useSelection } from "@/stores/selection";
 import { useStage } from "@/stores/stage";
@@ -57,6 +58,7 @@ const gallery = useView();
 const menu = useMenu();
 const prefsStore = usePrefs();
 const identity = useIdentity();
+const proposals = useProposals();
 const svg = ref<SVGSVGElement>();
 const status = ref<"loading" | "ready" | "error">("loading");
 const frame = ref({ w: 0, h: 0 }); // in box (source) pixels
@@ -113,6 +115,20 @@ watch(
   (sourceId) => stage.ensure(sourceId),
   { immediate: true },
 );
+
+/** Object proposals on this frame, while they are being reviewed. */
+const proposing = computed(() => proposals.sourceId === props.anchor.source_id);
+// Proposals belong to their frame: moving on drops them.
+watch(
+  () => props.anchor.source_id,
+  (sourceId) => {
+    if (proposals.sourceId && proposals.sourceId !== sourceId) proposals.close();
+  },
+);
+function toggleProposals() {
+  if (proposing.value) proposals.close();
+  else proposals.run(props.anchor);
+}
 
 const aspect = computed(() => viewport.value.w / viewport.value.h || 1);
 
@@ -238,10 +254,12 @@ function onKey(event: KeyboardEvent) {
   if (key === "f") fit();
   else if (key === "z") zoomToBox();
   else if (key === "b") stage.drawing = !stage.drawing;
-  else if (event.key === "Escape" && (draft.value || sketch.value || stage.drawing)) {
-    // Esc backs out one step at a time: a drag, then the draw tool.
+  else if (key === "p" && proposals.available) toggleProposals();
+  else if (event.key === "Escape" && (draft.value || sketch.value || stage.drawing || proposing.value)) {
+    // Esc backs out one step at a time: a drag, the draw tool, proposals.
     if (draft.value || sketch.value) draft.value = sketch.value = null;
-    else stage.drawing = false;
+    else if (stage.drawing) stage.drawing = false;
+    else proposals.close();
     event.stopImmediatePropagation();
   } else return;
   event.preventDefault();
@@ -530,6 +548,28 @@ const labelSize = computed(() => 12 * unit.value);
             />
           </template>
         </g>
+        <g v-if="proposing" class="proposals" :class="{ inert: stage.drawing }">
+          <g
+            v-for="p in proposals.proposals"
+            :key="p.key"
+            class="proposal"
+            :class="{ hot: proposals.hovered === p.key, weak: p.weak, unlabeled: !p.label }"
+            @pointerdown.stop.prevent="edits.dialog = { kind: 'proposal', key: p.key }"
+            @pointerenter="proposals.hovered = p.key"
+            @pointerleave="proposals.hovered === p.key && (proposals.hovered = null)"
+          >
+            <rect
+              :x="p.box.x"
+              :y="p.box.y"
+              :width="p.box.width"
+              :height="p.box.height"
+              :stroke="p.label ? conceptColor(p.label) : undefined"
+            />
+            <text :x="p.box.x" :y="p.box.y - 4 * unit" :font-size="labelSize" :fill="p.label ? conceptColor(p.label) : undefined">
+              {{ p.label ?? "?" }}{{ p.weak ? "?" : "" }} {{ p.confidence.toFixed(2) }}
+            </text>
+          </g>
+        </g>
         <rect
           v-for="d in drafts"
           :key="d.id"
@@ -596,6 +636,12 @@ const labelSize = computed(() => 12 * unit.value);
     <div v-if="stage.drawing && status === 'ready'" class="hint">
       Drag to draw a box <kbd>Esc</kbd> to stop
     </div>
+    <div v-else-if="proposing && proposals.status === 'running'" class="hint">
+      <Icon name="spinner" :size="12" /> Finding objects...
+    </div>
+    <div v-else-if="proposing && proposals.status === 'ready'" class="hint">
+      Click a proposal to relabel it <kbd>Esc</kbd> to stop
+    </div>
 
     <div class="controls">
       <div class="nav">
@@ -634,6 +680,16 @@ const labelSize = computed(() => 12 * unit.value);
         @click="stage.drawing = !stage.drawing"
       >
         <Icon name="draw" :size="14" /> Draw
+      </button>
+      <button
+        v-if="proposals.available"
+        class="btn sm draw"
+        :class="{ on: proposing }"
+        :disabled="status !== 'ready'"
+        title="Propose boxes with the object detector (P)"
+        @click="toggleProposals"
+      >
+        <Icon :name="proposing && proposals.status === 'running' ? 'spinner' : 'sparkle'" :size="14" /> Propose
       </button>
       <span class="boxes dim">
         <Icon v-if="loadingAll" name="spinner" :size="12" />
@@ -756,6 +812,36 @@ text {
   stroke: var(--accent);
   stroke-width: 2;
   vector-effect: non-scaling-stroke;
+  pointer-events: none;
+}
+.proposal rect {
+  fill: transparent;
+  stroke-width: 1.5;
+  stroke-dasharray: 5 3;
+  vector-effect: non-scaling-stroke;
+  cursor: pointer;
+}
+.proposal.weak rect {
+  stroke-dasharray: 2 3;
+}
+.proposal.hot rect,
+.proposal:hover rect {
+  stroke-width: 3;
+  fill: rgba(255, 255, 255, 0.06);
+}
+.proposal.unlabeled rect {
+  stroke: var(--text-dim);
+}
+.proposal.unlabeled text {
+  fill: var(--text-dim);
+}
+.proposal text {
+  paint-order: stroke;
+  stroke: rgba(0, 0, 0, 0.7);
+  stroke-width: 3px;
+  pointer-events: none;
+}
+.proposals.inert {
   pointer-events: none;
 }
 .new.saving {

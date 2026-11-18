@@ -208,7 +208,7 @@ onBeforeUnmount(() => {
     <Gallery v-show="!narrow || view.pane === 'gallery'" class="gallery" />
     <Inspector v-if="narrow ? view.pane === 'inspector' : view.inspectorOpen" class="inspector" />
     <MobileNav v-if="narrow" class="nav" />
-    <LabelPalette v-if="edits.dialog?.kind === 'label' || edits.dialog?.kind === 'create'" />
+    <LabelPalette v-if="edits.dialog?.kind === 'label' || edits.dialog?.kind === 'create' || edits.dialog?.kind === 'proposal'" />
     <DeleteDialog v-if="edits.dialog?.kind === 'delete'" />
     <ShortcutsDialog v-if="edits.dialog?.kind === 'shortcuts'" />
     <SkippedDialog v-if="edits.dialog?.kind === 'skipped'" />

@@ -10,6 +10,7 @@ import { labelOf } from "@/lib/labels";
 import { load, save } from "@/lib/storage";
 import { useEdits } from "@/stores/edits";
 import { usePrefs } from "@/stores/prefs";
+import { useProposals } from "@/stores/proposals";
 import { useReference } from "@/stores/reference";
 import { useResults } from "@/stores/results";
 import { useSelection } from "@/stores/selection";
@@ -19,6 +20,7 @@ const { prefs } = usePrefs();
 const reference = useReference();
 const selection = useSelection();
 const results = useResults();
+const proposals = useProposals();
 
 const text = ref("");
 const partText = ref("");
@@ -40,19 +42,28 @@ onMounted(() => {
 
 /** For a box just drawn: what its nearest neighbors across VARS are, best
  * first, so Enter takes the top one without typing. */
-const suggested = ref<{ name: string; p: number }[]>([]);
-const suggesting = ref(false);
+const drawnSuggested = ref<{ name: string; p: number }[]>([]);
+const drawnSuggesting = ref(false);
 async function suggestNew(sourceId: string, box: Box) {
-  suggesting.value = true;
+  drawnSuggesting.value = true;
   try {
     const [s] = await api.suggestFor(sourceId, [box], prefs.classifyModel, prefs.neighbors, prefs.threshold);
-    suggested.value = topLabels(s);
+    drawnSuggested.value = topLabels(s);
   } catch {
     // No vector search here, or it failed: the palette works as before.
   } finally {
-    suggesting.value = false;
+    drawnSuggesting.value = false;
   }
 }
+
+/** Labeling an object proposal, rather than a box in VARS. */
+const proposal = computed(() =>
+  edits.dialog?.kind === "proposal" ? (proposals.proposals.find((p) => p.key === (edits.dialog as { key: string }).key) ?? null) : null,
+);
+const suggested = computed(() => (proposal.value ? topLabels(proposals.suggestions[proposal.value.key] ?? null) : drawnSuggested.value));
+const suggesting = computed(() =>
+  proposal.value ? proposals.suggesting && !(proposal.value.key in proposals.suggestions) : drawnSuggesting.value,
+);
 
 /** The selection's current labels, most common first. */
 const current = computed(() => {
@@ -116,6 +127,15 @@ function toggleFavorite(concept: string) {
 }
 
 function apply(concept: string | null) {
+  const p = proposal.value;
+  if (p) {
+    if (!concept) return;
+    recents.value = [concept, ...recents.value.filter((c) => c !== concept)].slice(0, 8);
+    save("recentConcepts", recents.value);
+    proposals.setLabel(p.key, concept);
+    close();
+    return;
+  }
   if (!concept && !part.value) return;
   const drawn = creating.value;
   if (drawn) {
@@ -154,7 +174,7 @@ function onKey(event: KeyboardEvent) {
     const option = options.value[active.value];
     if (option) choose(option);
     else if (field.value === "concept" && !text.value.trim() && part.value) apply(null);
-  } else if (event.key === "Tab") {
+  } else if (event.key === "Tab" && !proposal.value) {
     field.value = field.value === "concept" ? "part" : "concept";
     nextTick(() => (field.value === "part" ? partInput : conceptInput).value?.focus());
   } else if (event.key === "Escape") close();
@@ -168,15 +188,24 @@ function onKey(event: KeyboardEvent) {
     <div
       class="palette"
       role="dialog"
-      :aria-label="creating ? 'Name the new box' : 'Label boxes'"
+      :aria-label="proposal ? 'Label the proposal' : creating ? 'Name the new box' : 'Label boxes'"
       @keydown="onKey"
     >
       <div class="head">
-        <span v-if="creating">
+        <template v-if="proposal">
+          <span>
+            Proposal <span class="faint mono">{{ proposal.box.width }} x {{ proposal.box.height }}, {{ proposal.confidence.toFixed(2) }}</span>
+          </span>
+          <span v-if="proposal.label" class="faint">now {{ proposal.label }}{{ proposal.weak ? " (best guess)" : "" }}</span>
+          <button class="btn ghost sm remove" title="Leave this proposal out" @click="proposals.remove(proposal.key); close()">
+            <Icon name="trash" :size="13" /> Remove
+          </button>
+        </template>
+        <span v-else-if="creating">
           New box <span class="faint mono">{{ creating.box.width }} x {{ creating.box.height }}</span>
         </span>
         <span v-else>Label {{ selection.count.toLocaleString() }} {{ selection.count === 1 ? "box" : "boxes" }}</span>
-        <span v-if="current.length && !creating" class="faint">
+        <span v-if="current.length && !creating && !proposal" class="faint">
           now {{ current.slice(0, 3).join(", ") }}{{ current.length > 3 ? ", ..." : "" }}
         </span>
       </div>
@@ -190,7 +219,7 @@ function onKey(event: KeyboardEvent) {
             @focus="field = 'concept'"
           />
         </label>
-        <label class="field part" :class="{ on: field === 'part' }">
+        <label v-if="!proposal" class="field part" :class="{ on: field === 'part' }">
           <span class="faint">Part</span>
           <input
             ref="partInput"
@@ -248,9 +277,11 @@ function onKey(event: KeyboardEvent) {
       <div class="foot faint">
         <span><kbd>&uarr;</kbd><kbd>&darr;</kbd> choose</span>
         <span><kbd>Enter</kbd> apply</span>
-        <span><kbd>Tab</kbd> part</span>
+        <span v-if="!proposal"><kbd>Tab</kbd> part</span>
         <span><kbd>Esc</kbd> cancel</span>
-        <span class="note">{{ creating ? "Saved as verified by you" : "Labeling also verifies" }}</span>
+        <span class="note">
+          {{ proposal ? "Saved unverified when accepted" : creating ? "Saved as verified by you" : "Labeling also verifies" }}
+        </span>
       </div>
     </div>
   </div>
@@ -371,6 +402,9 @@ function onKey(event: KeyboardEvent) {
 }
 .name {
   flex: 1;
+}
+.head .remove {
+  margin-left: auto;
 }
 .share {
   font: 11px var(--mono);
