@@ -41,6 +41,7 @@ const labeling = computed(
       <p class="faint ran">
         {{ session.detector?.name }} on {{ backendName }}, {{ Math.round(proposals.ran?.ms ?? 0) }} ms
       </p>
+      <p v-if="proposals.ran?.fallback" class="warn">{{ proposals.ran.fallback }}.</p>
       <div class="sliders">
         <label v-for="s in SLIDERS" :key="s.key" class="slider" :title="s.hint">
           <span class="name">{{ s.label }}</span>

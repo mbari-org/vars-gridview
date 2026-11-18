@@ -14,6 +14,8 @@ export interface FrameDetections {
   width: number;
   height: number;
   backend: string;
+  /** Why it ran on the CPU, when it did. */
+  fallback: string | null;
   ms: number;
 }
 
@@ -53,5 +55,5 @@ export async function detectFrame(m3: M3, info: DetectorInfo, framed: Framed): P
     detector().postMessage({ id, model: info.url, inputSize: info.input_size, image }, [image]);
   });
   if (!reply.ok) throw new Error(reply.error);
-  return { candidates: reply.candidates, letterbox: reply.letterbox, width, height, backend: reply.backend, ms: reply.ms };
+  return { candidates: reply.candidates, letterbox: reply.letterbox, width, height, backend: reply.backend, fallback: reply.fallback, ms: reply.ms };
 }

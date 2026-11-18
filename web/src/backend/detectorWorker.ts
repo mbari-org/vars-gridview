@@ -3,6 +3,7 @@
 import * as ort from "onnxruntime-web/webgpu";
 import wasmUrl from "onnxruntime-web/ort-wasm-simd-threaded.asyncify.wasm?url";
 import { candidates, letterbox, PAD_VALUE, rgbaToChw, type Detection, type Letterbox } from "@/lib/detect";
+import { webgpuBlocked } from "@/lib/webgpu";
 
 export interface DetectRequest {
   id: number;
@@ -12,7 +13,16 @@ export interface DetectRequest {
 }
 
 export type DetectReply =
-  | { id: number; ok: true; candidates: Detection[]; letterbox: Letterbox; backend: string; ms: number }
+  | {
+      id: number;
+      ok: true;
+      candidates: Detection[];
+      letterbox: Letterbox;
+      backend: string;
+      /** Why it ran on the CPU, when it did. */
+      fallback: string | null;
+      ms: number;
+    }
   | { id: number; ok: false; error: string };
 
 ort.env.wasm.wasmPaths = { wasm: new URL(wasmUrl, self.location.href).href };
@@ -21,30 +31,41 @@ ort.env.wasm.numThreads = 1;
 // Node placement notes are expected (some ops run on the CPU); not errors.
 ort.env.logLevel = "error";
 
-let loaded: { url: string; session: ort.InferenceSession; backend: string } | null = null;
+let loaded: { url: string; session: ort.InferenceSession; backend: string; fallback: string | null } | null = null;
 
 async function session(url: string) {
   if (loaded?.url === url) return loaded;
   const response = await fetch(url, { credentials: "same-origin" });
   if (!response.ok) throw new Error(`Could not load the detector (${response.status})`);
   const bytes = new Uint8Array(await response.arrayBuffer());
-  const gpu = (navigator as Navigator & { gpu?: { requestAdapter(): Promise<unknown> } }).gpu;
-  const backends = gpu && (await gpu.requestAdapter().catch(() => null)) ? ["webgpu", "wasm"] : ["wasm"];
-  let lastError: unknown;
-  for (const backend of backends) {
+  // WebGPU when it can be had; say why not when it can't.
+  let fallback = webgpuBlocked(self);
+  if (!fallback) {
+    const gpu = (navigator as Navigator & { gpu: { requestAdapter(): Promise<unknown> } }).gpu;
+    if (!(await gpu.requestAdapter().catch(() => null))) fallback = "No GPU adapter is available to WebGPU";
+  }
+  if (!fallback) {
     try {
-      const s = await ort.InferenceSession.create(bytes, { executionProviders: [backend], graphOptimizationLevel: "all" });
-      loaded = { url, session: s, backend };
+      const s = await ort.InferenceSession.create(bytes, { executionProviders: ["webgpu"], graphOptimizationLevel: "all", logSeverityLevel: 3 });
+      loaded = { url, session: s, backend: "webgpu", fallback: null };
       return loaded;
     } catch (error) {
-      lastError = error;
+      fallback = `WebGPU failed: ${(error as Error).message}`;
     }
+  }
+  let lastError: unknown;
+  try {
+    const s = await ort.InferenceSession.create(bytes, { executionProviders: ["wasm"], graphOptimizationLevel: "all", logSeverityLevel: 3 });
+    loaded = { url, session: s, backend: "wasm", fallback };
+    return loaded;
+  } catch (error) {
+    lastError = error;
   }
   throw lastError instanceof Error ? lastError : new Error(String(lastError));
 }
 
 async function detect(req: DetectRequest): Promise<DetectReply> {
-  const { session: s, backend } = await session(req.model);
+  const { session: s, backend, fallback } = await session(req.model);
   const { width, height } = req.image;
   const lb = letterbox(width, height, req.inputSize);
   const canvas = new OffscreenCanvas(lb.inW, lb.inH);
@@ -67,7 +88,7 @@ async function detect(req: DetectRequest): Promise<DetectReply> {
   const found = candidates(out.data as Float32Array, rows, n);
   input.dispose();
   for (const o of Object.values(outputs)) o.dispose();
-  return { id: req.id, ok: true, candidates: found, letterbox: lb, backend, ms };
+  return { id: req.id, ok: true, candidates: found, letterbox: lb, backend, fallback, ms };
 }
 
 self.onmessage = async (event: MessageEvent<DetectRequest>) => {

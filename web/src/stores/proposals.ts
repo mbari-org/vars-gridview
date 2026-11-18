@@ -40,7 +40,7 @@ export const useProposals = defineStore("proposals", () => {
   const status = ref<"idle" | "running" | "ready" | "error">("idle");
   const error = ref("");
   /** Where the model ran and how long it took, once it has. */
-  const ran = ref<{ backend: string; ms: number } | null>(null);
+  const ran = ref<{ backend: string; fallback: string | null; ms: number } | null>(null);
   const settings = ref<ProposalSettings>(preset());
   let propose: ReturnType<typeof proposer> | null = null;
 
@@ -92,7 +92,7 @@ export const useProposals = defineStore("proposals", () => {
       const found = await detectFrame(m3(), info, loc);
       if (anchor.value !== loc) return;
       propose = proposer(found, loc.scale);
-      ran.value = { backend: found.backend, ms: found.ms };
+      ran.value = { backend: found.backend, fallback: found.fallback, ms: found.ms };
       status.value = "ready";
     } catch (e) {
       if (anchor.value !== loc) return;

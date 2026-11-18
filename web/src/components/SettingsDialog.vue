@@ -7,11 +7,12 @@ import { useAnalysis } from "@/stores/analysis";
 import { type DanglingPolicy, useEdits } from "@/stores/edits";
 import { usePrefs } from "@/stores/prefs";
 import { useSession } from "@/stores/session";
+import { webgpuBlocked } from "@/lib/webgpu";
 
 const edits = useEdits();
 const analysis = useAnalysis();
 const session = useSession();
-const webgpu = typeof navigator !== "undefined" && "gpu" in navigator;
+const webgpuWhyNot = webgpuBlocked();
 const store = usePrefs();
 const prefs = store.prefs;
 const tab = ref<"analysis" | "editing" | "appearance" | "services">("analysis");
@@ -245,7 +246,9 @@ function moveFavorite(i: number, by: -1 | 1) {
                   <dt>Input size</dt>
                   <dd>{{ session.detector.input_size }} px</dd>
                   <dt>Runs on</dt>
-                  <dd>{{ webgpu ? "WebGPU (this browser's GPU)" : "CPU (WebAssembly); this browser has no WebGPU" }}</dd>
+                  <dd :class="webgpuWhyNot ? 'bad' : 'ok'">
+                    {{ webgpuWhyNot ? `CPU (WebAssembly): ${webgpuWhyNot}` : "WebGPU (this computer's GPU)" }}
+                  </dd>
                 </dl>
               </section>
               <p class="faint note">
