@@ -55,7 +55,7 @@ onBeforeUnmount(() => document.removeEventListener("mousedown", close));
           <input v-model="prefs.fxColor" type="checkbox" />
           <span>
             <strong>Color-correct</strong>
-            <span class="faint">Removes the water's cast and restores weak reds. Tiles are measured on the crop alone; still frames can't be corrected (their image host blocks it)</span>
+            <span class="faint">Removes the water's cast and restores weak reds. Tiles are measured on the crop alone, frames on the whole frame</span>
           </span>
         </label>
         <label class="check">

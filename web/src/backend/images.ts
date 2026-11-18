@@ -35,10 +35,6 @@ export async function frameSource(m3: M3, framed: Framed): Promise<string | Blob
   return m3.beholder.capture(url, framed.elapsed_time_millis ?? 0);
 }
 
-/** Whether the browser may read the frame's pixels (color correction).
- * Stills come from an image host that sends no CORS headers. */
-export const frameReadable = (framed: Framed) => framed.source_kind === "video";
-
 /** A decoded image from a URL that allows reading its pixels. */
 export function loadImage(src: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {

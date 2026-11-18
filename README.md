@@ -89,7 +89,7 @@ Put it behind HTTPS. Sessions live in memory, so run a single process; restartin
 | `GRIDVIEW_STATIC_DIR` | packaged build | Serve a different web build |
 | `GRIDVIEW_DB_PATH` | `~/.local/share/vars-gridview/gridview.db` | SQLite file of saved queries, preferences, sign-offs and the activity log (`:memory:` keeps nothing; the demo uses `demo.db` beside the default) |
 
-The M3 services must allow requests from the app's origin (CORS). Annosaurus, the knowledge base, Vampire Squid (reads), Raziel, Skimmer, Qdrant and the embedding model server do. Still images on the image host can be shown but not read, so color correction works on tiles and video frames but not on still frames. Beholder must allow it too, for video frames.
+The M3 services must allow requests from the app's origin (CORS). Annosaurus, the knowledge base, Vampire Squid (reads), Raziel, Skimmer, Qdrant, the embedding model server and the image host (search.mbari.org) do. Beholder must allow it too, for video frames. A still on a host without CORS still shows, just without color correction.
 
 ### Saved queries
 

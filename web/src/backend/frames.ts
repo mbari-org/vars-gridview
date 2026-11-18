@@ -1,5 +1,5 @@
 // Whole frames for the frame view and frame tiles, loaded in the browser.
-import { frameReadable, frameSource, type Framed } from "@/backend/images";
+import { frameSource, type Framed } from "@/backend/images";
 import type { M3 } from "@/backend/m3";
 import { measureColor, correctColor } from "@/lib/colorCorrection";
 
@@ -9,7 +9,7 @@ export interface LoadedFrame {
   /** Size in box (source) pixels. */
   w: number;
   h: number;
-  /** Color correction was asked for but the image host forbids reading it. */
+  /** Color correction was asked for but the image's host forbids reading it. */
   uncorrected: boolean;
 }
 
@@ -18,9 +18,10 @@ const CACHE_LIMIT = 300;
 /** Object URLs made here (others belong to the image host or Beholder cache). */
 const owned = new Set<string>();
 
-function decode(src: string): Promise<HTMLImageElement> {
+function decode(src: string, cors: boolean): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const img = new Image();
+    if (cors) img.crossOrigin = "anonymous";
     img.decoding = "async";
     img.onload = () => resolve(img);
     img.onerror = () => reject(new Error("Could not load the frame"));
@@ -36,10 +37,19 @@ async function render(m3: M3, framed: Framed, max: number | null, color: boolean
     src = URL.createObjectURL(source);
     owned.add(src);
   }
-  const img = await decode(src);
+  // Blobs are always readable; a still needs its host to allow CORS (the
+  // VARS image host does). If one doesn't, show the frame uncorrected.
+  let readable = true;
+  let img: HTMLImageElement;
+  try {
+    img = await decode(src, typeof source === "string");
+  } catch (error) {
+    if (typeof source !== "string") throw error;
+    img = await decode(src, false);
+    readable = false;
+  }
   const [sx, sy] = framed.scale;
   const size = { w: img.naturalWidth * sx, h: img.naturalHeight * sy };
-  const readable = frameReadable(framed);
   const shrink = max ? Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight)) : 1;
   if (!readable || (!color && shrink === 1)) {
     return { url: src, ...size, uncorrected: color && !readable };
