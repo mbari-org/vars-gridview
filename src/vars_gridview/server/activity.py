@@ -37,6 +37,7 @@ ACTIONS = (
     "verify-train",
     "move",
     "draw",
+    "propose",
     "delete",
     "identity",
     "group",

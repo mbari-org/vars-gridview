@@ -145,6 +145,55 @@ def test_browser_gets_the_model_server_itself() -> None:
     assert client.get("/api/embed/health").status_code == 404
 
 
+def test_no_detector_unless_configured(client: TestClient) -> None:
+    assert _sign_in(client)["detector"] is None
+    assert client.get("/api/detector/model.onnx").status_code == 404
+
+
+def test_detector_is_served_to_signed_in_browsers(tmp_path) -> None:
+    model = tmp_path / "proposer-v2.onnx"
+    model.write_bytes(b"onnx bytes")
+    config = ServerConfig(db_path=None, qdrant_url="", detector_path=model)
+    client = TestClient(create_app(config, login=_login))
+
+    assert client.get("/api/detector/model.onnx").status_code == 401
+    detector = _sign_in(client)["detector"]
+    assert detector["name"] == "proposer-v2"
+    assert detector["input_size"] == 1280
+    assert detector["url"].startswith("/api/detector/model.onnx?v=")
+
+    response = client.get(detector["url"])
+    assert response.status_code == 200
+    assert response.content == b"onnx bytes"
+    assert "immutable" in response.headers["cache-control"]
+
+
+def test_detector_hosted_elsewhere(tmp_path) -> None:
+    config = ServerConfig(
+        db_path=None,
+        qdrant_url="",
+        detector_url="https://models.example/yolo.onnx",
+        detector_name="yolo-x",
+        detector_input_size=640,
+    )
+    client = TestClient(create_app(config, login=_login))
+
+    assert _sign_in(client)["detector"] == {
+        "name": "yolo-x",
+        "url": "https://models.example/yolo.onnx",
+        "input_size": 640,
+    }
+
+
+def test_missing_detector_file_turns_proposals_off(tmp_path) -> None:
+    config = ServerConfig(
+        db_path=None, qdrant_url="", detector_path=tmp_path / "gone.onnx"
+    )
+    client = TestClient(create_app(config, login=_login))
+
+    assert _sign_in(client)["detector"] is None
+
+
 @pytest.fixture(scope="module")
 def demo() -> TestClient:
     annosaurus, frames, store, embedder = demo_services()
@@ -224,3 +273,18 @@ def test_demo_vectors_over_http(demo: TestClient) -> None:
     assert len(points) == 1 and points[0]["vector"]["dinov3"]
     assert found[0]["points"][0]["id"] == row["association_uuid"]
     assert len(text["embeddings"]) == 1
+
+
+def test_detector_settings_from_the_environment(tmp_path) -> None:
+    config = ServerConfig.from_env(
+        {
+            "GRIDVIEW_DETECTOR_PATH": str(tmp_path / "m.onnx"),
+            "GRIDVIEW_DETECTOR_NAME": "mbari-1m",
+            "GRIDVIEW_DETECTOR_INPUT_SIZE": "1024",
+        }
+    )
+
+    assert config.detector_path == tmp_path / "m.onnx"
+    assert config.detector_name == "mbari-1m"
+    assert config.detector_input_size == 1024
+    assert ServerConfig.from_env({}).detector_path is None

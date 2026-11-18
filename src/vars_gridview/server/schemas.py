@@ -187,10 +187,19 @@ class VectorSettings(BaseModel):
     embeddings_url: str
 
 
+class DetectorInfo(BaseModel):
+    """An ONNX object detector for proposals, run in the browser."""
+
+    name: str
+    url: str
+    input_size: int
+
+
 class SessionDetails(BaseModel):
     username: str
     endpoints: list[EndpointInfo]
     vectors: VectorSettings | None = None
+    detector: DetectorInfo | None = None
 
 
 class SignFrameRequest(BaseModel):
@@ -230,6 +239,7 @@ __all__ = [
     "Constraint",
     "CoverageCount",
     "CoverageLookup",
+    "DetectorInfo",
     "EndpointInfo",
     "ExampleDoc",
     "LoginRequest",

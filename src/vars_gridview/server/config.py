@@ -49,6 +49,12 @@ class ServerConfig:
         qdrant_api_key: Qdrant API key, if it needs one.
         db_path: SQLite file of users' saved queries and preferences, or
             ``None`` to keep them in memory only.
+        detector_path: ONNX object detector the server hands to browsers
+            for object proposals (see README), or ``None``.
+        detector_url: The same, hosted elsewhere; wins over the path.
+        detector_name: Recorded as each proposal's ``generator``; defaults
+            to the file name without its extension.
+        detector_input_size: Longest side the detector takes, in pixels.
     """
 
     raziel_url: str = DEFAULT_RAZIEL_URL
@@ -61,6 +67,10 @@ class ServerConfig:
     qdrant_collection: str = DEFAULT_QDRANT_COLLECTION
     qdrant_api_key: str | None = None
     db_path: Path | None = None
+    detector_path: Path | None = None
+    detector_url: str | None = None
+    detector_name: str | None = None
+    detector_input_size: int = 1280
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> ServerConfig:
@@ -81,6 +91,14 @@ class ServerConfig:
             ),
             qdrant_api_key=env.get("GRIDVIEW_QDRANT_API_KEY") or None,
             db_path=_db_path(env.get("GRIDVIEW_DB_PATH")),
+            detector_path=Path(env["GRIDVIEW_DETECTOR_PATH"]).expanduser()
+            if env.get("GRIDVIEW_DETECTOR_PATH")
+            else None,
+            detector_url=env.get("GRIDVIEW_DETECTOR_URL") or None,
+            detector_name=env.get("GRIDVIEW_DETECTOR_NAME") or None,
+            detector_input_size=int(
+                env.get("GRIDVIEW_DETECTOR_INPUT_SIZE", cls.detector_input_size)
+            ),
         )
 
 

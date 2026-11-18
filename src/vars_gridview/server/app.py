@@ -30,6 +30,7 @@ from vars_gridview.server.schemas import (
     ActivityPage,
     CoverageCount,
     CoverageLookup,
+    DetectorInfo,
     EndpointInfo,
     LoginRequest,
     NewActivity,
@@ -76,6 +77,7 @@ def create_app(
         config.session_ttl_seconds, per_user=config.sessions_per_user
     )
     vectors = vector_settings or _vector_settings(config)
+    detector = _detector(config)
 
     app = FastAPI(title="VARS GridView", version=__version__, docs_url="/api/docs")
     app.state.sessions = sessions
@@ -116,6 +118,7 @@ def create_app(
                 for e in endpoints
             ],
             vectors=vectors,
+            detector=detector,
         )
 
     @api.post("/session")
@@ -282,6 +285,20 @@ def create_app(
 
     app.include_router(api)
     app.include_router(userdata_router(userdata))
+
+    # The proposal detector's weights, for the browser to run.
+    @app.get("/api/detector/model.onnx", include_in_schema=False)
+    def detector_model(session: Session) -> Response:
+        path = config.detector_path
+        if path is None or not path.is_file():
+            raise HTTPException(404, "No object detector on this server")
+        # The URL carries a version, so browsers may keep it.
+        return FileResponse(
+            path,
+            media_type="application/octet-stream",
+            headers={"Cache-Control": "private, max-age=31536000, immutable"},
+        )
+
     for router in extra_routers or []:
         app.include_router(router)
     _mount_web_app(app, config)
@@ -297,6 +314,22 @@ def _vector_settings(config: ServerConfig) -> VectorSettings | None:
         qdrant_api_key=config.qdrant_api_key,
         embeddings_url=config.embeddings_url,
     )
+
+
+def _detector(config: ServerConfig) -> DetectorInfo | None:
+    """Where browsers get the proposal detector, if this server has one."""
+    path = config.detector_path
+    if config.detector_url:
+        url = config.detector_url
+    elif path is not None and path.is_file():
+        stat = path.stat()
+        url = f"/api/detector/model.onnx?v={stat.st_size:x}-{int(stat.st_mtime):x}"
+    else:
+        if path is not None:
+            _log.warning("detector: no file at %s; proposals are off", path)
+        return None
+    name = config.detector_name or (path.stem if path else url.rsplit("/", 1)[-1])
+    return DetectorInfo(name=name, url=url, input_size=config.detector_input_size)
 
 
 def _mount_web_app(app: FastAPI, config: ServerConfig) -> None:
