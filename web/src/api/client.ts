@@ -30,12 +30,21 @@ export interface SessionDetails {
   detector?: DetectorInfo | null;
 }
 
+/** Where the browser finds embeddings; an empty Qdrant URL turns them off. */
+export interface VectorChoice {
+  qdrant_url: string;
+  qdrant_collection: string;
+  embeddings_url: string;
+}
+
 export interface SignInOptions {
   default_url: string;
   /** Offered at sign-in, the default first. */
   urls: string[];
   /** Whether a URL not listed is accepted. */
   any_url: boolean;
+  /** This server's vector services. */
+  vectors: VectorChoice;
 }
 
 export class ApiError extends Error {
@@ -123,8 +132,13 @@ export const api = {
   session: () => request<SessionDetails>("GET", "/session"),
   /** VARS deployments (Raziel URLs) this server signs in to. */
   signInOptions: () => request<SignInOptions>("GET", "/sign-in"),
-  signIn: (username: string, password: string, razielUrl?: string) =>
-    request<SessionDetails>("POST", "/session", { username, password, raziel_url: razielUrl || null }),
+  signIn: (username: string, password: string, razielUrl?: string, vectors?: VectorChoice | null) =>
+    request<SessionDetails>("POST", "/session", {
+      username,
+      password,
+      raziel_url: razielUrl || null,
+      vectors: vectors ?? null,
+    }),
   signOut: () => request<void>("DELETE", "/session"),
 
   activity: (filter: { username?: string; action?: string[]; since?: string; limit?: number }) => {

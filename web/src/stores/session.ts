@@ -1,6 +1,6 @@
 import { defineStore } from "pinia";
 import { computed, ref } from "vue";
-import { api, ApiError, onUnauthorized, type DetectorInfo, type SessionDetails } from "@/api/client";
+import { api, ApiError, onUnauthorized, type DetectorInfo, type SessionDetails, type VectorChoice } from "@/api/client";
 import { setConnection } from "@/backend/connection";
 
 /** The object detector this server offers for proposals, if any. */
@@ -54,8 +54,8 @@ export const useSession = defineStore("session", () => {
     }
   }
 
-  async function signIn(user: string, password: string, url?: string) {
-    use(await api.signIn(user, password, url));
+  async function signIn(user: string, password: string, url?: string, vectors?: VectorChoice | null) {
+    use(await api.signIn(user, password, url, vectors));
     expired.value = false;
     status.value = "signed-in";
   }

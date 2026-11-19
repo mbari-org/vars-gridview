@@ -15,6 +15,7 @@ import time
 from dataclasses import asdict
 from datetime import datetime, timezone
 from typing import Annotated
+from urllib.parse import urlsplit
 
 import requests
 from fastapi import APIRouter, FastAPI, HTTPException, Query, Request, Response
@@ -34,6 +35,7 @@ from vars_gridview.server.schemas import (
     NewActivity,
     SessionDetails,
     SignInOptions,
+    VectorChoice,
     VectorSettings,
 )
 from vars_gridview.server.session import (
@@ -118,8 +120,7 @@ def create_app(
                 )
                 for e in session.endpoints
             ],
-            # Qdrant indexes the default deployment's boxes only.
-            vectors=vectors if session.deployment == default_url else None,
+            vectors=session.vectors,
             detector=detector,
         )
 
@@ -135,17 +136,47 @@ def create_app(
             raise HTTPException(403, f"This server does not sign in to {url}")
         return url
 
+    def chosen_vectors(choice: VectorChoice | None) -> VectorSettings | None:
+        """The vector services a person chose at sign-in, or this server's.
+        Only the browser calls them, so any URL will do; this server's
+        Qdrant key goes only to this server's Qdrant."""
+        if choice is None:
+            return vectors
+        qdrant = _service_url(choice.qdrant_url, "Qdrant")
+        if not qdrant:
+            return None
+        collection = choice.qdrant_collection.strip()
+        if not collection:
+            raise HTTPException(422, "Name the Qdrant collection")
+        key = None
+        if vectors and qdrant == vectors.qdrant_url.rstrip("/"):
+            key = vectors.qdrant_api_key
+        return VectorSettings(
+            qdrant_url=qdrant,
+            qdrant_collection=collection,
+            qdrant_api_key=key,
+            embeddings_url=_service_url(choice.embeddings_url, "Embedding server"),
+        )
+
     @api.get("/sign-in")
     def sign_in_options() -> SignInOptions:
         return SignInOptions(
             default_url=default_url,
             urls=config.deployments,
             any_url=config.raziel_any,
+            vectors=VectorChoice(
+                qdrant_url=vectors.qdrant_url if vectors else "",
+                qdrant_collection=vectors.qdrant_collection
+                if vectors
+                else config.qdrant_collection,
+                embeddings_url=vectors.embeddings_url if vectors else "",
+            ),
         )
 
     @api.post("/session")
     def sign_in(body: LoginRequest, response: Response) -> SessionDetails:
         url = deployment(body.raziel_url)
+        chosen = chosen_vectors(body.vectors)
         try:
             endpoints = login(url, body.username, body.password)
         except requests.HTTPError as exc:
@@ -160,7 +191,7 @@ def create_app(
             raise HTTPException(502, f"{url} is not a Raziel server") from exc
         if not isinstance(endpoints, list):
             raise HTTPException(502, f"{url} is not a Raziel server")
-        session = sessions.create(body.username, endpoints, url)
+        session = sessions.create(body.username, endpoints, url, chosen)
         response.set_cookie(
             SESSION_COOKIE,
             session.id,
@@ -249,6 +280,20 @@ def create_app(
         app.include_router(router)
     _mount_web_app(app, config)
     return app
+
+
+def _service_url(url: str, what: str) -> str:
+    """An http(s) URL, or a path on this server (the demo's), without a
+    trailing slash; empty stays empty."""
+    url = url.strip().rstrip("/")
+    if not url:
+        return ""
+    parts = urlsplit(url)
+    if url.startswith("/") and not url.startswith("//"):
+        return url
+    if parts.scheme.lower() in {"http", "https"} and parts.hostname:
+        return url
+    raise HTTPException(422, f"{what} URL must be http(s): {url!r}")
 
 
 def _vector_settings(config: ServerConfig) -> VectorSettings | None:

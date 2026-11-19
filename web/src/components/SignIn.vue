@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref } from "vue";
-import { api, type SignInOptions } from "@/api/client";
+import { api, type SignInOptions, type VectorChoice } from "@/api/client";
 import Logo from "@/components/Logo.vue";
 import { deploymentName, useSession } from "@/stores/session";
+import { remember, type Remembered, vectorsFor } from "@/lib/deployments";
 import { load, save } from "@/lib/storage";
 
 const session = useSession();
@@ -13,6 +14,10 @@ const razielUrl = ref(load("razielUrl", ""));
 /** Raziel URLs signed in through before, newest first. */
 const used = ref<string[]>(load("razielUrls", []));
 const options = ref<SignInOptions | null>(null);
+/** Vector services chosen per deployment, when not the server's. */
+let rememberedVectors = load<Remembered>("vectorsFor", {});
+/** The vector database and embedding server for this sign-in. */
+const vectors = ref<VectorChoice>({ qdrant_url: "", qdrant_collection: "", embeddings_url: "" });
 const choosing = ref(false);
 const error = ref("");
 const busy = ref(false);
@@ -27,12 +32,19 @@ const offered = computed(() => {
   return options.value?.any_url ? [...new Set([...listed, ...used.value])] : listed;
 });
 /** Only worth a control when there is a choice. */
-const canChoose = computed(() => !!options.value && (options.value.any_url || options.value.urls.length > 1));
+const canChoose = computed(() => !!options.value);
+const embeddingsAt = computed(() => (vectors.value.qdrant_url.trim() ? deploymentName(vectors.value.qdrant_url) : ""));
+
+/** Start from what was chosen for this deployment before, else the server's. */
+function loadVectors() {
+  if (options.value) vectors.value = vectorsFor(rememberedVectors, target.value, options.value.vectors);
+}
 
 onMounted(async () => {
   options.value = await api.signInOptions().catch(() => null);
   // A remembered deployment this server no longer offers falls back to its default.
   if (options.value && !options.value.any_url && !options.value.urls.includes(razielUrl.value)) razielUrl.value = "";
+  loadVectors();
   await nextTick();
   (username.value ? passwordInput : userInput).value?.focus();
 });
@@ -50,12 +62,16 @@ async function submit() {
   error.value = "";
   try {
     const url = razielUrl.value.trim();
-    await session.signIn(username.value.trim(), password.value, url || undefined);
+    await session.signIn(username.value.trim(), password.value, url || undefined, options.value ? vectors.value : null);
     save("username", username.value.trim());
     // The server says where it signed in (normalized); remember that.
     const chosen = session.razielUrl === options.value?.default_url ? "" : session.razielUrl;
     save("razielUrl", chosen);
     if (chosen) save("razielUrls", [chosen, ...used.value.filter((u) => u !== chosen)].slice(0, 8));
+    if (options.value) {
+      rememberedVectors = remember(rememberedVectors, session.razielUrl, vectors.value, options.value.vectors);
+      save("vectorsFor", rememberedVectors);
+    }
   } catch (e) {
     error.value = (e as Error).message;
     password.value = "";
@@ -99,18 +115,47 @@ async function submit() {
           placeholder="https://host/config"
           spellcheck="false"
           autocomplete="off"
+          @change="loadVectors"
         />
-        <select v-else v-model="razielUrl" class="input">
+        <select v-else v-model="razielUrl" class="input" @change="loadVectors">
           <option v-for="u in offered" :key="u" :value="u === options?.default_url ? '' : u">{{ u }}</option>
         </select>
         <datalist id="raziel-urls">
           <option v-for="u in offered" :key="u" :value="u" />
         </datalist>
       </label>
-      <p v-else-if="target" class="where faint">
-        <span :title="target">VARS at {{ deploymentName(target) }}</span>
-        <button v-if="canChoose" type="button" class="link" @click="choose">Change</button>
-      </p>
+      <fieldset v-if="choosing" class="vectors">
+        <legend>Embeddings (until Raziel lists them)</legend>
+        <label>
+          <span>Vector database (Qdrant URL)</span>
+          <input v-model="vectors.qdrant_url" class="input mono" placeholder="Empty turns embeddings off" spellcheck="false" autocomplete="off" />
+        </label>
+        <label>
+          <span>Collection</span>
+          <input v-model="vectors.qdrant_collection" class="input mono" spellcheck="false" autocomplete="off" />
+        </label>
+        <label>
+          <span>Embedding server</span>
+          <input v-model="vectors.embeddings_url" class="input mono" placeholder="Empty turns search by description off" spellcheck="false" autocomplete="off" />
+        </label>
+        <button
+          v-if="options"
+          type="button"
+          class="link reset"
+          @click="vectors = { ...options.vectors }"
+        >
+          Use this server's
+        </button>
+      </fieldset>
+      <div v-else-if="target" class="where faint">
+        <p>
+          <span :title="target">VARS at {{ deploymentName(target) }}</span>
+          <button v-if="canChoose" type="button" class="link" @click="choose">Change</button>
+        </p>
+        <p v-if="options">
+          <span :title="vectors.qdrant_url">{{ embeddingsAt ? `Embeddings at ${embeddingsAt}` : "No embeddings" }}</span>
+        </p>
+      </div>
       <p v-if="error" class="error" role="alert">{{ error }}</p>
       <button class="btn primary" :disabled="busy || !username || !password">
         {{ busy ? "Signing in..." : "Sign in" }}
@@ -162,9 +207,33 @@ label {
 }
 .where {
   display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  font-size: 12px;
+}
+.where p {
+  display: flex;
   align-items: baseline;
   gap: 8px;
   min-width: 0;
+}
+.vectors {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 8px 10px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+}
+.vectors legend {
+  padding: 0 4px;
+  color: var(--text-faint);
+  font-size: 11px;
+}
+.reset {
+  align-self: flex-start;
   font-size: 12px;
 }
 .where span {

@@ -67,9 +67,9 @@ class ServerConfig:
         sessions_per_user: Signed-in sessions kept per username.
         static_dir: Built web app to serve, or ``None`` for API only.
         embeddings_url: Embedding model server (empty disables it).
-        qdrant_url: Qdrant holding embeddings of every box in the default
-            deployment's VARS (empty disables it); other deployments go
-            without.
+        qdrant_url: Qdrant holding embeddings of every VARS box (empty
+            disables it). The sign-in page offers it, and people may choose
+            another per deployment.
         qdrant_collection: Collection with one point per box, keyed by the
             box's association UUID.
         qdrant_api_key: Qdrant API key, if it needs one.

@@ -284,13 +284,16 @@ def test_sign_in_through_another_deployment() -> None:
         "default_url": "https://m3.example.org/config",
         "urls": ["https://m3.example.org/config", "https://vars.example.edu/config"],
         "any_url": True,
+        "vectors": {
+            "qdrant_url": "http://qdrant:6333",
+            "qdrant_collection": "vars_annotations",
+            "embeddings_url": "http://scirocco.shore.mbari.org:5000",
+        },
     }
     assert seen == ["https://vars.example.edu/config", "https://m3.example.org/config"]
     assert there["raziel_url"] == "https://vars.example.edu/config"
-    # Qdrant indexes the default deployment only.
-    assert there["vectors"] is None
     assert home["raziel_url"] == "https://m3.example.org/config"
-    assert home["vectors"]["qdrant_url"] == "http://qdrant:6333"
+    assert there["vectors"] == home["vectors"]
 
 
 def test_sign_in_rejects_bad_or_unlisted_deployments() -> None:
@@ -368,3 +371,46 @@ def test_deployment_settings_from_the_environment() -> None:
     ]
     assert config.raziel_any is False
     assert ServerConfig.from_env({}).raziel_any is True
+
+
+def test_vector_services_chosen_at_sign_in() -> None:
+    config = ServerConfig(
+        db_path=None,
+        qdrant_url="http://qdrant:6333",
+        qdrant_api_key="secret",
+        embeddings_url="http://models:5000",
+    )
+    app = create_app(config, login=_login)
+
+    def sign_in(vectors: dict) -> tuple[int, dict]:
+        body = {"username": "k", "password": "right", "vectors": vectors}
+        response = TestClient(app).post("/api/session", json=body, headers=HEADERS)
+        return response.status_code, response.json()
+
+    _, elsewhere = sign_in(
+        {
+            "qdrant_url": "http://other-qdrant:6333/",
+            "qdrant_collection": "test",
+            "embeddings_url": "",
+        }
+    )
+    _, ours = sign_in(
+        {
+            "qdrant_url": "http://qdrant:6333",
+            "qdrant_collection": "copy",
+            "embeddings_url": "http://models:5000",
+        }
+    )
+    _, off = sign_in({"qdrant_url": " ", "qdrant_collection": "x"})
+
+    assert elsewhere["vectors"] == {
+        "qdrant_url": "http://other-qdrant:6333",
+        "qdrant_collection": "test",
+        "qdrant_api_key": None,
+        "embeddings_url": "",
+    }
+    # The server's key goes only to the server's Qdrant.
+    assert ours["vectors"]["qdrant_api_key"] == "secret"
+    assert off["vectors"] is None
+    assert sign_in({"qdrant_url": "ftp://x", "qdrant_collection": "c"})[0] == 422
+    assert sign_in({"qdrant_url": "http://x"})[0] == 422

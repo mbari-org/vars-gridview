@@ -11,20 +11,33 @@ from uuid import UUID
 from pydantic import BaseModel, Field
 
 
+class VectorChoice(BaseModel):
+    """Where the browser finds embeddings, chosen at sign-in. An empty
+    Qdrant URL turns the embedding features off."""
+
+    qdrant_url: str = Field(default="", max_length=2000)
+    qdrant_collection: str = Field(default="", max_length=200)
+    embeddings_url: str = Field(default="", max_length=2000)
+
+
 class LoginRequest(BaseModel):
     username: str = Field(min_length=1)
     password: str = Field(min_length=1)
     # Which VARS deployment; the server's default when left out.
     raziel_url: str | None = Field(default=None, max_length=2000)
+    # The vector database and embedding server; the server's when left out.
+    vectors: VectorChoice | None = None
 
 
 class SignInOptions(BaseModel):
-    """What the sign-in page offers: VARS deployments by Raziel URL."""
+    """What the sign-in page offers: VARS deployments by Raziel URL, and
+    the server's vector services (no keys)."""
 
     default_url: str
     urls: list[str]
     # Whether a URL not listed is accepted.
     any_url: bool
+    vectors: VectorChoice
 
 
 class Box(BaseModel):
@@ -227,6 +240,7 @@ __all__ = [
     "SessionDetails",
     "SignInOptions",
     "StoredQueryInfo",
+    "VectorChoice",
     "VectorDoc",
     "VectorQuery",
     "VectorSettings",

@@ -12,6 +12,7 @@ import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from typing import Any
 
 from vars_gridview.lib.auth.raziel import authenticate
 
@@ -41,6 +42,8 @@ class UserSession:
     # The Raziel URL signed in through: which VARS deployment.
     deployment: str = ""
     endpoints: Endpoints = field(default_factory=list)
+    # Vector services chosen at sign-in (a VectorSettings), or None.
+    vectors: Any = None
     last_seen: float = 0.0
 
 
@@ -60,12 +63,17 @@ class SessionStore:
         self._lock = threading.Lock()
 
     def create(
-        self, username: str, endpoints: Endpoints, deployment: str = ""
+        self,
+        username: str,
+        endpoints: Endpoints,
+        deployment: str = "",
+        vectors: Any = None,
     ) -> UserSession:
         session = UserSession(
             id=secrets.token_urlsafe(32),
             username=username,
             deployment=deployment,
+            vectors=vectors,
             endpoints=endpoints,
             last_seen=self._clock(),
         )
