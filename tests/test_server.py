@@ -90,46 +90,6 @@ def test_activity_is_reported_by_the_browser(client: TestClient) -> None:
     assert set(entry["boxes"]) == {BOX_A, BOX_B}
 
 
-def test_sign_off_round_trip(client: TestClient) -> None:
-    _sign_in(client)
-    signed = client.put(
-        "/api/coverage/frames",
-        json={"moments": [MOMENT], "boxes": {"Beroe": [BOX_A], "Aegina": []}},
-        headers=HEADERS,
-    ).json()
-    lookup = client.post(
-        "/api/coverage/lookup", json={"moments": [MOMENT]}, headers=HEADERS
-    ).json()
-    both = client.post(
-        "/api/coverage/signed", json={"concepts": ["Beroe", "Aegina"]}, headers=HEADERS
-    ).json()
-    counts = client.get("/api/coverage/counts").json()
-    export = client.get("/api/coverage/export").text
-    actions = [e["action"] for e in client.get("/api/activity").json()["entries"]]
-
-    assert {s["concept"] for s in signed} == {"Beroe", "Aegina"}
-    assert {s["concept"] for s in lookup[MOMENT]} == {"Beroe", "Aegina"}
-    assert both == {MOMENT: [BOX_A]}
-    assert counts == [
-        {"concept": "Aegina", "exhaustive": 0, "negative": 1},
-        {"concept": "Beroe", "exhaustive": 1, "negative": 0},
-    ]
-    assert "negative" in export and "exhaustive" in export
-    assert actions == ["sign-off"]
-
-    reopened = client.post(
-        "/api/coverage/reopen",
-        json={"moments": [MOMENT], "concepts": ["Beroe"], "boxes": [BOX_A]},
-        headers=HEADERS,
-    )
-    after = client.post(
-        "/api/coverage/lookup", json={"moments": [MOMENT]}, headers=HEADERS
-    ).json()
-
-    assert reopened.status_code == 204
-    assert [s["concept"] for s in after[MOMENT]] == ["Aegina"]
-
-
 def test_no_vector_settings_without_qdrant(client: TestClient) -> None:
     _sign_in(client)
 

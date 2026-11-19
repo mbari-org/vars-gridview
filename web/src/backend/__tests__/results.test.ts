@@ -14,7 +14,7 @@ import {
   videoSequences,
 } from "../endpoints";
 import { IDENTITY_LINK, MANY, POPULATION_LINK } from "../links";
-import { loadBoxes, runQuery, runVectorQuery, type Keep } from "../results";
+import { loadBoxes, runQuery, runVectorQuery } from "../results";
 import { BackendError, createSession, type Session } from "../session";
 import { A, B, C, FakeAnnosaurus, FakeVampireSquid, fakeM3, imageRow, worldRows, type FixtureRow } from "./fakes";
 
@@ -50,7 +50,6 @@ describe("runQuery", () => {
     expect(a.scale).toEqual([1, 1]);
     expect(a.score).toBeNull();
     expect(page.skipped).toBe(0);
-    expect(page.covered).toBe(0);
   });
 
   it("serves a box on a master video from the proxy, scaled", async () => {
@@ -157,17 +156,6 @@ describe("runQuery", () => {
     expect(s.reason).toBe("Image reference could not be loaded");
     expect(s.association_uuid).toBe(A);
     expect(session.m3.annosaurus.imageLookups).toEqual(["00000000-0000-0000-0000-0000000000d9"]);
-  });
-
-  it("leaves out what the keep filter drops and counts it as covered", async () => {
-    const session = world();
-    const keep: Keep = (records) => records.filter((r) => r.association.uuid === C);
-
-    const page = await runQuery(session, [], 10, 0, { keep });
-
-    expect(uuids(page.localizations)).toEqual([C]);
-    expect(page.covered).toBe(2);
-    expect(session.registry.record(A)).toBeNull();
   });
 
   it("carries identity and population from one lookup", async () => {

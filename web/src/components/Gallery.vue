@@ -14,7 +14,7 @@ import ConfidenceFilter from "@/components/ConfidenceFilter.vue";
 import EmbeddingMap from "@/components/EmbeddingMap.vue";
 import { useAnalysis } from "@/stores/analysis";
 import { coarse, narrow } from "@/composables/layout";
-import { listed, useCuration } from "@/stores/curation";
+import { useCuration } from "@/stores/curation";
 import { useStage } from "@/stores/stage";
 import { useIdentity } from "@/stores/identity";
 import { useMenu } from "@/stores/menu";
@@ -112,21 +112,13 @@ function toggleCopies(kind: "frame" | "near") {
   view.copies = view.copies === kind ? "none" : kind;
 }
 
-/** Frames on the page by sign-off and training state. */
-const coverageTitle = computed(() =>
-  curation.classes.length
-    ? `Frames checked for ${curation.classes.join(", ")}: every one boxed, or none there (E on a frame)`
-    : "Choose the classes you are checking on the stage, above the frame",
-);
+/** Frames on the page partly in training. */
 const frameCounts = computed(() => {
-  let done = 0;
   let partial = 0;
-  const ids = [...new Set(results.list.map((l) => l.source_id))];
-  for (const id of ids) {
-    if (curation.status(id).state === "done") done++;
+  for (const id of new Set(results.list.map((l) => l.source_id))) {
     if (curation.training(id) === "partial") partial++;
   }
-  return { total: ids.length, done, todo: ids.length - done, partial };
+  return { partial };
 });
 
 /** Unmarked boxes on frames that are partly in training. */
@@ -271,26 +263,6 @@ function onSortChange() {
             @click="view.training = o.id"
           >
             {{ o.label }}<span v-if="o.id === 'yes'" class="n">{{ counts.training }}</span>
-          </button>
-        </div>
-        <div class="segmented tri" role="group" aria-label="Frames by sign-off">
-          <span class="caption" :title="coverageTitle">Coverage</span>
-          <button :class="{ on: view.coverage === 'any' }" @click="view.coverage = 'any'">Any</button>
-          <button
-            :class="{ on: view.coverage === 'todo' }"
-            :disabled="!curation.classes.length"
-            :title="curation.classes.length ? 'Frames not signed off yet for these classes, or changed since' : coverageTitle"
-            @click="view.coverage = 'todo'"
-          >
-            To do<span class="n">{{ frameCounts.todo }}</span>
-          </button>
-          <button
-            :class="{ on: view.coverage === 'done' }"
-            :disabled="!curation.classes.length"
-            :title="curation.classes.length ? 'Frames signed off for these classes' : coverageTitle"
-            @click="view.coverage = 'done'"
-          >
-            Done<span class="n">{{ frameCounts.done }}</span>
           </button>
         </div>
         <ConfidenceFilter />
@@ -475,18 +447,9 @@ function onSortChange() {
         Mark them for training
       </button>
     </div>
-    <div v-if="view.coverage === 'todo' && frameCounts.todo" class="filterbar">
-      <Icon name="signed" :size="14" />
-      {{ plural(frameCounts.todo, "frame") }} of {{ frameCounts.total }} to sign off for {{ listed(curation.classes) }}.
-      Box every one on a frame, then press <kbd>E</kbd> to sign it off and move on.
-    </div>
     <div v-if="results.hasQueried && view.filtering" class="filterbar">
       Showing {{ plural(view.visible.length, "box", "boxes") }} of {{ results.list.length.toLocaleString() }} on this page
       <button class="btn ghost sm" @click="view.clearFilters()">Show all</button>
-    </div>
-    <div v-if="results.covered" class="filterbar">
-      <Icon name="signed" :size="14" />
-      {{ plural(results.covered, "box", "boxes") }} on frames already signed off were left out of this page.
     </div>
     <div v-if="results.skipped" class="filterbar warn">
       <Icon name="alert" :size="14" />

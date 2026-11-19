@@ -64,10 +64,6 @@ class QueryRequest(BaseModel):
     previous_total: int | None = Field(default=None, ge=0)
 
 
-class CoverageLookup(BaseModel):
-    moments: list[UUID] = Field(max_length=50000)
-
-
 class ActivityEntry(BaseModel):
     """One change someone made, and the boxes it touched."""
 
@@ -83,17 +79,6 @@ class ActivityPage(BaseModel):
     entries: list[ActivityEntry]
     # Everyone with an entry, for choosing whose work to see.
     users: list[str]
-
-
-class SignOffInfo(BaseModel):
-    """Someone checked a frame for one concept: every object of it is boxed,
-    or none is there when *boxes* is empty."""
-
-    moments: list[UUID]
-    concept: str
-    username: str
-    signed_at: str
-    boxes: list[UUID]
 
 
 # Saved queries. The body is the web app's query document; the server checks
@@ -171,7 +156,7 @@ class PrefsPatch(BaseModel):
 
 
 # Thin server: sign-in hands the browser its M3 endpoints; the browser does
-# the rest and reports sign-offs and activity here.
+# the rest and reports activity here.
 
 
 class EndpointInfo(BaseModel):
@@ -202,30 +187,6 @@ class SessionDetails(BaseModel):
     detector: DetectorInfo | None = None
 
 
-class SignFrameRequest(BaseModel):
-    """A frame checked for some concepts: each with the boxes of it there."""
-
-    moments: list[UUID] = Field(min_length=1, max_length=50)
-    boxes: dict[str, list[UUID]] = Field(min_length=1, max_length=200)
-
-
-class ReopenRequest(BaseModel):
-    moments: list[UUID] = Field(min_length=1, max_length=50)
-    concepts: list[str] = Field(min_length=1, max_length=200)
-    # The frame's boxes, so the activity entry opens the frame.
-    boxes: list[UUID] = Field(default_factory=list, max_length=5000)
-
-
-class SignedForRequest(BaseModel):
-    concepts: list[str] = Field(min_length=1, max_length=200)
-
-
-class CoverageCount(BaseModel):
-    concept: str
-    exhaustive: int
-    negative: int
-
-
 class NewActivity(BaseModel):
     action: str
     boxes: list[UUID] = Field(min_length=1, max_length=50000)
@@ -237,8 +198,6 @@ __all__ = [
     "ActivityPage",
     "Box",
     "Constraint",
-    "CoverageCount",
-    "CoverageLookup",
     "DetectorInfo",
     "EndpointInfo",
     "ExampleDoc",
@@ -253,11 +212,7 @@ __all__ = [
     "QueryOrder",
     "QueryPatch",
     "QueryRequest",
-    "ReopenRequest",
     "SessionDetails",
-    "SignFrameRequest",
-    "SignOffInfo",
-    "SignedForRequest",
     "StoredQueryInfo",
     "VectorDoc",
     "VectorQuery",

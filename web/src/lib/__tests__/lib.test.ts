@@ -120,13 +120,7 @@ describe("filters", () => {
     ]);
   });
 
-  it("sends sign-off filters for the server and training tags to VARS", () => {
-    expect(toConstraints({ id: "1", kind: "not-signed-off", values: ["A", "B"] })).toEqual([
-      { column: "not_signed_off_for", in: ["A", "B"] },
-    ]);
-    expect(toConstraints({ id: "1", kind: "signed-off", values: ["A"] })).toEqual([
-      { column: "signed_off_for", equals: "A" },
-    ]);
+  it("sends training tags to VARS", () => {
     expect(toConstraints({ id: "1", kind: "training", values: [] })).toEqual([
       { column: "link_value", like: '%"tags":%training%' },
     ]);

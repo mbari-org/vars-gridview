@@ -46,7 +46,7 @@ You will first be prompted to log in. Enter your VARS username and password.
 
 A browser-based GridView is in development: a Vue 3 app (`web/`) and a small FastAPI server (`src/vars_gridview/server`). It covers the core review loop: query, grid, label, verify, mark for training, delete, and box editing. Each person signs in with their own VARS account, and edits are recorded under their username.
 
-The browser does the work. It talks to the M3 services directly: Annosaurus for queries and edits, the knowledge base and Vampire Squid, Skimmer for box crops, the image host (stills) or Beholder (video) for whole frames, and Qdrant and the embedding model server for embeddings. Image effects, sort metrics and the vector math (map, look-alike order, copies) run in the browser, in Web Workers. The server only signs people in through Raziel (handing the browser the endpoints it lists), and keeps what everyone shares in SQLite (saved queries, preferences, sign-offs, the activity log).
+The browser does the work. It talks to the M3 services directly: Annosaurus for queries and edits, the knowledge base and Vampire Squid, Skimmer for box crops, the image host (stills) or Beholder (video) for whole frames, and Qdrant and the embedding model server for embeddings. Image effects, sort metrics and the vector math (map, look-alike order, copies) run in the browser, in Web Workers. The server only signs people in through Raziel (handing the browser the endpoints it lists), and keeps what everyone shares in SQLite (saved queries, preferences, the activity log).
 
 Boxes can be reviewed one tile per box or one tile per frame (G); either way you select boxes, and clicking a frame selects all of its boxes. The side panel shows the focused box's whole frame with every box VARS has on it, including ones your query did not return (dashed), all editable; drag its edge to make it as wide as you like, and step through frames with J and K. Press B on the frame to draw new boxes; each becomes a new observation, verified by you.
 
@@ -87,7 +87,7 @@ Put it behind HTTPS. Sessions live in memory, so run a single process; restartin
 | `GRIDVIEW_SECURE_COOKIES` | off (on in the image) | Send the session cookie only over HTTPS |
 | `GRIDVIEW_SESSION_TTL_SECONDS` | `43200` | Idle time before a session expires |
 | `GRIDVIEW_STATIC_DIR` | packaged build | Serve a different web build |
-| `GRIDVIEW_DB_PATH` | `~/.local/share/vars-gridview/gridview.db` | SQLite file of saved queries, preferences, sign-offs and the activity log (`:memory:` keeps nothing; the demo uses `demo.db` beside the default) |
+| `GRIDVIEW_DB_PATH` | `~/.local/share/vars-gridview/gridview.db` | SQLite file of saved queries, preferences and the activity log (`:memory:` keeps nothing; the demo uses `demo.db` beside the default) |
 
 The M3 services must allow requests from the app's origin (CORS). Annosaurus, the knowledge base, Vampire Squid (reads), Raziel, Skimmer, Qdrant, the embedding model server and the image host (search.mbari.org) do. Beholder must allow it too, for video frames. A still on a host without CORS still shows, just without color correction.
 
@@ -99,11 +99,10 @@ The query panel keeps **Saved** and **Recent** queries per user, on the server. 
 
 See [docs/workflows.md](docs/workflows.md) for the workflows behind these.
 
-- **Class sign-off** (E): coverage is per frame and per class, as in LVIS. Choose the classes you are checking on the stage (a query's concept filter fills them in); E records, for each, that every object of it on the frame is boxed, or, with no boxes, that it is absent (a negative). Classes never signed off on a frame are unknown there. Concepts match exactly, never through the taxonomy, since it changes. Sign-offs are kept by GridView for everyone with who, when and the class's boxes at the time; a class whose boxes change later (added, removed or relabeled) shows as changed. E signs off and moves to the next frame; Shift+E reopens. The **Coverage** filter shows frames still to do or done for the classes being checked. `GET /api/coverage/export` lists every sign-off as TSV (imaged moment, concept, `exhaustive` or `negative`, who, when, box UUIDs) for training pipelines.
-- **Campaigns by query**: *Not signed off for* (classes) leaves out frames already signed off for them, so a coverage campaign pages through a dive or the training frames without the finished ones; *Signed off for* opens them. *Marked for training* and *Not marked for training* filter on the training tag.
+- **Training filters**: *Marked for training* and *Not marked for training* filter queries on the training tag.
 - **Groups**: a box around a swarm is marked with `population-quantity` on its observation (999: a bunch), shown on the tile and set from the observation panel or context menu. For training it is a crowd region.
 - **Activity** (top bar): every change anyone made through GridView, with who, when and the boxes, filtered by person, kind and period, and opened as boxes. `GET /api/activity` serves the same.
-- **Training set** (top bar): training boxes per concept across VARS or within the query's filters, with verified counts and frames signed off, rare concepts marked.
+- **Training set** (top bar): training boxes per concept across VARS or within the query's filters, with verified counts, rare concepts marked.
 - **Partly in training**: frames with some boxes marked for training and others not (a detector learns the unmarked ones as background), with one click to mark the rest.
 - **Drawn twice**: near-identical boxes on one frame, checked against every box VARS has on the frame, not just the page's. Copies that disagree on the label are flagged and left for a person.
 - **Find copies**: boxes whose crops are nearly identical anywhere in VARS (the same still uploaded twice, an animal held still across frames), grouped with the copy to keep marked. The similarity threshold is in Settings.

@@ -29,7 +29,6 @@ export const useResults = defineStore("results", () => {
   const offset = ref(0);
   const limit = ref(0);
   const skipped = ref(0);
-  const covered = ref(0);
   const skippedBoxes = shallowRef<SkippedBox[]>([]);
   const loading = ref(false);
   const error = ref<string | null>(null);
@@ -92,7 +91,6 @@ export const useResults = defineStore("results", () => {
       offset.value = result.offset;
       limit.value = result.limit;
       skipped.value = result.skipped;
-      covered.value = result.covered ?? 0;
       skippedBoxes.value = result.skipped_boxes;
       constraints = next;
       hasQueried.value = true;
@@ -144,7 +142,7 @@ export const useResults = defineStore("results", () => {
     generation++;
     items.value = {};
     order.value = [];
-    total.value = offset.value = limit.value = skipped.value = covered.value = 0;
+    total.value = offset.value = limit.value = skipped.value = 0;
     skippedBoxes.value = [];
     loading.value = false;
     error.value = null;
@@ -262,7 +260,7 @@ export const useResults = defineStore("results", () => {
   }
 
   return {
-    items, order, list, total, offset, limit, skipped, covered, skippedBoxes, loading, error, hasQueried, resultSet,
+    items, order, list, total, offset, limit, skipped, skippedBoxes, loading, error, hasQueried, resultSet,
     inPage, page, pages, load, reload, step, goTo, cancel, apply, patch, setLinks, addContext, remove, reinsert, replace,
     onSameFrame, clear,
   };

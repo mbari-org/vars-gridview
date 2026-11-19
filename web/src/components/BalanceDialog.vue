@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // Class balance: training boxes per concept across VARS (or within the
-// query's filters), with how many are verified and how many frames are
-// signed off for each, to see what is over- and under-represented.
+// query's filters), with how many are verified, to see what is over- and
+// under-represented.
 import { computed, onMounted, ref, watch } from "vue";
 import { api } from "@/api/client";
 import type { ConceptBalance } from "@/api/types";
@@ -19,7 +19,7 @@ const query = useQuery();
 const toasts = useToasts();
 const root = ref<HTMLElement>();
 
-type Key = "concept" | "training" | "verified" | "exhaustive" | "negative";
+type Key = "concept" | "training" | "verified";
 const scope = ref<"all" | "query">("all");
 const rows = ref<ConceptBalance[]>([]);
 const loading = ref(false);
@@ -118,7 +118,6 @@ function open(concept: string) {
         <template v-if="trained.length > 1">
           Median {{ median.toLocaleString() }} per concept; under {{ Math.ceil(median * RARE).toLocaleString() }} is marked rare.
         </template>
-        <template v-if="scope === 'query'"> Frames signed off are counted across all of VARS.</template>
       </p>
       <div class="body">
         <table>
@@ -127,8 +126,6 @@ function open(concept: string) {
               <th class="name" @click="sortBy('concept')">Concept</th>
               <th @click="sortBy('training')">Training boxes</th>
               <th @click="sortBy('verified')" title="Of the training boxes, how many a person verified">Verified</th>
-              <th @click="sortBy('exhaustive')" title="Frames signed off with every box of the concept drawn">Frames boxed</th>
-              <th @click="sortBy('negative')" title="Frames signed off as checked, with none of the concept there">Frames without</th>
               <th />
             </tr>
           </thead>
@@ -148,8 +145,6 @@ function open(concept: string) {
               <td class="mono">
                 {{ r.verified.toLocaleString() }} <span class="faint">{{ pct(r.verified, r.training) }}</span>
               </td>
-              <td class="mono">{{ r.exhaustive ? r.exhaustive.toLocaleString() : "" }}</td>
-              <td class="mono">{{ r.negative ? r.negative.toLocaleString() : "" }}</td>
               <td>
                 <button v-if="r.training" class="btn ghost sm" title="Query this concept's training boxes" @click="open(r.concept)">
                   Open

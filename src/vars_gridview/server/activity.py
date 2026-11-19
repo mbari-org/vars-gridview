@@ -43,8 +43,6 @@ ACTIONS = (
     "group",
     "undo",
     "redo",
-    "sign-off",
-    "reopen",
 )
 
 

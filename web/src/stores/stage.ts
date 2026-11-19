@@ -55,8 +55,8 @@ export const useStage = defineStore("stage", () => {
   const bulk = ref<{ done: number; total: number } | null>(null);
 
   /**
-   * Load every box on many frames, a few requests in all. Duplicates,
-   * coverage and training checks need whole frames, not the page's share.
+   * Load every box on many frames, a few requests in all. Duplicate and
+   * training checks need whole frames, not the page's share.
    */
   async function ensureMany(sourceIds: string[]) {
     const todo = sourceIds.filter((id) => !loaded.value.has(id) && !loading.value.has(id));

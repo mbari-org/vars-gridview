@@ -1,7 +1,7 @@
 """Per-user data kept by the server: saved and recent queries, preferences.
 
-One SQLite file (shared data such as frame sign-offs lives in it too), so a user's queries and settings follow them to any
-browser. Query bodies are stored as JSON the web app defines; the server
+One SQLite file (the activity log lives in it too), so a user's queries
+and settings follow them to any browser. Query bodies are stored as JSON the web app defines; the server
 only validates their shape and fingerprints them to spot repeats.
 """
 

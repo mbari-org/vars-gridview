@@ -80,8 +80,6 @@ export interface QueryPage {
   localizations: Localization[];
   skipped: number;
   skipped_boxes: SkippedBox[];
-  /** Boxes left out as on frames already signed off for the query's classes. */
-  covered?: number;
 }
 
 export interface RepairResult {
@@ -208,19 +206,6 @@ export interface QueryLibraryInfo {
   recent: StoredQuery[];
 }
 
-/**
- * Someone checked a frame for one concept: every object of it is boxed, or
- * none is there when *boxes* is empty.
- */
-export interface SignOff {
-  moments: string[];
-  concept: string;
-  username: string;
-  signed_at: string;
-  /** The frame's boxes of the concept when it was signed off. */
-  boxes: string[];
-}
-
 export interface DuplicatePair {
   a: string;
   b: string;
@@ -248,11 +233,9 @@ export interface ActivityPage {
   users: string[];
 }
 
-/** Training boxes for one concept, and frames signed off for it. */
+/** Training boxes for one concept. */
 export interface ConceptBalance {
   concept: string;
   training: number;
   verified: number;
-  exhaustive: number;
-  negative: number;
 }

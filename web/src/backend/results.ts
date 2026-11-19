@@ -16,9 +16,6 @@ import { formatIso } from "./time";
 import { parseTsv } from "./tsv";
 import { uuidOrNull } from "./values";
 
-/** Narrows the boxes a query found, after VARS (the sign-off filter). */
-export type Keep = (records: LocalizationRecord[]) => LocalizationRecord[];
-
 /** Rows a box may span in a query result (one per image on its moment). */
 export const ROWS_PER_BOX = 20;
 /** Enough for any one frame; real frames hold a few dozen boxes at most. */
@@ -29,7 +26,6 @@ export const MOMENTS_PER_REQUEST = 200;
 export interface QueryOptions {
   /** Total when the current page loaded; set when paging forward. */
   previousTotal?: number | null;
-  keep?: Keep | null;
   signal?: AbortSignal;
 }
 
@@ -49,14 +45,13 @@ export async function runQuery(
   offset: number,
   options: QueryOptions = {},
 ): Promise<QueryPage> {
-  const { previousTotal = null, keep = null, signal } = options;
+  const { previousTotal = null, signal } = options;
   const total = await session.m3.annosaurus.count(buildRequest(constraints, limit, offset), signal);
   if (previousTotal != null && offset > 0 && total < previousTotal) {
     offset = Math.max(offset - Math.min(previousTotal - total, limit), 0);
   }
   const request = buildRequest(constraints, limit, offset);
-  const { records: found, skips, rows } = await fetchRecords(session, request, session.registry.beginQuery(), signal);
-  const records = keep ? keep(found) : found;
+  const { records, skips, rows } = await fetchRecords(session, request, session.registry.beginQuery(), signal);
   for (const record of records) session.registry.add(record);
   const skipped = describeSkips(session, skips, rows);
   return {
@@ -66,7 +61,6 @@ export async function runQuery(
     localizations: records.map((r) => r.toLocalization()),
     skipped: skipped.length,
     skipped_boxes: skipped,
-    covered: found.length - records.length,
   };
 }
 
@@ -92,21 +86,20 @@ export async function runVectorQuery(
   hits: VectorHits,
   options: Omit<QueryOptions, "previousTotal"> = {},
 ): Promise<QueryPage> {
-  const { keep = null, signal } = options;
+  const { signal } = options;
   const scores = new Map<string, number>();
   for (const [uuid, score] of hits.scores) {
     if (hits.minScore == null || score >= hits.minScore) scores.set(uuid.toLowerCase(), score);
   }
   const generation = session.registry.beginQuery();
   if (!scores.size) {
-    return { total: 0, offset: 0, limit: hits.limit, localizations: [], skipped: 0, skipped_boxes: [], covered: 0 };
+    return { total: 0, offset: 0, limit: hits.limit, localizations: [], skipped: 0, skipped_boxes: [] };
   }
   const narrowed: Constraint[] = [...constraints, { column: "association_uuid", in: [...scores.keys()] }];
   // A box comes back once per image on its moment, so allow many rows per
   // box; the UUID list bounds the result anyway.
   const request = buildRequest(narrowed, scores.size * ROWS_PER_BOX, 0);
-  const { records: found, skips, rows } = await fetchRecords(session, request, generation, signal);
-  const records = keep ? keep(found) : found;
+  const { records, skips, rows } = await fetchRecords(session, request, generation, signal);
   const localizations = records.map((record) => {
     session.registry.add(record);
     const loc = record.toLocalization();
@@ -122,7 +115,6 @@ export async function runVectorQuery(
     localizations,
     skipped: skipped.length,
     skipped_boxes: skipped,
-    covered: found.length - records.length,
   };
 }
 

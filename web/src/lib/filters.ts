@@ -48,8 +48,6 @@ export const FILTERS: FilterDef[] = [
   { kind: "unverified", label: "Not verified", hint: "Only boxes nobody has verified", input: { type: "flag" } },
   { kind: "training", label: "Marked for training", hint: "Only boxes tagged for training", input: { type: "flag" } },
   { kind: "not-training", label: "Not marked for training", hint: "Only boxes not tagged for training", input: { type: "flag" } },
-  { kind: "signed-off", label: "Signed off for", hint: "Frames checked for every one of these exact concepts", input: pick("concepts"), column: "signed_off_for" },
-  { kind: "not-signed-off", label: "Not signed off for", hint: "Frames still to check for these exact concepts, or changed since", input: pick("concepts"), column: "not_signed_off_for" },
   { kind: "generator", label: "Generator", hint: "Model or tool that created the box", input: text("e.g. yolov8") },
   { kind: "depth", label: "Depth", hint: "Depth range in meters", input: { type: "range", unit: "m" }, column: "depth_meters" },
   { kind: "chief_scientist", label: "Chief scientist", hint: "Exact name", input: text("Name"), column: "chief_scientist" },

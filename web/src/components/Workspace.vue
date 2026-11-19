@@ -23,7 +23,6 @@ import { useEdits } from "@/stores/edits";
 import { useQuery } from "@/stores/query";
 import { useLibrary } from "@/stores/library";
 import { openLinkedQuery } from "@/composables/queryFiles";
-import { reopenStage, signOffStage } from "@/composables/coverage";
 import { useResults } from "@/stores/results";
 import { useSelection } from "@/stores/selection";
 import { useView } from "@/stores/view";
@@ -105,11 +104,6 @@ function onKey(event: KeyboardEvent) {
         return has && (advancing(() => edits.training(!shift)), true);
       case "a":
         return has && !shift && (advancing(() => edits.verifyAndTrain()), true);
-      case "e":
-        if (!selection.focused) return false;
-        if (shift) reopenStage();
-        else signOffStage();
-        return true;
       case "Delete":
       case "Backspace":
         return has && (edits.askDelete(), true);

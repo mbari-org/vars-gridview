@@ -19,7 +19,6 @@ const props = defineProps<{
 
 const prefsStore = usePrefs();
 const curation = useCuration();
-const coverage = computed(() => curation.status(props.group.sourceId));
 const partial = computed(() => curation.training(props.group.sourceId) === "partial");
 const thumb = ref<LoadedFrame | null>(null);
 const failed = ref(false);
@@ -94,16 +93,6 @@ watch(
 
     <div class="count">{{ group.boxes.length }}</div>
     <div class="marks">
-      <span
-        v-if="coverage.state !== 'open'"
-        class="mark"
-        :class="coverage.state"
-        :title="coverage.state === 'done'
-          ? `Signed off for ${coverage.classes.map((c) => c.concept).join(', ')}`
-          : 'Boxes of a checked class changed since it was signed off'"
-      >
-        <Icon name="signed" :size="13" />
-      </span>
       <span v-if="partial" class="mark changed" title="Some boxes here are marked for training and some are not">
         <Icon name="train" :size="13" />
       </span>
@@ -199,9 +188,6 @@ rect.on {
   height: 22px;
   border-radius: 999px;
   background: rgba(4, 8, 10, 0.8);
-}
-.mark.done {
-  color: var(--verified);
 }
 .mark.changed {
   color: var(--warn);

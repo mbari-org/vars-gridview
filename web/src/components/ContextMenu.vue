@@ -3,9 +3,8 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue"
 import Icon from "@/components/Icon.vue";
 import { copyText } from "@/lib/browser";
 import { MANY, plural } from "@/lib/labels";
-import { reopenStage, signOffStage } from "@/composables/coverage";
 import { useAnalysis } from "@/stores/analysis";
-import { listed, useCuration } from "@/stores/curation";
+import { useCuration } from "@/stores/curation";
 import { useEdits } from "@/stores/edits";
 import { useMenu } from "@/stores/menu";
 import { useQuery } from "@/stores/query";
@@ -24,12 +23,6 @@ const query = useQuery();
 const view = useView();
 const toasts = useToasts();
 const curation = useCuration();
-/** The stage's frame, when the menu is about one frame. */
-const frame = computed(() => {
-  const ids = new Set(boxes.value.map((b) => b.source_id));
-  return ids.size === 1 && selection.focused && ids.has(selection.focused.source_id) ? selection.focused.source_id : null;
-});
-const frameDone = computed(() => !!frame.value && curation.status(frame.value).state === "done");
 
 async function findCopies() {
   if (await curation.findNear(selection.ordered)) view.copies = "near";
@@ -179,15 +172,6 @@ onBeforeUnmount(() => {
     </button>
     <button role="menuitem" @click="run(findCopies)">
       <Icon name="copy" :size="14" /> Find copies across VARS
-    </button>
-    <button
-      v-if="frame && curation.classes.length"
-      role="menuitem"
-      @click="run(() => (frameDone ? reopenStage() : signOffStage(false)))"
-    >
-      <Icon name="signed" :size="14" />
-      {{ frameDone ? `Reopen ${listed(curation.classes)}` : `Sign off ${listed(curation.classes)}: all boxed` }}
-      <kbd>{{ frameDone ? "&#x21E7;E" : "E" }}</kbd>
     </button>
     <button v-if="suggested.count" role="menuitem" @click="run(() => edits.labelEach(suggested.assignments))">
       <Icon name="sparkle" :size="14" />

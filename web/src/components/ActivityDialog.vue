@@ -24,7 +24,6 @@ const KINDS: { id: string; label: string; actions: string[] }[] = [
   { id: "train", label: "Training flag", actions: ["train", "untrain", "verify-train"] },
   { id: "draw", label: "Drawn, proposed or moved", actions: ["draw", "propose", "move"] },
   { id: "delete", label: "Deleted", actions: ["delete"] },
-  { id: "signoff", label: "Signed off or reopened", actions: ["sign-off", "reopen"] },
   { id: "links", label: "Individuals and groups", actions: ["identity", "group"] },
 ];
 const PERIODS = [
@@ -107,10 +106,6 @@ function describe(e: ActivityEntry): string {
       return `undid a change to ${n}`;
     case "redo":
       return `redid a change to ${n}`;
-    case "sign-off":
-      return `signed off ${e.detail} on a frame (${n})`;
-    case "reopen":
-      return `reopened ${e.detail} on a frame`;
     default:
       return `${e.action} ${n}`;
   }

@@ -26,8 +26,6 @@ export interface FrameGroup {
 export type GroupBy = "box" | "frame" | "map";
 /** Copies shown: none, boxes drawn twice on a frame, or near-identical anywhere. */
 export type Copies = "none" | "frame" | "near";
-/** Frames by sign-off: any, still to check (or changed since), or signed off. */
-export type Coverage = "any" | "todo" | "done";
 export const DEFAULT_INSPECTOR_WIDTH = 420;
 export const DEFAULT_STAGE_SHARE = 0.55;
 
@@ -44,8 +42,6 @@ export const useView = defineStore("view", () => {
   const doubtfulOnly = ref(false);
   /** Show only copies, grouped: drawn twice on a frame, or near-identical. */
   const copies = ref<Copies>("none");
-  /** Only frames still to sign off, or only signed-off ones. */
-  const coverage = ref<Coverage>("any");
   /** Only frames with some boxes marked for training and some not. */
   const partialOnly = ref(false);
   const text = ref("");
@@ -140,17 +136,14 @@ export const useView = defineStore("view", () => {
     copyGroups.value.filter(sameLabel).flatMap((g) => g.slice(1).map((l) => l.uuid)),
   );
 
-  /** Frames shown by sign-off and training state (memoized per pass). */
+  /** Frames shown by training state (memoized per pass). */
   function frameFilter(): ((sourceId: string) => boolean) | null {
-    if (coverage.value === "any" && !partialOnly.value) return null;
+    if (!partialOnly.value) return null;
     const memo = new Map<string, boolean>();
     return (sourceId) => {
       let keep = memo.get(sourceId);
       if (keep === undefined) {
-        const state = curation.status(sourceId).state;
-        keep =
-          (coverage.value === "any" || (coverage.value === "done") === (state === "done")) &&
-          (!partialOnly.value || curation.training(sourceId) === "partial");
+        keep = curation.training(sourceId) === "partial";
         memo.set(sourceId, keep);
       }
       return keep;
@@ -208,7 +201,6 @@ export const useView = defineStore("view", () => {
       training.value !== "any" ||
       doubtfulOnly.value ||
       copies.value !== "none" ||
-      coverage.value !== "any" ||
       partialOnly.value ||
       confidence.value[0] > 0 ||
       confidence.value[1] < 1 ||
@@ -220,7 +212,6 @@ export const useView = defineStore("view", () => {
     training.value = "any";
     doubtfulOnly.value = false;
     copies.value = "none";
-    coverage.value = "any";
     partialOnly.value = false;
     confidence.value = [0, 1];
     text.value = "";
@@ -228,14 +219,14 @@ export const useView = defineStore("view", () => {
 
   // Checks on whole frames load every box on the page's frames first.
   watch(
-    [() => coverage.value !== "any" || partialOnly.value || copies.value === "frame", () => results.resultSet],
+    [() => partialOnly.value || copies.value === "frame", () => results.resultSet],
     ([whole]) => {
       if (whole) stage.ensureMany([...new Set(results.list.map((l) => l.source_id))]);
     },
   );
 
   return {
-    verified, training, confidence, doubtfulOnly, copies, coverage, partialOnly, duplicates, copyGroups, copyOf, conflicts, extraCopies, text, sortId, descending, thenId, thenDescending,
+    verified, training, confidence, doubtfulOnly, copies, partialOnly, duplicates, copyGroups, copyOf, conflicts, extraCopies, text, sortId, descending, thenId, thenDescending,
     tileSize, inspectorOpen, queryOpen, pane, selectMode, groupBy, inspectorWidth, stageShare,
     visible, visibleIds, frames, filtering, clearFilters,
   };

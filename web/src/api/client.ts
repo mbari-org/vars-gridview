@@ -2,7 +2,6 @@ import type {
   ActivityPage,
   Box,
   QueryLibraryInfo,
-  SignOff,
   StoredQuery,
 } from "@/api/types";
 import { makeBackendApi } from "@/backend/api";
@@ -124,19 +123,11 @@ export const api = {
     if (filter.limit) params.set("limit", String(filter.limit));
     return request<ActivityPage>("GET", `/activity?${params}`);
   },
-  signOffs: (moments: string[]) => request<Record<string, SignOff[]>>("POST", "/coverage/lookup", { moments }),
   /** Tell the server's activity log about a change made in VARS. */
   recordActivity: (action: string, boxes: string[], detail: string) =>
     request<void>("POST", "/activity", { action, boxes, detail }),
   metrics: (uuids: string[]) => browser(cropMetrics)(uuids) as Promise<Record<string, Record<string, number>>>,
-  ...wrapAll(
-    makeBackendApi({
-      signedFor: (concepts) => request("POST", "/coverage/signed", { concepts }),
-      counts: () => request("GET", "/coverage/counts"),
-      sign: (moments, boxes) => request("PUT", "/coverage/frames", { moments, boxes }),
-      reopen: (moments, concepts, boxes) => request("POST", "/coverage/reopen", { moments, concepts, boxes }),
-    }),
-  ),
+  ...wrapAll(makeBackendApi()),
 
   ...wrapAll({
     label: (uuids: string[], concept: string | null, part: string | null) =>
