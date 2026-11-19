@@ -83,11 +83,15 @@ Put it behind HTTPS. Sessions live in memory, so run a single process; restartin
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `GRIDVIEW_RAZIEL_URL` | `https://m3.shore.mbari.org/config` | Raziel config server used for sign-in |
+| `GRIDVIEW_RAZIEL_URL` | `https://m3.shore.mbari.org/config` | Raziel config server people sign in through unless they choose another (the default VARS deployment) |
+| `GRIDVIEW_RAZIEL_URLS` | none | Other deployments' Raziel URLs (space or comma separated), offered at sign-in |
+| `GRIDVIEW_RAZIEL_ANY` | on | Accept a Raziel URL typed at sign-in that is not listed. Off restricts sign-in to the listed deployments; leave it off on a server reachable from outside, since the server sends requests to whatever URL is typed |
 | `GRIDVIEW_SECURE_COOKIES` | off (on in the image) | Send the session cookie only over HTTPS |
 | `GRIDVIEW_SESSION_TTL_SECONDS` | `43200` | Idle time before a session expires |
 | `GRIDVIEW_STATIC_DIR` | packaged build | Serve a different web build |
 | `GRIDVIEW_DB_PATH` | `~/.local/share/vars-gridview/gridview.db` | SQLite file of saved queries, preferences and the activity log (`:memory:` keeps nothing; the demo uses `demo.db` beside the default) |
+
+**Several VARS deployments.** One server can serve several VARS stacks. The sign-in page shows which one it will use (*VARS at host*) and, with *Change*, takes another Raziel URL. Saved and recent queries and the activity log are kept per deployment (by Raziel URL); preferences are a person's own and shared across them. Qdrant and the embedding model server index the default deployment only, so the embedding features are off when signed in to another. Queries and activity from before deployments were kept belong to the default.
 
 The M3 services must allow requests from the app's origin (CORS). Annosaurus, the knowledge base, Vampire Squid (reads), Raziel, Skimmer, Qdrant, the embedding model server and the image host (search.mbari.org) do. Beholder must allow it too, for video frames. A still on a host without CORS still shows, just without color correction.
 

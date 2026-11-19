@@ -1,4 +1,5 @@
-"""User sessions: who is signed in, and the M3 endpoints Raziel gave them.
+"""User sessions: who is signed in, where, and the M3 endpoints Raziel
+gave them.
 
 The browser talks to the M3 services itself; the server only signs users in
 through Raziel and hands the endpoints (with their keys) to the browser.
@@ -18,13 +19,16 @@ from vars_gridview.lib.auth.raziel import authenticate
 Endpoints = list[dict]
 
 
+LOGIN_TIMEOUT_SECONDS = 15
+
+
 def login_with_raziel(raziel_url: str, username: str, password: str) -> Endpoints:
     """Authenticate through Raziel and return the user's M3 endpoints.
 
     Raises:
         requests.HTTPError: On bad credentials or an unreachable service.
     """
-    return authenticate(raziel_url, username, password)
+    return authenticate(raziel_url, username, password, LOGIN_TIMEOUT_SECONDS)
 
 
 Login = Callable[[str, str, str], Endpoints]
@@ -34,6 +38,8 @@ Login = Callable[[str, str, str], Endpoints]
 class UserSession:
     id: str
     username: str
+    # The Raziel URL signed in through: which VARS deployment.
+    deployment: str = ""
     endpoints: Endpoints = field(default_factory=list)
     last_seen: float = 0.0
 
@@ -53,10 +59,13 @@ class SessionStore:
         self._sessions: dict[str, UserSession] = {}
         self._lock = threading.Lock()
 
-    def create(self, username: str, endpoints: Endpoints) -> UserSession:
+    def create(
+        self, username: str, endpoints: Endpoints, deployment: str = ""
+    ) -> UserSession:
         session = UserSession(
             id=secrets.token_urlsafe(32),
             username=username,
+            deployment=deployment,
             endpoints=endpoints,
             last_seen=self._clock(),
         )
@@ -64,7 +73,11 @@ class SessionStore:
             self._expire()
             # Keep only a user's most recent few, so lost cookies don't pile up.
             mine = sorted(
-                (s for s in self._sessions.values() if s.username == username),
+                (
+                    s
+                    for s in self._sessions.values()
+                    if (s.username, s.deployment) == (username, deployment)
+                ),
                 key=lambda s: s.last_seen,
             )
             for old in mine[: max(len(mine) - self._per_user + 1, 0)]:

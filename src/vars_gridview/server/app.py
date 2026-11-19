@@ -2,7 +2,8 @@
 
 The browser talks to the M3 services (Annosaurus, Skimmer, Beholder, the
 knowledge base), Qdrant and the embedding model server itself. The server
-signs users in through Raziel and hands the browser its endpoints, and
+signs users in through Raziel and hands the browser its endpoints (one
+server can serve several VARS deployments, each a Raziel URL), and
 keeps what everyone shares (saved queries, preferences, the activity log)
 in SQLite.
 """
@@ -22,7 +23,7 @@ from fastapi.staticfiles import StaticFiles
 
 from vars_gridview import __version__
 from vars_gridview.server.activity import ACTIONS, Activity
-from vars_gridview.server.config import ServerConfig
+from vars_gridview.server.config import ServerConfig, normalize_raziel_url
 from vars_gridview.server.deps import SESSION_COOKIE, Session
 from vars_gridview.server.schemas import (
     ActivityEntry,
@@ -32,9 +33,15 @@ from vars_gridview.server.schemas import (
     LoginRequest,
     NewActivity,
     SessionDetails,
+    SignInOptions,
     VectorSettings,
 )
-from vars_gridview.server.session import Login, SessionStore, login_with_raziel
+from vars_gridview.server.session import (
+    Login,
+    SessionStore,
+    UserSession,
+    login_with_raziel,
+)
 from vars_gridview.server.userdata import UserData
 from vars_gridview.server.userdata_routes import userdata_router
 
@@ -63,7 +70,8 @@ def create_app(
     vector_settings: VectorSettings | None = None,
 ) -> FastAPI:
     config = config or ServerConfig()
-    userdata = userdata or UserData(config.db_path)
+    default_url = normalize_raziel_url(config.raziel_url)
+    userdata = userdata or UserData(config.db_path, legacy_deployment=default_url)
     activity = Activity(userdata)
     sessions = sessions or SessionStore(
         config.session_ttl_seconds, per_user=config.sessions_per_user
@@ -98,33 +106,61 @@ def create_app(
 
     # Session
 
-    def details(username: str, endpoints: list[dict]) -> SessionDetails:
+    def details(session: UserSession) -> SessionDetails:
         return SessionDetails(
-            username=username,
+            username=session.username,
+            raziel_url=session.deployment,
             endpoints=[
                 EndpointInfo(
                     name=e.get("name", ""),
                     url=e.get("url", ""),
                     secret=e.get("secret"),
                 )
-                for e in endpoints
+                for e in session.endpoints
             ],
-            vectors=vectors,
+            # Qdrant indexes the default deployment's boxes only.
+            vectors=vectors if session.deployment == default_url else None,
             detector=detector,
+        )
+
+    def deployment(requested: str | None) -> str:
+        """The Raziel URL to sign in through, if this server allows it."""
+        if not requested or not requested.strip():
+            return default_url
+        try:
+            url = normalize_raziel_url(requested)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        if not config.raziel_any and url not in config.deployments:
+            raise HTTPException(403, f"This server does not sign in to {url}")
+        return url
+
+    @api.get("/sign-in")
+    def sign_in_options() -> SignInOptions:
+        return SignInOptions(
+            default_url=default_url,
+            urls=config.deployments,
+            any_url=config.raziel_any,
         )
 
     @api.post("/session")
     def sign_in(body: LoginRequest, response: Response) -> SessionDetails:
+        url = deployment(body.raziel_url)
         try:
-            endpoints = login(config.raziel_url, body.username, body.password)
+            endpoints = login(url, body.username, body.password)
         except requests.HTTPError as exc:
             status = exc.response.status_code if exc.response is not None else None
             if status in (401, 403):
                 raise HTTPException(401, "Incorrect username or password") from exc
             raise HTTPException(502, f"VARS sign-in failed: {exc}") from exc
         except requests.RequestException as exc:
-            raise HTTPException(502, f"Could not reach VARS: {exc}") from exc
-        session = sessions.create(body.username, endpoints)
+            raise HTTPException(502, f"Could not reach VARS at {url}: {exc}") from exc
+        except (KeyError, TypeError, ValueError) as exc:
+            # Something answered, but not as Raziel does.
+            raise HTTPException(502, f"{url} is not a Raziel server") from exc
+        if not isinstance(endpoints, list):
+            raise HTTPException(502, f"{url} is not a Raziel server")
+        session = sessions.create(body.username, endpoints, url)
         response.set_cookie(
             SESSION_COOKIE,
             session.id,
@@ -132,17 +168,22 @@ def create_app(
             samesite="lax",
             secure=config.secure_cookies,
         )
-        _log.info("%s signed in (%d active sessions)", body.username, len(sessions))
+        _log.info(
+            "%s signed in to %s (%d active sessions)",
+            body.username,
+            url,
+            len(sessions),
+        )
         # Where the browser will go (no keys), for checking CORS and outages.
         _log.info(
             "endpoints: %s",
             ", ".join(f"{e.get('name')}={e.get('url')}" for e in endpoints),
         )
-        return details(session.username, session.endpoints)
+        return details(session)
 
     @api.get("/session")
     def who_am_i(session: Session) -> SessionDetails:
-        return details(session.username, session.endpoints)
+        return details(session)
 
     @api.delete("/session", status_code=204)
     def sign_out(request: Request, response: Response) -> None:
@@ -160,14 +201,16 @@ def create_app(
         until: datetime | None = None,
         limit: Annotated[int, Query(ge=1, le=2000)] = 200,
     ) -> ActivityPage:
-        """Who changed which boxes, newest first, for everyone."""
+        """Who changed which boxes in this deployment, newest first."""
         unknown = sorted(set(action or []) - set(ACTIONS))
         if unknown:
             raise HTTPException(422, f"Unknown action: {', '.join(unknown)}")
-        entries = activity.find(username, action, _utc(since), _utc(until), limit)
+        entries = activity.find(
+            session.deployment, username, action, _utc(since), _utc(until), limit
+        )
         return ActivityPage(
             entries=[ActivityEntry(**asdict(e)) for e in entries],
-            users=activity.users(),
+            users=activity.users(session.deployment),
         )
 
     @api.post("/activity", status_code=204)
@@ -175,7 +218,11 @@ def create_app(
         if body.action not in ACTIONS:
             raise HTTPException(422, f"Unknown action: {body.action}")
         activity.add(
-            session.username, body.action, [str(b) for b in body.boxes], body.detail
+            session.deployment,
+            session.username,
+            body.action,
+            [str(b) for b in body.boxes],
+            body.detail,
         )
 
     @api.get("/health")

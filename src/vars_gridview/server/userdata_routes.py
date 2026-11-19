@@ -1,4 +1,5 @@
-"""Routes for a user's own data: saved and recent queries, preferences."""
+"""Routes for a user's own data: saved and recent queries (per deployment),
+preferences (shared across deployments)."""
 
 from __future__ import annotations
 
@@ -35,7 +36,7 @@ def userdata_router(data: UserData) -> APIRouter:
 
     @api.get("/queries")
     def library(session: Session) -> QueryLibrary:
-        saved, recent = data.queries(session.username)
+        saved, recent = data.queries(session.deployment, session.username)
         return QueryLibrary(
             saved=[_info(q) for q in saved], recent=[_info(q) for q in recent]
         )
@@ -43,31 +44,37 @@ def userdata_router(data: UserData) -> APIRouter:
     @api.post("/queries")
     def save(body: NewQuery, session: Session) -> StoredQueryInfo:
         (query,) = data.save_queries(
-            session.username, [(body.name, body.description, _body(body.body))]
+            session.deployment,
+            session.username,
+            [(body.name, body.description, _body(body.body))],
         )
         return _info(query)
 
     @api.post("/queries/import")
     def import_queries(body: QueryImport, session: Session) -> list[StoredQueryInfo]:
         items = [(q.name, q.description, _body(q.body)) for q in body.queries]
-        return [_info(q) for q in data.save_queries(session.username, items)]
+        return [
+            _info(q)
+            for q in data.save_queries(session.deployment, session.username, items)
+        ]
 
     @api.post("/queries/order", status_code=204)
     def reorder(body: QueryOrder, session: Session) -> None:
-        data.reorder(session.username, body.ids)
+        data.reorder(session.deployment, session.username, body.ids)
 
     @api.post("/queries/runs")
     def ran(body: QueryBody, session: Session) -> StoredQueryInfo:
-        return _info(data.record_run(session.username, _body(body)))
+        return _info(data.record_run(session.deployment, session.username, _body(body)))
 
     @api.delete("/queries/recent", status_code=204)
     def clear_recent(session: Session) -> None:
-        data.clear_recent(session.username)
+        data.clear_recent(session.deployment, session.username)
 
     @api.patch("/queries/{qid}")
     def update(qid: str, body: QueryPatch, session: Session) -> StoredQueryInfo:
         try:
             query = data.update_query(
+                session.deployment,
                 session.username,
                 qid,
                 name=body.name,
@@ -81,7 +88,7 @@ def userdata_router(data: UserData) -> APIRouter:
     @api.delete("/queries/{qid}", status_code=204)
     def delete(qid: str, session: Session) -> None:
         try:
-            data.delete_query(session.username, qid)
+            data.delete_query(session.deployment, session.username, qid)
         except QueryNotFound as exc:
             raise HTTPException(404, "No such query") from exc
 

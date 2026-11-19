@@ -3,7 +3,8 @@
 Undo history lives per session and is gone on sign-out; this log stays, so
 a reviewer can open "what Susan verified this week" as boxes, and a curator
 can say what was done to a training set. Entries name boxes by association
-UUID; a box deleted since can't be opened, but the entry remains.
+UUID; a box deleted since can't be opened, but the entry remains. Entries
+belong to the VARS deployment (Raziel URL) the boxes are in.
 """
 
 from __future__ import annotations
@@ -17,14 +18,20 @@ from vars_gridview.server.userdata import UserData
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS activity (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
+    deployment TEXT NOT NULL DEFAULT '',
     at TEXT NOT NULL,
     username TEXT NOT NULL,
     action TEXT NOT NULL,
     detail TEXT NOT NULL DEFAULT '',
     boxes TEXT NOT NULL
 );
-CREATE INDEX IF NOT EXISTS activity_user ON activity (username, at);
-CREATE INDEX IF NOT EXISTS activity_at ON activity (at);
+"""
+_INDEXES = """
+DROP INDEX IF EXISTS activity_user;
+DROP INDEX IF EXISTS activity_at;
+CREATE INDEX IF NOT EXISTS activity_deployment_user
+    ON activity (deployment, username, at);
+CREATE INDEX IF NOT EXISTS activity_deployment_at ON activity (deployment, at);
 """
 
 # What an entry did. Undo and redo name the action they reversed in detail.
@@ -62,9 +69,16 @@ class Activity:
     def __init__(self, data: UserData) -> None:
         self._data = data
         data.add_schema(_SCHEMA)
+        data.add_deployment("activity")
+        data.add_schema(_INDEXES)
 
     def add(
-        self, username: str, action: str, boxes: list[str], detail: str = ""
+        self,
+        deployment: str,
+        username: str,
+        action: str,
+        boxes: list[str],
+        detail: str = "",
     ) -> None:
         if not boxes:
             return
@@ -72,13 +86,14 @@ class Activity:
         unique = list(dict.fromkeys(boxes))
         with self._data.transaction() as db:
             db.execute(
-                "INSERT INTO activity (at, username, action, detail, boxes)"
-                " VALUES (?, ?, ?, ?, ?)",
-                (at, username, action, detail, json.dumps(unique)),
+                "INSERT INTO activity (deployment, at, username, action, detail,"
+                " boxes) VALUES (?, ?, ?, ?, ?, ?)",
+                (deployment, at, username, action, detail, json.dumps(unique)),
             )
 
     def find(
         self,
+        deployment: str,
         username: str | None = None,
         actions: list[str] | None = None,
         since: str | None = None,
@@ -86,7 +101,7 @@ class Activity:
         limit: int = 200,
     ) -> list[Entry]:
         """Newest first."""
-        where, args = [], []
+        where, args = ["deployment = ?"], [deployment]
         if username:
             where.append("username = ?")
             args.append(username)
@@ -99,9 +114,7 @@ class Activity:
         if until:
             where.append("at < ?")
             args.append(until)
-        sql = "SELECT * FROM activity"
-        if where:
-            sql += " WHERE " + " AND ".join(where)
+        sql = "SELECT * FROM activity WHERE " + " AND ".join(where)
         sql += " ORDER BY at DESC, id DESC LIMIT ?"
         with self._data.transaction() as db:
             rows = db.execute(sql, [*args, limit]).fetchall()
@@ -117,9 +130,11 @@ class Activity:
             for r in rows
         ]
 
-    def users(self) -> list[str]:
+    def users(self, deployment: str) -> list[str]:
         with self._data.transaction() as db:
             rows = db.execute(
-                "SELECT DISTINCT username FROM activity ORDER BY username"
+                "SELECT DISTINCT username FROM activity WHERE deployment = ?"
+                " ORDER BY username",
+                (deployment,),
             ).fetchall()
         return [r["username"] for r in rows]

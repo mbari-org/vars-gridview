@@ -12,7 +12,9 @@ from base64 import b64encode
 import requests
 
 
-def authenticate(url: str, username: str, password: str) -> list[dict]:
+def authenticate(
+    url: str, username: str, password: str, timeout: float | None = None
+) -> list[dict]:
     """Authenticate with Raziel and return the endpoint list.
 
     Performs a two-step exchange:
@@ -24,6 +26,7 @@ def authenticate(url: str, username: str, password: str) -> list[dict]:
         url: Base URL of the Raziel server (no trailing slash).
         username: VARS account username.
         password: VARS account password.
+        timeout: Seconds to wait for each request; ``None`` waits forever.
 
     Returns:
         List of endpoint descriptor dicts, each containing at minimum
@@ -35,13 +38,17 @@ def authenticate(url: str, username: str, password: str) -> list[dict]:
     credentials = b64encode(f"{username}:{password}".encode()).decode()
     auth_header = f"Basic {credentials}"
 
-    res = requests.post(f"{url}/auth", headers={"Authorization": auth_header})
+    res = requests.post(
+        f"{url}/auth", headers={"Authorization": auth_header}, timeout=timeout
+    )
     res.raise_for_status()
 
     token: str = res.json()["accessToken"]
 
     endpoints_res = requests.get(
-        f"{url}/endpoints", headers={"Authorization": f"Bearer {token}"}
+        f"{url}/endpoints",
+        headers={"Authorization": f"Bearer {token}"},
+        timeout=timeout,
     )
     endpoints_res.raise_for_status()
     return endpoints_res.json()

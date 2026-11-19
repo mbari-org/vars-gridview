@@ -3,7 +3,7 @@ import { shallowRef } from "vue";
 import { api } from "@/api/client";
 import type { PickSource } from "@/lib/filters";
 
-// Knowledge-base lists, fetched once per page load on first use.
+// Knowledge-base lists, fetched once per session on first use.
 export const useReference = defineStore("reference", () => {
   const lists = {
     concepts: shallowRef<string[] | null>(null),
@@ -22,18 +22,26 @@ export const useReference = defineStore("reference", () => {
   function ensure(name: PickSource | "parts"): Promise<string[]> {
     const current = lists[name].value;
     if (current) return Promise.resolve(current);
-    let promise = pending.get(name);
-    if (!promise) {
-      promise = loaders[name]()
-        .then((items) => {
-          lists[name].value = items;
-          return items;
-        })
-        .finally(() => pending.delete(name));
-      pending.set(name, promise);
-    }
+    const waiting = pending.get(name);
+    if (waiting) return waiting;
+    // A reply after reset() belongs to the old session; drop it.
+    const promise: Promise<string[]> = loaders[name]()
+      .then((items) => {
+        if (pending.get(name) === promise) lists[name].value = items;
+        return items;
+      })
+      .finally(() => {
+        if (pending.get(name) === promise) pending.delete(name);
+      });
+    pending.set(name, promise);
     return promise;
   }
 
-  return { ...lists, ensure };
+  /** Forget the lists: the next session may be another deployment's. */
+  function reset() {
+    for (const list of Object.values(lists)) list.value = null;
+    pending.clear();
+  }
+
+  return { ...lists, ensure, reset };
 });

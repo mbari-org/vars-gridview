@@ -22,8 +22,9 @@ export { describeVector } from "@/lib/querydoc";
 export const useQuery = defineStore("query", () => {
   const results = useResults();
   const session = useSession();
-  // Per user, so people sharing a workstation don't see each other's queries.
-  const key = (name: string) => `${session.username}:${name}`;
+  // Per user and deployment: people sharing a workstation don't see each
+  // other's queries, and one deployment's concepts don't leak into another.
+  const key = (name: string) => `${session.owner}:${name}`;
   const filters = ref<QueryFilter[]>([]);
   const vector = ref<VectorClause | null>(null);
   /** A list of boxes opened from a file: its order and per-box notes. */
@@ -33,7 +34,7 @@ export const useQuery = defineStore("query", () => {
   const origin = ref<string | null>(null);
 
   watch(
-    () => session.username,
+    () => session.owner,
     () => {
       filters.value = load(key("filters"), []);
       pageSize.value = load(key("pageSize"), 2000);

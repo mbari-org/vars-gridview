@@ -248,3 +248,123 @@ def test_detector_settings_from_the_environment(tmp_path) -> None:
     assert config.detector_name == "mbari-1m"
     assert config.detector_input_size == 1024
     assert ServerConfig.from_env({}).detector_path is None
+
+
+def _recording_login(seen: list[str]):
+    def login(url: str, username: str, password: str) -> list[dict]:
+        seen.append(url)
+        return _login(url, username, password)
+
+    return login
+
+
+def test_sign_in_through_another_deployment() -> None:
+    seen: list[str] = []
+    config = ServerConfig(
+        db_path=None,
+        raziel_url="https://m3.example.org/config/",
+        raziel_urls=("https://vars.example.edu/config",),
+        qdrant_url="http://qdrant:6333",
+    )
+    client = TestClient(create_app(config, login=_recording_login(seen)))
+
+    options = client.get("/api/sign-in").json()
+    there = client.post(
+        "/api/session",
+        json={
+            "username": "kevin",
+            "password": "right",
+            "raziel_url": " HTTPS://Vars.Example.edu/config/ ",
+        },
+        headers=HEADERS,
+    ).json()
+    home = _sign_in(TestClient(client.app))
+
+    assert options == {
+        "default_url": "https://m3.example.org/config",
+        "urls": ["https://m3.example.org/config", "https://vars.example.edu/config"],
+        "any_url": True,
+    }
+    assert seen == ["https://vars.example.edu/config", "https://m3.example.org/config"]
+    assert there["raziel_url"] == "https://vars.example.edu/config"
+    # Qdrant indexes the default deployment only.
+    assert there["vectors"] is None
+    assert home["raziel_url"] == "https://m3.example.org/config"
+    assert home["vectors"]["qdrant_url"] == "http://qdrant:6333"
+
+
+def test_sign_in_rejects_bad_or_unlisted_deployments() -> None:
+    seen: list[str] = []
+    config = ServerConfig(
+        db_path=None, qdrant_url="", raziel_any=False, raziel_urls=("https://b/c",)
+    )
+    client = TestClient(create_app(config, login=_recording_login(seen)))
+
+    def sign_in(url: str) -> int:
+        body = {"username": "kevin", "password": "right", "raziel_url": url}
+        return client.post("/api/session", json=body, headers=HEADERS).status_code
+
+    assert sign_in("file:///etc/passwd") == 422
+    assert sign_in("https://elsewhere/config") == 403
+    assert sign_in("https://b/c/") == 200
+    assert seen == ["https://b/c"]
+
+
+def test_sign_in_reports_a_url_that_is_not_raziel() -> None:
+    def not_raziel(url: str, username: str, password: str) -> list[dict]:
+        raise KeyError("accessToken")
+
+    client = TestClient(
+        create_app(ServerConfig(db_path=None, qdrant_url=""), login=not_raziel)
+    )
+    response = client.post(
+        "/api/session",
+        json={"username": "k", "password": "p", "raziel_url": "https://x/y"},
+        headers=HEADERS,
+    )
+
+    assert response.status_code == 502
+    assert "not a Raziel server" in response.json()["detail"]
+
+
+def test_saved_queries_and_activity_follow_the_deployment() -> None:
+    config = ServerConfig(db_path=None, qdrant_url="")
+    app = create_app(config, login=_login)
+
+    def client_for(url: str | None) -> TestClient:
+        client = TestClient(app)
+        body = {"username": "kevin", "password": "right", "raziel_url": url}
+        assert client.post("/api/session", json=body, headers=HEADERS).is_success
+        return client
+
+    home, away = client_for(None), client_for("https://vars.example.edu/config")
+    home.post("/api/me/queries", json={"name": "Mine", "body": {}}, headers=HEADERS)
+    home.patch("/api/me/prefs", json={"values": {"neighbors": 9}}, headers=HEADERS)
+    home.post(
+        "/api/activity",
+        json={"action": "verify", "boxes": [BOX_A]},
+        headers=HEADERS,
+    )
+
+    assert away.get("/api/me/queries").json()["saved"] == []
+    assert away.get("/api/activity").json()["entries"] == []
+    assert away.get("/api/me/prefs").json() == {"neighbors": 9}
+    assert [q["name"] for q in home.get("/api/me/queries").json()["saved"]] == ["Mine"]
+
+
+def test_deployment_settings_from_the_environment() -> None:
+    config = ServerConfig.from_env(
+        {
+            "GRIDVIEW_RAZIEL_URL": "https://a/config/",
+            "GRIDVIEW_RAZIEL_URLS": "https://b/config, https://c/config/",
+            "GRIDVIEW_RAZIEL_ANY": "false",
+        }
+    )
+
+    assert config.deployments == [
+        "https://a/config",
+        "https://b/config",
+        "https://c/config",
+    ]
+    assert config.raziel_any is False
+    assert ServerConfig.from_env({}).raziel_any is True

@@ -14,6 +14,17 @@ from pydantic import BaseModel, Field
 class LoginRequest(BaseModel):
     username: str = Field(min_length=1)
     password: str = Field(min_length=1)
+    # Which VARS deployment; the server's default when left out.
+    raziel_url: str | None = Field(default=None, max_length=2000)
+
+
+class SignInOptions(BaseModel):
+    """What the sign-in page offers: VARS deployments by Raziel URL."""
+
+    default_url: str
+    urls: list[str]
+    # Whether a URL not listed is accepted.
+    any_url: bool
 
 
 class Box(BaseModel):
@@ -182,6 +193,7 @@ class DetectorInfo(BaseModel):
 
 class SessionDetails(BaseModel):
     username: str
+    raziel_url: str
     endpoints: list[EndpointInfo]
     vectors: VectorSettings | None = None
     detector: DetectorInfo | None = None
@@ -213,6 +225,7 @@ __all__ = [
     "QueryPatch",
     "QueryRequest",
     "SessionDetails",
+    "SignInOptions",
     "StoredQueryInfo",
     "VectorDoc",
     "VectorQuery",

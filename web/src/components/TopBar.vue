@@ -8,7 +8,7 @@ import { MOD } from "@/lib/keys";
 import { type DanglingPolicy, useEdits } from "@/stores/edits";
 import { useQuery } from "@/stores/query";
 import { useResults } from "@/stores/results";
-import { useSession } from "@/stores/session";
+import { deploymentName, useSession } from "@/stores/session";
 import { useView } from "@/stores/view";
 
 const session = useSession();
@@ -164,13 +164,20 @@ onBeforeUnmount(() => document.removeEventListener("mousedown", closeOutside));
       </button>
       </template>
       <div ref="menu" class="account">
-        <button class="btn ghost user" :class="{ on: menuOpen }" @click="menuOpen = !menuOpen">
+        <button
+          class="btn ghost user"
+          :class="{ on: menuOpen }"
+          :title="`${session.username} on VARS at ${deploymentName(session.razielUrl)}`"
+          @click="menuOpen = !menuOpen"
+        >
           <Icon :name="narrow ? 'more' : 'user'" :size="15" /> <template v-if="!narrow">{{ session.username }}</template>
         </button>
         <Transition name="pop">
           <div v-if="menuOpen" class="menu" role="menu">
+            <span class="eyebrow">Signed in as {{ session.username }}</span>
+            <span class="where faint" :title="session.razielUrl">VARS at {{ deploymentName(session.razielUrl) }}</span>
+            <hr />
             <template v-if="narrow">
-              <span class="eyebrow">Signed in as {{ session.username }}</span>
               <label class="size wide">
                 <Icon name="image" :size="14" class="faint" />
                 <input v-model.number="view.tileSize" type="range" min="60" max="400" step="10" aria-label="Tile size" />
@@ -218,6 +225,12 @@ onBeforeUnmount(() => document.removeEventListener("mousedown", closeOutside));
 </template>
 
 <style scoped>
+.where {
+  overflow: hidden;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .topbar {
   display: flex;
   align-items: center;

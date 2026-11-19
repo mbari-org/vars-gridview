@@ -1,5 +1,5 @@
 import { defineStore } from "pinia";
-import { ref } from "vue";
+import { computed, ref } from "vue";
 import { api, ApiError, onUnauthorized, type DetectorInfo, type SessionDetails } from "@/api/client";
 import { setConnection } from "@/backend/connection";
 
@@ -7,18 +7,36 @@ import { setConnection } from "@/backend/connection";
 const detectorInfo = ref<DetectorInfo | null>(null);
 
 /** Connect to the M3 services the server listed for this user. */
-function use(details: SessionDetails): string {
+function connect(details: SessionDetails): void {
   setConnection(details.endpoints, details.vectors, details.username, (action, boxes, detail) =>
     api.recordActivity(action, boxes, detail),
   );
   detectorInfo.value = details.detector ?? null;
-  return details.username;
+}
+
+/** "m3.shore.mbari.org" from a Raziel URL, for showing which VARS. */
+export function deploymentName(url: string): string {
+  try {
+    return new URL(url).host;
+  } catch {
+    return url;
+  }
 }
 
 export const useSession = defineStore("session", () => {
   const status = ref<"checking" | "signed-out" | "signed-in">("checking");
   const username = ref("");
+  /** The Raziel URL signed in through: which VARS deployment. */
+  const razielUrl = ref("");
   const expired = ref(false);
+  /** Whose browser-kept state this is: a person on one deployment. */
+  const owner = computed(() => (username.value ? `${username.value}@${razielUrl.value}` : ""));
+
+  function use(details: SessionDetails) {
+    connect(details);
+    razielUrl.value = details.raziel_url;
+    username.value = details.username;
+  }
 
   onUnauthorized(() => {
     if (status.value === "signed-in") expired.value = true;
@@ -28,7 +46,7 @@ export const useSession = defineStore("session", () => {
 
   async function check() {
     try {
-      username.value = use(await api.session());
+      use(await api.session());
       status.value = "signed-in";
     } catch (error) {
       if (!(error instanceof ApiError) || error.status !== 401) throw error;
@@ -36,8 +54,8 @@ export const useSession = defineStore("session", () => {
     }
   }
 
-  async function signIn(user: string, password: string) {
-    username.value = use(await api.signIn(user, password));
+  async function signIn(user: string, password: string, url?: string) {
+    use(await api.signIn(user, password, url));
     expired.value = false;
     status.value = "signed-in";
   }
@@ -48,5 +66,5 @@ export const useSession = defineStore("session", () => {
     status.value = "signed-out";
   }
 
-  return { status, username, expired, detector: detectorInfo, check, signIn, signOut };
+  return { status, username, razielUrl, owner, expired, detector: detectorInfo, check, signIn, signOut };
 });

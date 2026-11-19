@@ -51,7 +51,7 @@ export const useLibrary = defineStore("library", () => {
   }
 
   watch(
-    () => [session.status, session.username] as const,
+    () => [session.status, session.owner] as const,
     ([status]) => {
       saved.value = [];
       recent.value = [];

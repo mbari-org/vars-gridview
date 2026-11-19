@@ -23,9 +23,19 @@ export interface DetectorInfo {
 /** Who is signed in, and the M3 services (with keys) Raziel lists for them. */
 export interface SessionDetails {
   username: string;
+  /** The Raziel URL signed in through: which VARS deployment. */
+  raziel_url: string;
   endpoints: Endpoint[];
   vectors: VectorConfig | null;
   detector?: DetectorInfo | null;
+}
+
+export interface SignInOptions {
+  default_url: string;
+  /** Offered at sign-in, the default first. */
+  urls: string[];
+  /** Whether a URL not listed is accepted. */
+  any_url: boolean;
 }
 
 export class ApiError extends Error {
@@ -111,8 +121,10 @@ function wrapAll<T extends Record<string, (...args: never[]) => Promise<unknown>
 
 export const api = {
   session: () => request<SessionDetails>("GET", "/session"),
-  signIn: (username: string, password: string) =>
-    request<SessionDetails>("POST", "/session", { username, password }),
+  /** VARS deployments (Raziel URLs) this server signs in to. */
+  signInOptions: () => request<SignInOptions>("GET", "/sign-in"),
+  signIn: (username: string, password: string, razielUrl?: string) =>
+    request<SessionDetails>("POST", "/session", { username, password, raziel_url: razielUrl || null }),
   signOut: () => request<void>("DELETE", "/session"),
 
   activity: (filter: { username?: string; action?: string[]; since?: string; limit?: number }) => {
