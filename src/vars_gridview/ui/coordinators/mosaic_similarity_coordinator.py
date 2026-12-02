@@ -95,6 +95,11 @@ class MosaicSimilarityCoordinator(QtCore.QObject):
         # model live in another space and are never ranked against them.
         self._space_getter = space_getter or (lambda: None)
         self._request = 0
+        # Ranks the whole result when the query has more pages (see
+        # GlobalSimilarityCoordinator.try_start); returns False to rank here.
+        self.global_sort: (
+            Callable[[np.ndarray, str, bool, dict[str, np.ndarray]], bool] | None
+        ) = None
 
     def _usable(self, rect_widget: RectWidget, space: str | None) -> bool:
         """The tile has an embedding of its current box, from the current model."""
@@ -164,6 +169,19 @@ class MosaicSimilarityCoordinator(QtCore.QObject):
             rw._embedding if self._usable(rw, space) else None for rw in rect_widgets
         ]
         query = clicked_rect._embedding if query is None else query
+        if self.global_sort is not None:
+            local = {
+                str(rw.association_uuid).lower(): e
+                for rw, e in zip(rect_widgets, embeddings, strict=True)
+                if e is not None
+            }
+            if self.global_sort(
+                np.asarray(query, np.float32),
+                clicked_rect.text_label,
+                same_class_only,
+                local,
+            ):
+                return  # ranking every page; the results reload ranked
         labels = [rw.text_label for rw in rect_widgets]
         order, missing = rank_by_similarity(
             query, embeddings, labels, clicked_rect.text_label, same_class_only

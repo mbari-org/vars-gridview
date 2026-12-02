@@ -207,6 +207,82 @@ def fetch_page(client: QueryClient, request: QueryRequest, split: SplitPlan) -> 
     return _in_key_order(texts, page, empty)
 
 
+def fetch_all(
+    client: QueryClient,
+    request: QueryRequest,
+    select: list[str],
+    max_rows: int | None = None,
+    known_total: int | None = None,
+) -> tuple[list[str], list[list[str]]]:
+    """Every row of *request*'s result (its limit and offset are ignored), with
+    the row key columns plus *select*, in result order (time, then UUIDs).
+
+    Used to rank the whole result of a query, not only the page on screen.
+    Long ``in`` lists are split as for :func:`plan`. With *known_total* (the
+    query's row count, already counted for paging) nothing is counted again:
+    each Annosaurus request costs ~4 s however small, and a download's limit
+    only has to be at least its rows.
+
+    Raises:
+        ValueError: If the result has more than *max_rows* rows (default
+            :data:`MAX_RESOLVED_ROWS`).
+        Exception: Any network error.
+    """
+    columns = list(dict.fromkeys([*KEY_COLUMNS, *select]))
+    wheres = split_where(request.where or [])
+    if known_total is not None:
+        counts = [known_total] * len(wheres)  # upper bounds; total is exact
+        total = known_total
+    else:
+        counts = _parallel(
+            lambda w: _count(client, QueryRequest(select=columns, where=w, offset=0)),
+            wheres,
+        )
+        total = sum(counts)
+    limit = MAX_RESOLVED_ROWS if max_rows is None else max_rows
+    if total > limit:
+        raise ValueError(f"{total:,} rows is more than {limit:,} to rank at once")
+    texts = _parallel(
+        lambda p: _download(
+            client,
+            QueryRequest(
+                select=columns,
+                where=p[0],
+                order_by=request.order_by,
+                limit=p[1],
+                offset=0,
+            ),
+        ),
+        [(w, n) for w, n in zip(wheres, counts, strict=True) if n],
+    )
+    a, i = columns.index(ASSOCIATION), columns.index(IMAGE_REFERENCE)
+    rows: list[list[str]] = []
+    seen: set[RowKey] = set()
+    for text in texts:
+        header, body = parse_tsv(text)
+        col = [header.index(name) for name in columns]
+        for row in body:
+            if len(row) < len(header):
+                continue
+            values = [row[k] for k in col]
+            if (values[a], values[i]) not in seen:
+                seen.add((values[a], values[i]))
+                rows.append(values)
+    t = columns.index(TIMESTAMP)
+    rows.sort(key=lambda r: (r[t], r[a], r[i]))
+    return columns, rows
+
+
+def ranked_plan(where: list[QueryConstraint], keys: list[RowKey]) -> SplitPlan:
+    """A plan that pages through the rows *keys* in the given order -- e.g.
+    the whole result of a query ranked by similarity -- under the query's
+    *where*, so paging the same query reuses it (see :func:`fetch_page`).
+    Rows are fetched by their association UUIDs, so the query's long ``in``
+    lists aren't needed for that; its other constraints are kept."""
+    others = [c for c in where if c.in_ is None]
+    return SplitPlan(where=list(where), total=len(keys), others=others, keys=list(keys))
+
+
 def _in_key_order(texts: list[str], page: list[RowKey], empty: str) -> str:
     """Join the pieces' rows in *page* order, dropping rows not on the page."""
     header = texts[0].split("\n", 1)[0]
@@ -233,7 +309,9 @@ def join_tsv(texts: list[str]) -> str:
 __all__ = [
     "MAX_RESOLVED_ROWS",
     "SplitPlan",
+    "fetch_all",
     "fetch_page",
     "join_tsv",
     "plan",
+    "ranked_plan",
 ]

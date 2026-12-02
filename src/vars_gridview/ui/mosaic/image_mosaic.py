@@ -33,6 +33,7 @@ from vars_gridview.ui.coordinators.mosaic_embedding_coordinator import (
 from vars_gridview.ui.coordinators.mosaic_load_coordinator import MosaicLoadCoordinator
 from vars_gridview.ui.coordinators.mosaic_roi_loading_coordinator import (
     MosaicRoiLoadingCoordinator,
+    _alive,
 )
 from vars_gridview.ui.coordinators.mosaic_rubber_band import MosaicRubberBandSelector
 from vars_gridview.ui.coordinators.mosaic_selection_coordinator import (
@@ -292,6 +293,11 @@ class ImageMosaic(QtCore.QObject):
         # this changes, not each time the service connection is re-made.
         self._embedding_space: str | None = None
         self._results_generation = 0  # bumped per populate()
+        # What each group of tiles was built from (see _group_signatures), so a
+        # ranked reload of the same query can keep tiles whose rows are
+        # unchanged: group key -> signature, association UUID -> group key.
+        self._group_signatures: dict[tuple, frozenset] = {}
+        self._tile_group_key: dict[str, tuple] = {}
         self._all_rois_loaded = False
         self._vector_store = None
         self._vector_store_config: tuple[str, str] | None = None
@@ -399,6 +405,7 @@ class ImageMosaic(QtCore.QObject):
         query_rows: list[list[str]],
         *,
         cancel_event: Event,
+        reuse_tiles: bool = False,
     ) -> None:
         """Populate the mosaic from raw VARS query output.
 
@@ -406,11 +413,21 @@ class ImageMosaic(QtCore.QObject):
         metadata from M3, and creates a :class:`~vars_gridview.ui.mosaic.rect_widget.RectWidget`
         for every bounding-box association found.
 
+        With *reuse_tiles* (another page of the same query, e.g. a Find
+        similar ranking), tiles already on screen whose rows came back
+        unchanged are kept -- with their loaded images and embeddings -- and
+        only the rest are built: on 40,000-tile pages building and loading
+        tiles is most of the wait. A tile is kept only if every row of its
+        image's group (its own box and the query's other boxes drawn with it)
+        is identical to what it was built from; any change made since (label,
+        box, verifier, a box added or gone) rebuilds that group's tiles.
+
         Args:
             query_headers: Column names as returned by the query endpoint.
             query_rows: One inner list per result row.
             cancel_event: Shared cancellation token checked cooperatively at each
                 build stage; also passed on to ROI image loading.
+            reuse_tiles: Keep unchanged tiles of the page on screen.
         """
         # Clear existing widgets
         self._results_generation += 1
@@ -418,27 +435,99 @@ class ImageMosaic(QtCore.QObject):
         self._roi_loading.cancel_pending()
         self._selection.reset()
         old_widgets = list(self._rect_widgets)
+        old_signatures = self._group_signatures if reuse_tiles else {}
+        old_group_of = self._tile_group_key if reuse_tiles else {}
+        self._group_signatures, self._tile_group_key = {}, {}
         self._rect_widgets.clear()
         self._visible_widgets = []
-        self._mosaic_view.dispose(old_widgets)
+        if not old_signatures:
+            self._mosaic_view.dispose(old_widgets)
+            old_widgets = []
 
+        kept: list[RectWidget] = []
         try:
             # Parse rows and build localization store off the UI thread.
             rows = self._prepare_localization_data(
                 query_headers, query_rows, cancel_event=cancel_event
             )
+            signatures = self._group_signatures_for(query_headers, query_rows)
+            rebuild: set[tuple] | None = None
+            if old_widgets:
+                same = {
+                    k for k, sig in signatures.items() if old_signatures.get(k) == sig
+                }
+                kept = [
+                    rw
+                    for rw in old_widgets
+                    if _alive(rw)
+                    and old_group_of.get(str(rw.association_uuid).lower()) in same
+                ]
+                kept_ids = {id(rw) for rw in kept}
+                self._mosaic_view.dispose(
+                    [rw for rw in old_widgets if id(rw) not in kept_ids]
+                )
+                old_widgets = []
+                rebuild = set(signatures) - same
+                LOGGER.info(
+                    f"Reusing {len(kept):,} loaded tiles; building "
+                    f"{sum(len(self.association_groups[k]) for k in rebuild):,}"
+                )
 
             # Fetch video sequence data for the given groups
             self._fetch_video_sequence_data(cancel_event=cancel_event)
 
-            # Derive and map proxy image metadata
+            # Derive and map proxy image metadata (only for tiles to build)
+            if rebuild is not None:
+                moments = {k[0] for k in rebuild}
+                rows = [r for r in rows if r.imaged_moment_uuid in moments]
             self._map_proxy_data(rows, cancel_event=cancel_event)
 
             # Create the ROI widgets
-            self._create_rois(cancel_event=cancel_event)
+            self._create_rois(cancel_event=cancel_event, only_groups=rebuild, kept=kept)
         except Cancelled:
             LOGGER.info("Image mosaic loading cancelled by user")
+            self._dispose_unplaced(old_widgets + kept)
             return
+        except Exception:
+            self._dispose_unplaced(old_widgets + kept)
+            raise
+        self._group_signatures = signatures
+        self._tile_group_key = {
+            str(association.uuid).lower(): key
+            for key, group in self.association_groups.items()
+            for association in group
+        }
+
+    def _dispose_unplaced(self, rect_widgets: list[RectWidget]) -> None:
+        """Delete tiles held back for reuse that didn't make it into the grid."""
+        placed = {id(rw) for rw in self._rect_widgets}
+        self._mosaic_view.dispose([rw for rw in rect_widgets if id(rw) not in placed])
+
+    def _group_signatures_for(
+        self, query_headers: list[str], query_rows: list[list[str]]
+    ) -> dict[tuple, frozenset]:
+        """For each tile group of the current store (one image's boxes), the
+        exact rows it is built from: same signature = nothing changed."""
+        try:
+            a = query_headers.index("association_uuid")
+        except ValueError:
+            return {}  # can't tell rows apart: nothing is reused
+        by_association: dict[str, list[tuple]] = {}
+        for row in query_rows:
+            if len(row) > a:
+                by_association.setdefault(row[a].lower(), []).append(tuple(row))
+        return {
+            key: frozenset(
+                (
+                    str(association.uuid).lower(),
+                    tuple(
+                        sorted(by_association.get(str(association.uuid).lower(), []))
+                    ),
+                )
+                for association in group
+            )
+            for key, group in self.association_groups.items()
+        }
 
     def _prepare_localization_data(
         self,
@@ -527,7 +616,21 @@ class ImageMosaic(QtCore.QObject):
         self.store.moment_proxy_data = proxy_data
         self.store.moment_timestamps = timestamps
 
-    def _create_rois(self, *, cancel_event: Event) -> None:
+    def _create_rois(
+        self,
+        *,
+        cancel_event: Event,
+        only_groups: set[tuple] | None = None,
+        kept: list[RectWidget] | None = None,
+    ) -> None:
+        """Build tiles for every group, or only *only_groups* next to the
+        *kept* tiles of a reused page (see :meth:`populate`)."""
+        kept = kept or []
+        groups = (
+            self.association_groups
+            if only_groups is None
+            else {k: v for k, v in self.association_groups.items() if k in only_groups}
+        )
         if self._annosaurus_client is None or self._roi_service is None:
             raise RuntimeError(
                 "ImageMosaic is missing Annosaurus/ROI services; call configure_services() after login"
@@ -541,7 +644,7 @@ class ImageMosaic(QtCore.QObject):
             worker_factory=lambda cancel_event, progress_callback: (
                 self._roi_loader.create_widget_specs(
                     annosaurus_client=self._annosaurus_client,
-                    association_groups=self.association_groups,
+                    association_groups=groups,
                     moment_video_data=self.moment_video_data,
                     moment_proxy_data=self.moment_proxy_data,
                     moment_timestamps=self.moment_timestamps,
@@ -558,15 +661,27 @@ class ImageMosaic(QtCore.QObject):
             load_result
         )
 
-        self._rect_widgets = rect_widgets
-        self.n_images = load_result.n_images
-        self.n_localizations = load_result.n_localizations
-        self._begin_build_stage("roi_images", maximum=len(self._rect_widgets))
-        self._roi_loading.start_loading(
-            rect_widgets=self._rect_widgets,
-            on_complete=self._on_all_roi_loaded,
-            cancel_event=cancel_event,
-        )
+        self._rect_widgets = kept + rect_widgets
+        group_of = {
+            association.uuid: key
+            for key, group in self.association_groups.items()
+            for association in group
+        }
+        kept_groups = {group_of.get(rw.association_uuid) for rw in kept}
+        self.n_images = load_result.n_images + len(kept_groups)
+        self.n_localizations = load_result.n_localizations + len(kept)
+        # Kept tiles keep their images; any still loading are loaded again.
+        to_load = rect_widgets + [rw for rw in kept if not rw.roi_loaded]
+        self._begin_build_stage("roi_images", maximum=len(to_load))
+        if to_load:
+            self._roi_loading.start_loading(
+                rect_widgets=to_load,
+                on_complete=self._on_all_roi_loaded,
+                cancel_event=cancel_event,
+            )
+        else:
+            self.mosaic_stage_progress.emit("roi_images", 0, 0)
+            self._on_all_roi_loaded()
         # Stored embeddings need no images: fetch them while tiles load.
         self.fetch_stored_embeddings()
 
@@ -690,6 +805,34 @@ class ImageMosaic(QtCore.QObject):
                 rect_widget.invalidate_embedding_cache()
         self._embedding_space = name
         self._embedding_generation += 1
+
+    def set_global_similarity_sort(self, global_sort) -> None:
+        """Let Find similar rank every page of the query (see
+        :class:`~vars_gridview.ui.coordinators.global_similarity_coordinator.GlobalSimilarityCoordinator`)."""
+        self._similarity.global_sort = global_sort
+
+    def stored_vector_source(self):
+        """``(vector store, model name)`` for the VARS vector database, or
+        ``None`` when it isn't turned on / configured."""
+        settings = self._settings
+        if not settings.vector_db_enabled.value:
+            return None
+        name = settings.embedding_model_name.value.strip()
+        url = settings.vector_db_url.value.strip()
+        collection = settings.vector_db_collection.value.strip()
+        if not (name and url and collection):
+            return None
+        if self._embedding_space is not None and name != self._embedding_space:
+            return None  # the tiles hold another model's vectors
+        return self._vector_store_for(url, collection), name
+
+    def order_by_association(self, rank: dict[str, int]) -> None:
+        """Put the tiles in the order of *rank* (lower-case association UUID
+        -> position); tiles not in it go last, in their current order."""
+        end = len(rank)
+        self._rect_widgets.sort(
+            key=lambda rw: rank.get(str(rw.association_uuid).lower(), end)
+        )
 
     def _vector_store_for(self, url: str, collection: str):
         from vars_gridview.lib.vision.vector_store import VarsVectorStore

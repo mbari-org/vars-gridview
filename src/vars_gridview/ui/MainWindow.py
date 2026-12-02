@@ -40,6 +40,9 @@ from vars_gridview.ui.coordinators.dirty_association_save_coordinator import (
 from vars_gridview.ui.coordinators.embedding_lifecycle_coordinator import (
     EmbeddingLifecycleCoordinator,
 )
+from vars_gridview.ui.coordinators.global_similarity_coordinator import (
+    GlobalSimilarityCoordinator,
+)
 from vars_gridview.ui.coordinators.knowledge_base_ui_coordinator import (
     KnowledgeBaseUiCoordinator,
 )
@@ -271,6 +274,16 @@ class MainWindow(QtWidgets.QMainWindow):
             self._on_selection_changed
         )
         self.image_mosaic.rect_widgets_removed.connect(self._on_rect_widgets_removed)
+        # Find similar on a multi-page query ranks every page, not just this one.
+        self._global_similarity = GlobalSimilarityCoordinator(
+            parent=self,
+            query_controller=self._query_controller,
+            vector_source_getter=self.image_mosaic.stored_vector_source,
+            show_ranked=self._show_ranked_pages,
+            status_callback=lambda text: self._update_status_info({"Status": text}),
+            failed_callback=self._on_global_similarity_failed,
+        )
+        self.image_mosaic.set_global_similarity_sort(self._global_similarity.try_start)
 
         self.status_info_widget = StatusInfoWidget(
             {"Status": "Ready", "Selected": "0"}, parent=self.ui.statusInfoContainer
@@ -644,6 +657,20 @@ class MainWindow(QtWidgets.QMainWindow):
 
         self._save_dirty_boxes_then(run)
 
+    def _show_ranked_pages(self, keys: list[tuple[str, str]]) -> None:
+        """Reload the query from page 1 in the order of *keys* (a similarity
+        ranking of every page), saving edited boxes first."""
+
+        def run() -> None:
+            self._prepare_for_new_results()
+            self._query_controller.show_ranked(keys)
+
+        self._save_dirty_boxes_then(run)
+
+    def _on_global_similarity_failed(self, message: str) -> None:
+        self._update_status_info({"Status": "Ready"})
+        QtWidgets.QMessageBox.warning(self, "Find similar", message)
+
     def _save_dirty_boxes_then(self, proceed) -> None:
         """Save edited-but-unsaved boxes before the current results are
         dropped (a new query or page), then call *proceed*. If the save
@@ -721,7 +748,18 @@ class MainWindow(QtWidgets.QMainWindow):
 
     @QtCore.pyqtSlot()
     def _on_query_started(self) -> None:
-        self._query_progress.on_query_started()
+        if self._query_controller.is_ranked:
+            # A page of a Find similar ranking: nothing is counted, and the
+            # panel shouldn't read as if a new query were being run.
+            self._query_progress.on_query_started(
+                "Loading Page (Sorted by Similarity)",
+                {
+                    "count": "Ranked all pages by similarity",
+                    "download": "Downloading this page's rows...",
+                },
+            )
+        else:
+            self._query_progress.on_query_started()
 
     @QtCore.pyqtSlot(str)
     def _on_query_stage_started(self, key: str) -> None:
@@ -766,21 +804,29 @@ class MainWindow(QtWidgets.QMainWindow):
             hide_training=self.ui.hideTraining.isChecked(),
             hide_nontraining=self.ui.hideNontraining.isChecked(),
             cancel_event=self._query_controller.cancel_event,
+            keep_row_order=self._query_controller.is_ranked,
         )
 
         if self._query_controller.cancel_event.is_set():
             self._query_progress.on_query_cancelled()
             return
 
+        ranked = self._query_controller.is_ranked
         self._update_status_info(
             {
-                "Page": f"{page_number} of {total_pages}",
+                "Page": f"{page_number} of {total_pages}"
+                + (" (by similarity)" if ranked else ""),
                 "Rows": str(total_rows),
-                "Status": "Ready",
+                "Status": (self._global_similarity.summary or "Ready")
+                if ranked
+                else "Ready",
             }
         )
         self._refresh_filter_labels()
         self._query_progress.mark_done()
+        # Fetch the whole result's rows in the background so a Find similar
+        # on this multi-page query doesn't wait for them.
+        self._global_similarity.prefetch()
 
     def _refresh_filter_labels(self) -> None:
         """Offer the labels now in the results (with counts) in the filter."""
