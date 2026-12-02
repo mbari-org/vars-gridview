@@ -56,8 +56,14 @@ class DetailPaneCoordinator(QtCore.QObject):
         display_context_getter: Callable[[], DisplayContext | None] | None = None,
         frame_loaded_callback: Callable[[RectWidget, np.ndarray], None] | None = None,
         thread_pool_getter: Callable[[], QtCore.QThreadPool | None] | None = None,
+        frame_boxes_loader: Callable[[RectWidget], list] | None = None,
+        show_other_boxes_getter: Callable[[], bool] | None = None,
     ) -> None:
         super().__init__()
+        # Fetches every box on a tile's frame (network; run on a worker), so
+        # the frame's boxes the query didn't return can be shown too.
+        self._frame_boxes_loader = frame_boxes_loader
+        self._show_other_boxes_getter = show_other_boxes_getter or (lambda: True)
         self._box_handler_getter = box_handler_getter
         self._selected_rect_getter = selected_rect_getter
         self._display_context_getter = display_context_getter or (lambda: None)
@@ -361,3 +367,41 @@ class DetailPaneCoordinator(QtCore.QObject):
             image_height=source_image_height,
             image_width=source_image_width,
         )
+        self._load_other_boxes(
+            rect, generation, source_image_height, source_image_width
+        )
+
+    def _load_other_boxes(
+        self, rect: RectWidget, generation: int, height: int, width: int
+    ) -> None:
+        """Fetch the frame's other boxes (those the query didn't return) on a
+        worker and add them when they arrive, if the frame is still shown."""
+        if self._frame_boxes_loader is None or not self._show_other_boxes_getter():
+            return
+        loader = self._frame_boxes_loader
+        worker = Worker(lambda: (generation, rect, height, width, loader(rect)))
+        worker.signals.result.connect(self._on_other_boxes_ready)
+        worker.signals.error.connect(
+            lambda err: LOGGER.error(
+                f"Could not load the frame's other boxes for {rect.association.uuid}: {err[1]}"
+            )
+        )
+        self._start(worker)
+
+    @QtCore.pyqtSlot(object)
+    def _on_other_boxes_ready(self, payload) -> None:
+        generation, rect, height, width, associations = payload
+        if generation != self._detail_request_generation or not associations:
+            return
+        selected = self._selected_rect_getter()
+        if selected is None or self.rect_source_key(selected) != self.rect_source_key(
+            rect
+        ):
+            return
+        box_handler = self._box_handler_getter()
+        if box_handler is None:
+            return
+        # Another tile of the same frame may be selected by now; the boxes
+        # belong to the frame, so attach them to whichever is.
+        n = box_handler.add_other_boxes(selected, associations, height, width)
+        LOGGER.debug(f"Showing {n} other boxes on the frame")

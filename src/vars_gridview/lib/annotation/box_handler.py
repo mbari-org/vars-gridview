@@ -38,6 +38,7 @@ class BoxHandler:
         change_part_callback=None,
         delete_callback=None,
         settings: AppSettings | None = None,
+        change_other_concept_callback=None,
     ) -> None:
         """Construct a :class:`BoxHandler`.
 
@@ -55,6 +56,9 @@ class BoxHandler:
             change_part_callback: Optional callable invoked as
                 ``(rect_widget, current_part) -> part|None``.
             delete_callback: Optional callable invoked as ``(rect_widget)``.
+            change_other_concept_callback: Optional callable invoked as
+                ``(association) -> concept|None`` to relabel one of the frame's
+                other boxes (see :meth:`add_other_boxes`).
         """
         self.boxes: list[BoundingBox] = []
         self.dragging = False
@@ -74,6 +78,7 @@ class BoxHandler:
         self._change_concept_callback = change_concept_callback
         self._change_part_callback = change_part_callback
         self._delete_callback = delete_callback
+        self._change_other_concept_callback = change_other_concept_callback
 
         self.image_mosaic = image_mosaic
 
@@ -150,6 +155,64 @@ class BoxHandler:
                 # Add it to the list
                 self.boxes.append(bb)
 
+    def add_other_boxes(
+        self,
+        rect_widget: RectWidget,
+        associations: list,
+        image_height: int,
+        image_width: int,
+    ) -> int:
+        """Show the frame's boxes that the query didn't return.
+
+        *associations* are all boxes of the frame (from
+        :func:`~vars_gridview.services.localization_loader.load_frame_boxes`);
+        those the query already shows (the tiles' own, deleted ones included)
+        and those already shown as other boxes are skipped. They are drawn
+        grey and dashed under the query's boxes; they can be resized and
+        relabelled, and are saved like the query's boxes (when the selection
+        changes, and on quit).
+
+        Returns:
+            How many were added.
+        """
+        shown = {str(a.uuid) for a in rect_widget.associations}
+        shown |= {str(b.association.uuid) for b in self.boxes}
+        max_bounds = QtCore.QRectF(0, 0, image_width, image_height)
+        added = 0
+        for association in associations:
+            if str(association.uuid) in shown:
+                continue
+            xmin, ymin, xmax, ymax = association.box
+            if xmax - xmin <= 0 or ymax - ymin <= 0:
+                continue
+            bb = BoundingBox(
+                self.view_box,
+                [xmin, ymin],
+                [xmax - xmin, ymax - ymin],
+                rect_widget,
+                association,
+                self.image_mosaic,
+                max_bounds=max_bounds,
+                label=association.text_label,
+                other=True,
+                change_other_concept_callback=self._change_other_concept_callback,
+                activated_callback=self._on_other_box_activated,
+            )
+            self.boxes.append(bb)
+            shown.add(str(association.uuid))
+            added += 1
+        return added
+
+    def _on_other_box_activated(self, active: BoundingBox) -> None:
+        """Only the last clicked other box shows its handles."""
+        for box in self.boxes:
+            if box.other and box is not active:
+                box.show_handles(False)
+
+    def has_other_boxes(self) -> bool:
+        """Whether any of the frame's other boxes are shown."""
+        return any(box.other for box in self.boxes)
+
     def retarget_annotations_for_same_source(self, rect_widget: RectWidget) -> bool:
         """Retarget current overlays to *rect_widget* without reloading the image.
 
@@ -159,7 +222,8 @@ class BoxHandler:
         active_assocs = [
             assoc for assoc in rect_widget.associations if not assoc.deleted
         ]
-        if not self.boxes or len(self.boxes) != len(active_assocs):
+        query_boxes = [box for box in self.boxes if not box.other]
+        if not query_boxes or len(query_boxes) != len(active_assocs):
             return False
 
         active_by_uuid = {str(assoc.uuid): assoc for assoc in active_assocs}
@@ -172,6 +236,9 @@ class BoxHandler:
         selected_style = QtCore.Qt.PenStyle.DashLine
 
         for box in self.boxes:
+            if box.other:  # same frame: still the frame's other boxes
+                box.rect_widget = rect_widget
+                continue
             assoc = active_by_uuid.get(str(box.association.uuid))
             if assoc is None:
                 return False

@@ -32,6 +32,20 @@ class AppearanceTab(AbstractSettingsTab):
             self._on_setting_selection_color_changed
         )
 
+        self.show_other_boxes_checkbox = QtWidgets.QCheckBox()
+        self.show_other_boxes_checkbox.setToolTip(
+            "In the image view, also show the frame's boxes that the query didn't "
+            "return (grey, dashed). They can be resized, and relabelled from "
+            "their right-click menu."
+        )
+        self.show_other_boxes_checkbox.setChecked(
+            bool(self._settings.show_other_frame_boxes.value)
+        )
+        self.show_other_boxes_checkbox.toggled.connect(self.settingsChanged.emit)
+        self._settings.show_other_frame_boxes.valueChanged.connect(
+            lambda value: self.show_other_boxes_checkbox.setChecked(bool(value))
+        )
+
         self.theme_combo_box = QtWidgets.QComboBox()
         for label, value in THEME_OPTIONS:
             self.theme_combo_box.addItem(label, value)
@@ -86,6 +100,12 @@ class AppearanceTab(AbstractSettingsTab):
 
         self._set_theme_combo_value(self._settings.gui_style.value)
 
+        prev_other = self.show_other_boxes_checkbox.blockSignals(True)
+        self.show_other_boxes_checkbox.setChecked(
+            bool(self._settings.show_other_frame_boxes.value)
+        )
+        self.show_other_boxes_checkbox.blockSignals(prev_other)
+
     def arrange(self):
         layout = QtWidgets.QFormLayout()
         layout.setFieldGrowthPolicy(
@@ -96,6 +116,7 @@ class AppearanceTab(AbstractSettingsTab):
         layout.addRow(
             "Selection highlight color", self.selection_highlight_color_button
         )
+        layout.addRow("Show other boxes on the frame", self.show_other_boxes_checkbox)
         layout.addRow("Theme", self.theme_combo_box)
 
         self.setLayout(layout)
@@ -111,6 +132,11 @@ class AppearanceTab(AbstractSettingsTab):
             self._selection_highlight_color
         ):
             changed.add(self._settings.selection_highlight_color.key)
+
+        if self._settings.show_other_frame_boxes.set_value(
+            self.show_other_boxes_checkbox.isChecked()
+        ):
+            changed.add(self._settings.show_other_frame_boxes.key)
 
         theme_name = self.theme_combo_box.currentData()
         if theme_name is not None and self._settings.gui_style.set_value(

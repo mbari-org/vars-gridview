@@ -341,6 +341,54 @@ class AnnotationActionCoordinator:
         )
         return concept
 
+    def change_concept_of_other_box(self, association) -> str | None:
+        """Ask for a concept for one of the frame's other boxes (a box shown in
+        the image view that has no tile) and set it on the association, marked
+        verified like any label. Nothing is sent here: the box is saved with
+        the image view's next save (selection change or quit)."""
+        if not self._ensure_annotation_ready():
+            return None
+        kb_service = self._kb_service()
+        if kb_service is None:
+            QtWidgets.QMessageBox.critical(
+                self._parent,
+                "Not Ready",
+                "Knowledge base service is not initialized.",
+            )
+            return None
+        kb_concepts = list(kb_service.get_concepts().keys())
+        current = (
+            kb_concepts.index(association.concept)
+            if association.concept in kb_concepts
+            else 0
+        )
+        concept, ok = QtWidgets.QInputDialog.getItem(
+            self._parent,
+            "Edit label",
+            f"Concept (now {association.concept}):",
+            kb_concepts,
+            current,
+            editable=False,
+        )
+        if not ok or not concept:
+            return None
+        try:
+            canonical = kb_service.get_concept_name(concept)
+        except Exception as exc:  # noqa: BLE001
+            QtWidgets.QMessageBox.critical(
+                self._parent, "Edit label", f"Could not resolve '{concept}': {exc}"
+            )
+            return None
+        if not canonical:
+            QtWidgets.QMessageBox.critical(
+                self._parent,
+                "Edit label",
+                f"'{concept}' is not a concept in the knowledge base; nothing was changed.",
+            )
+            return None
+        association.set_verified_concept(canonical, None, self._settings.username.value)
+        return canonical
+
     def change_part_from_box(
         self,
         rect_widget: RectWidget,

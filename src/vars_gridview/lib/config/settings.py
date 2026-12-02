@@ -98,6 +98,8 @@ class AppSettings:
         username: Last-used VARS username.
         label_font_size: Font size (pt) for bounding-box labels.
         selection_highlight_color: Hex colour string for the selection highlight.
+        show_other_frame_boxes: Also show, in the image view, the frame's boxes
+            that the query didn't return (grey, dotted; resizable and relabelable).
         sharktopoda_host: Hostname / IP of the Sharktopoda video player.
         sharktopoda_outgoing_port: UDP port for outgoing Sharktopoda messages.
         sharktopoda_incoming_port: UDP port for incoming Sharktopoda responses.
@@ -148,6 +150,9 @@ class AppSettings:
             "appearance/selection_highlight_color",
             str,
             DEFAULT_SELECTION_HIGHLIGHT_COLOR,
+        )
+        self.show_other_frame_boxes: SettingProxy[bool] = SettingProxy(
+            _s, "appearance/show_other_frame_boxes", bool, True
         )
 
         # ── Sharktopoda video player ───────────────────────────────────────────

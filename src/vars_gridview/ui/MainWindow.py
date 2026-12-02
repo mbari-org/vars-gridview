@@ -24,6 +24,7 @@ from vars_gridview.lib.config.settings import AppSettings
 from vars_gridview.lib.m3.query import QueryConstraint
 from vars_gridview.lib.runtime.log import LOGGER
 from vars_gridview.lib.runtime.runnables import Worker
+from vars_gridview.services.localization_loader import load_frame_boxes
 from vars_gridview.ui.coordinators.annotation_action_coordinator import (
     AnnotationActionCoordinator,
 )
@@ -129,6 +130,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
         # Services/controllers (initialized after login)
         self._annotation_service = None
+        self._annosaurus_client = None
         self._kb_service = None
         self._annotation_controller: AnnotationController | None = None
         self._session_controller = SessionController(parent=self)
@@ -197,6 +199,10 @@ class MainWindow(QtWidgets.QMainWindow):
             selected_rect_getter=lambda: self.last_selected_rect,
             display_context_getter=lambda: self.image_mosaic.display_context,
             frame_loaded_callback=self.image_mosaic.remember_frame_colour,
+            frame_boxes_loader=self._load_frame_boxes,
+            show_other_boxes_getter=lambda: bool(
+                self._settings.show_other_frame_boxes.value
+            ),
         )
         self._rect_interaction = RectInteractionCoordinator(
             parent=self,
@@ -239,6 +245,9 @@ class MainWindow(QtWidgets.QMainWindow):
             change_concept_callback=self._change_concept_from_box,
             change_part_callback=self._change_part_from_box,
             delete_callback=self._delete_from_box,
+            change_other_concept_callback=(
+                self._annotation_actions.change_concept_of_other_box
+            ),
         )
         self.image_mosaic.stats_changed.connect(self._on_mosaic_stats_changed)
         controls = self.ui.mosaicControlsBar
@@ -460,6 +469,7 @@ class MainWindow(QtWidgets.QMainWindow):
             LOGGER.error("Session initialized without required services")
         else:
             self._query_controller.set_annosaurus_client(context.annosaurus)
+            self._annosaurus_client = context.annosaurus
             if self._session_controller.roi is None:
                 raise RuntimeError("Session initialized without ROI service")
             self.image_mosaic.configure_services(
@@ -798,6 +808,17 @@ class MainWindow(QtWidgets.QMainWindow):
         return self._annotation_actions.change_part_from_box(
             rect_widget,
             current_part,
+        )
+
+    def _load_frame_boxes(self, rect_widget: RectWidget) -> list:
+        """Every box on *rect_widget*'s frame (runs on a worker thread)."""
+        client = self._annosaurus_client
+        if client is None:
+            return []
+        return load_frame_boxes(
+            client,
+            rect_widget.association.observation.imaged_moment_uuid,
+            rect_widget.association.image_reference_uuid,
         )
 
     def _delete_from_box(self, rect_widget: RectWidget) -> None:
