@@ -200,4 +200,73 @@ class LocalizationLoader:
         group.associations.append(assoc)
 
 
-__all__ = ["QUERY_COLUMNS", "LocalizationGroup", "LocalizationLoader"]
+def load_frame_boxes(
+    client: AnnosaurusClient,
+    imaged_moment_uuid: UUID,
+    image_reference_uuid: UUID | str | None = None,
+) -> list[BoundingBoxAssociation]:
+    """Every bounding box on one imaged moment, whatever the query was.
+
+    Reads ``GET /imagedmoments/{uuid}`` (observations with their
+    associations). When *image_reference_uuid* is given, boxes drawn on
+    another image of the same moment (e.g. a PNG and a JPEG frame grab) are
+    left out; boxes that don't say which image they are on are kept.
+
+    Raises:
+        requests.HTTPError: If Annosaurus refuses the request.
+    """
+    try:
+        want = UUID(str(image_reference_uuid)) if image_reference_uuid else None
+    except ValueError:
+        want = None
+    response = client.get_imaged_moment(str(imaged_moment_uuid))
+    response.raise_for_status()
+    moment = response.json()
+
+    boxes: list[BoundingBoxAssociation] = []
+    for obs in moment.get("observations", []) or []:
+        try:
+            observation = Observation(
+                uuid=UUID(str(obs["uuid"])),
+                concept=obs.get("concept") or "",
+                observer=obs.get("observer") or "",
+                group=obs.get("group") or "",
+                imaged_moment_uuid=imaged_moment_uuid,
+            )
+        except (KeyError, ValueError) as exc:
+            _log.debug(f"Skipping malformed observation: {exc}")
+            continue
+        for assoc in obs.get("associations", []) or []:
+            if assoc.get("link_name") != BOUNDING_BOX_LINK_NAME:
+                continue
+            try:
+                box_data: dict = json.loads(assoc.get("link_value") or "")
+                BoundingBoxAssociation.validate_data(box_data)
+                assoc_uuid = UUID(str(assoc["uuid"]))
+            except (json.JSONDecodeError, KeyError, ValueError) as exc:
+                _log.debug(f"Skipping invalid bounding box: {exc}")
+                continue
+            ir = box_data.get("image_reference_uuid")
+            if want is not None and ir:
+                try:
+                    if UUID(str(ir)) != want:
+                        continue
+                except ValueError:
+                    pass
+            boxes.append(
+                BoundingBoxAssociation(
+                    uuid=assoc_uuid,
+                    data=box_data,
+                    observation=observation,
+                    to_concept=assoc.get("to_concept") or "self",
+                )
+            )
+    return boxes
+
+
+__all__ = [
+    "QUERY_COLUMNS",
+    "LocalizationGroup",
+    "LocalizationLoader",
+    "load_frame_boxes",
+]

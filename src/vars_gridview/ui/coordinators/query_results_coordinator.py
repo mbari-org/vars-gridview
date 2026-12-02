@@ -31,6 +31,7 @@ class QueryResultsCoordinator:
         change_concept_callback: Callable[[RectWidget, str], str | None],
         change_part_callback: Callable[[RectWidget, str], str | None],
         delete_callback: Callable[[RectWidget], None],
+        change_other_concept_callback: Callable[[object], str | None] | None = None,
     ) -> None:
         self._parent = parent
         self._image_mosaic = image_mosaic
@@ -42,6 +43,7 @@ class QueryResultsCoordinator:
         self._change_concept_callback = change_concept_callback
         self._change_part_callback = change_part_callback
         self._delete_callback = delete_callback
+        self._change_other_concept_callback = change_other_concept_callback
 
     def apply_query_results(
         self,
@@ -98,6 +100,7 @@ class QueryResultsCoordinator:
             change_concept_callback=self._change_concept_callback,
             change_part_callback=self._change_part_callback,
             delete_callback=self._delete_callback,
+            change_other_concept_callback=self._change_other_concept_callback,
         )
 
 

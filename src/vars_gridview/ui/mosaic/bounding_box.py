@@ -16,6 +16,13 @@ if TYPE_CHECKING:
     from vars_gridview.ui.mosaic.rect_widget import RectWidget
 
 
+# Boxes on the frame that the query didn't return ("other boxes"): grey,
+# dashed, thinner than the query's boxes and drawn under them.
+OTHER_BOX_COLOR = (165, 165, 165)
+OTHER_BOX_WIDTH = 2
+OTHER_BOX_Z = 5  # query boxes keep pyqtgraph's ROI default (10)
+
+
 class BoundingBox(pg.RectROI):
     """
     A class to represent a bounding box in an image.
@@ -45,6 +52,9 @@ class BoundingBox(pg.RectROI):
         delete_callback=None,
         color: tuple[int, int, int] = (255, 0, 0),
         label: str = "ROI",
+        other: bool = False,
+        change_other_concept_callback=None,
+        activated_callback=None,
     ) -> None:
         """Construct a bounding-box overlay.
 
@@ -63,24 +73,45 @@ class BoundingBox(pg.RectROI):
             delete_callback: Optional callback for deletion.
             color: RGB fill colour for the box pen. Defaults to red.
             label: Display label. Defaults to ``"ROI"``.
+            other: The box is one of the frame's boxes the query didn't return
+                (shown grey and dashed, under the query's boxes). It can be
+                resized and relabelled, but has no tile in the mosaic, so
+                clicking it selects nothing.
+            change_other_concept_callback: For an *other* box, called as
+                ``(association) -> concept|None``; it asks for the concept and
+                sets it on the association (saved with the next save).
+            activated_callback: For an *other* box, called as ``(box)`` when
+                it is clicked. Other boxes show their resize handles only
+                once clicked (a frame can have ~100 of them, and eight handles
+                each buried the small ones); the callback hides the handles of
+                the one clicked before.
         """
+        if other:
+            color = OTHER_BOX_COLOR
         pg.RectROI.__init__(
             self,
             pos,
             size,
-            pen=pg.mkPen(color, width=3, style=QtCore.Qt.PenStyle.DashLine),
+            pen=pg.mkPen(
+                color,
+                width=OTHER_BOX_WIDTH if other else 3,
+                style=QtCore.Qt.PenStyle.DashLine,
+            ),
             invertible=True,
             rotatable=False,
             removable=False,
             sideScalers=True,
             maxBounds=max_bounds,
         )
+        self.other = other
         self.association = association
         self.rect_widget = rect_widget
         self.image_mosaic = image_mosaic
         self._change_concept_callback = change_concept_callback
         self._change_part_callback = change_part_callback
         self._delete_callback = delete_callback
+        self._change_other_concept_callback = change_other_concept_callback
+        self._activated_callback = activated_callback
 
         # GUI things. RectROI.__init__ (with sideScalers=True) already adds
         # scale handles at the top-right corner and the top/right edge
@@ -92,12 +123,16 @@ class BoundingBox(pg.RectROI):
         self.addScaleHandle([0, 0.5], [1, 0.5])
         self.addScaleHandle([0.5, 0], [0.5, 1])
         self.addTranslateHandle([0.5, 0.5])
+        if other:
+            self.show_handles(False)
 
         self.label = label
         self.color = color
         self.textItem = None
 
         self.view = view
+        if other:
+            self.setZValue(OTHER_BOX_Z)
         self.view.addItem(self)
         self.draw_name()
 
@@ -130,13 +165,30 @@ class BoundingBox(pg.RectROI):
             (self.sigRegionChanged, self.draw_name),
             (self.sigRegionChanged, self._dirty),
             (self.sigRegionChangeFinished, self.update_association_box),
-            (
-                self.sigClicked,
-                lambda _, ev: self.rect_widget.clicked.emit(self.rect_widget, ev),
-            ),
         ]
+        if self.other:  # no tile to select: clicking shows its handles
+            self._connections.append((self.sigClicked, lambda *_: self._activate()))
+        else:
+            self._connections.append(
+                (
+                    self.sigClicked,
+                    lambda _, ev: self.rect_widget.clicked.emit(self.rect_widget, ev),
+                )
+            )
         for signal, slot in self._connections:
             signal.connect(slot)
+
+    def show_handles(self, visible: bool) -> None:
+        """Show or hide the resize/move handles."""
+        for handle in self.getHandles():
+            handle.setVisible(visible)
+
+    def _activate(self) -> None:
+        """An other box was clicked: show its handles (and let the handler
+        hide those of the box clicked before)."""
+        self.show_handles(True)
+        if self._activated_callback is not None:
+            self._activated_callback(self)
 
     def _disconnect(self) -> None:
         """Undo the connections made in :meth:`_connect`, and only those."""
@@ -151,6 +203,9 @@ class BoundingBox(pg.RectROI):
         """
         Set up the context menu for the bounding box.
         """
+        if self.other:
+            self._menu.addAction("Edit label…", self._do_change_other_concept)
+            return
         self._menu.addAction("Change concept", self._do_change_concept)
         self._menu.addAction("Change part", self._do_change_part)
         self._menu.addSeparator()
@@ -190,6 +245,16 @@ class BoundingBox(pg.RectROI):
             "Concept-change callback is not configured for BoundingBox context action"
         )
 
+    def _do_change_other_concept(self) -> None:
+        """Relabel an other box (context menu). Saved with the next save,
+        like a resize."""
+        if self._change_other_concept_callback is None:
+            LOGGER.error("Concept-change callback is not configured for other boxes")
+            return
+        if self._change_other_concept_callback(self.association):
+            self.dirty = True
+            self.update_label()
+
     def _do_change_part(self) -> None:
         """
         Change the part of the bounding box (clicked from context menu).
@@ -225,6 +290,8 @@ class BoundingBox(pg.RectROI):
         """
         x, y, w, h = self.get_box()
         self.association.update_data(x=x, y=y, width=w, height=h)
+        if self.other:
+            return  # no tile shows it
         # The box dragged may belong to another tile of this frame than the
         # one clicked: refresh the tile(s) actually showing it.
         refresh = getattr(self.image_mosaic, "refresh_tiles_for_association", None)
@@ -288,8 +355,8 @@ class BoundingBox(pg.RectROI):
         if self.textItem is None:
             self.textItem = pg.TextItem(
                 text=self.label,
-                color=(255, 255, 255),
-                fill=(70, 70, 70),
+                color=(225, 225, 225) if self.other else (255, 255, 255),
+                fill=(60, 60, 60, 150) if self.other else (70, 70, 70),
                 anchor=(0, 1),
             )
             self.textItem.setPos(x, y)
