@@ -38,12 +38,15 @@ class QueryProgressCoordinator(QtCore.QObject):
         self._cancel_callback = cancel_callback
         self._dialog: StagedProgressDialog | None = None
 
-    def on_query_started(self) -> None:
+    def on_query_started(
+        self, title: str = "Loading Query", labels: dict[str, str] | None = None
+    ) -> None:
+        """Open the dialog; *labels* replaces the text of some stages (e.g. a
+        similarity-ranked page isn't counted, it was ranked)."""
         if self._dialog is not None:
             self._dialog.close_dialog()
-        self._dialog = StagedProgressDialog(
-            self._dialog_parent, "Loading Query", STAGES
-        )
+        stages = [(key, (labels or {}).get(key, text)) for key, text in STAGES]
+        self._dialog = StagedProgressDialog(self._dialog_parent, title, stages)
         self._dialog.cancel_requested.connect(self._cancel_callback)
         self._dialog.show()
         self.begin_stage("count")

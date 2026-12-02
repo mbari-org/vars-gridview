@@ -67,6 +67,54 @@ class QueryController(QObject):
         self._cancel_event: threading.Event = threading.Event()
         # Reused by the pages of a split query; see _fetch_count.
         self._split_plan: SplitPlan | None = None
+        # True while the pages show the whole result in a given order (a
+        # similarity ranking across all pages) instead of time order.
+        self._ranked = False
+        # Bumped by each new query (not by paging), so results of an earlier
+        # one can be told apart -- e.g. cached rows for Find similar.
+        self._query_id = 0
+
+    @property
+    def query_id(self) -> int:
+        return self._query_id
+
+    @property
+    def total_rows(self) -> int:
+        """Rows in the whole result of the query on screen."""
+        return self._total_rows
+
+    @property
+    def last_request(self) -> QueryRequest | None:
+        """The request of the page on screen, or ``None``."""
+        return self._last_request
+
+    @property
+    def annosaurus_client(self) -> AnnosaurusClient | None:
+        return self._annosaurus_client
+
+    @property
+    def is_ranked(self) -> bool:
+        """True while the pages are in a ranked order (see :meth:`show_ranked`)."""
+        return self._ranked
+
+    def show_ranked(self, keys: list[tuple[str, str]]) -> None:
+        """Page through the last query's rows in the order of *keys*
+        (``(association UUID, image reference UUID)``), from page 1, e.g. the
+        whole result ranked by similarity. A new query ends it."""
+        last = self._last_request
+        if last is None or not keys:
+            return
+        self._split_plan = split_query.ranked_plan(last.where or [], keys)
+        self._ranked = True
+        self._dispatch(
+            QueryRequest(
+                select=last.select,
+                where=last.where,
+                order_by=last.order_by,
+                limit=last.limit,
+                offset=0,
+            )
+        )
 
     @property
     def cancel_event(self) -> threading.Event:
@@ -125,6 +173,8 @@ class QueryController(QObject):
             offset: Row offset for the first page (default ``0``).
         """
         self._split_plan = None  # a new query is counted afresh
+        self._ranked = False
+        self._query_id += 1
         merged = merge_constraints(list(constraints))
         request = QueryRequest(
             select=[

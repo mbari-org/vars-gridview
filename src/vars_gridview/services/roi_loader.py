@@ -157,7 +157,9 @@ class RoiLoader:
             )
 
             if mp4_video_data is None:
-                LOGGER.warning(
+                # Normal for still images (no video); one line per tile made
+                # tens of thousands of warnings per page.
+                LOGGER.debug(
                     f"Could not find MP4 video reference for imaged moment {imaged_moment_uuid}"
                 )
 
@@ -333,8 +335,8 @@ class RoiLoader:
         if use_proxy:
             proxy_video_data = moment_proxy_data.get(imaged_moment_uuid, None)
             if proxy_video_data is None:
-                if is_image:
-                    LOGGER.warning(
+                if is_image:  # expected: a still image has no video proxy
+                    LOGGER.debug(
                         f"Imaged moment {imaged_moment_uuid} has no proxy video reference"
                     )
                 else:

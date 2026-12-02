@@ -55,22 +55,40 @@ class QueryResultsCoordinator:
         hide_training: bool,
         hide_nontraining: bool,
         cancel_event: Event,
+        keep_row_order: bool = False,
     ) -> BoxHandler | None:
         self._image_mosaic.hide_labeled = hide_labeled
         self._image_mosaic.hide_unlabeled = hide_unlabeled
         self._image_mosaic.hide_training = hide_training
         self._image_mosaic.hide_nontraining = hide_nontraining
 
-        self._image_mosaic.populate(
-            query_headers, query_rows, cancel_event=cancel_event
-        )
+        if keep_row_order:
+            # Another page of the same query, in rank order: keep the tiles
+            # already loaded whose rows are unchanged (see ImageMosaic.populate).
+            self._image_mosaic.populate(
+                query_headers, query_rows, cancel_event=cancel_event, reuse_tiles=True
+            )
+        else:
+            self._image_mosaic.populate(
+                query_headers, query_rows, cancel_event=cancel_event
+            )
 
         if cancel_event.is_set():
             return None
 
         sort_dialog = self._sort_dialog_getter()
         sort_dialog.clear()
-        self._image_mosaic.sort_rect_widgets(RecordedTimestampSort)
+        if keep_row_order and "association_uuid" in query_headers:
+            # A ranked page (Find similar across all pages): rows come in
+            # rank order; keep it instead of sorting by time.
+            a = query_headers.index("association_uuid")
+            rank: dict[str, int] = {}
+            for row in query_rows:
+                if len(row) > a:
+                    rank.setdefault(row[a].lower(), len(rank))
+            self._image_mosaic.order_by_association(rank)
+        else:
+            self._image_mosaic.sort_rect_widgets(RecordedTimestampSort)
         self._image_mosaic.render_mosaic()
 
         kb_service = self._kb_service_getter()
