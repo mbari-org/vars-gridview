@@ -18,6 +18,7 @@ import traceback
 from collections.abc import Callable
 from typing import TypeVar
 
+from PyQt6 import sip
 from PyQt6.QtCore import QObject, QRunnable, QThreadPool, pyqtSignal
 
 
@@ -49,6 +50,21 @@ class WorkerSignals(QObject):
     # Carries the worker's callable and arguments back to the thread that
     # created it, so they are released there -- see Worker.run.
     release = pyqtSignal(object)
+
+
+def _emit(signals: WorkerSignals, name: str, *args: object) -> None:
+    """Emit ``signals.<name>(*args)``, unless Qt has already deleted *signals*.
+
+    When the app quits, Qt deletes the signal objects of workers that are
+    still running (e.g. an ROI fetch waiting on the network). Such a worker
+    has nobody left to report to, so its result is dropped instead of raising
+    "wrapped C/C++ object ... has been deleted" on the pool thread.
+    """
+    try:
+        getattr(signals, name).emit(*args)
+    except RuntimeError:
+        if not sip.isdeleted(signals):
+            raise
 
 
 def _drop(_payload: object) -> None:
@@ -94,24 +110,24 @@ class Worker(QRunnable):
         GUI thread, which can crash. So the references are handed back to
         the GUI thread through a queued signal and released there.
         """
+        signals = self.signals
         try:
             result = self._fn(*self._args, **self._kwargs)
         except Exception as exc:  # noqa: BLE001
             tb = traceback.format_exc()
-            self.signals.error.emit((type(exc), exc, tb))
+            _emit(signals, "error", (type(exc), exc, tb))
         else:
-            self.signals.result.emit(result)
+            _emit(signals, "result", result)
             del result
         finally:
-            signals = self.signals
-            signals.finished.emit()
+            _emit(signals, "finished")
             # The signals object goes too: the slots connected to it are often
             # lambdas that capture a tile, and it would otherwise be freed with
             # the runnable, here on the pool thread.
             payload = (self._fn, self._args, self._kwargs, signals)
             self._fn, self._args, self._kwargs = None, (), {}
             del self.signals  # (not "= None": that would type it Optional everywhere)
-            signals.release.emit(payload)
+            _emit(signals, "release", payload)
             del payload, signals
 
 
