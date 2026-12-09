@@ -21,12 +21,14 @@ from collections.abc import Sequence
 from PyQt6.QtCore import QObject, QThreadPool, pyqtSignal
 
 from vars_gridview.lib.common.tsv import parse_tsv
+from vars_gridview.lib.m3 import split_query
 from vars_gridview.lib.m3.clients import AnnosaurusClient
 from vars_gridview.lib.m3.query import (
     QueryConstraint,
     QueryRequest,
     merge_constraints,
 )
+from vars_gridview.lib.m3.split_query import SplitPlan
 from vars_gridview.lib.runtime.runnables import Worker
 
 _LOG = logging.getLogger(__name__)
@@ -63,6 +65,69 @@ class QueryController(QObject):
         self._request_generation: int = 0
         self._annosaurus_client: AnnosaurusClient | None = None
         self._cancel_event: threading.Event = threading.Event()
+        # Reused by the pages of a split query; see _fetch_count.
+        self._split_plan: SplitPlan | None = None
+        # True while the pages show the whole result in a given order (a
+        # similarity ranking across all pages) instead of time order.
+        self._ranked = False
+        # The plan and ranked flag of the load in flight: (generation, plan,
+        # ranked). They replace the two above only when its page arrives, so
+        # a load that fails or is canceled leaves the pages on screen as
+        # they were (Next keeps paging what's shown).
+        self._pending: tuple[int, SplitPlan | None, bool] | None = None
+        # Bumped by each new query (not by paging), so results of an earlier
+        # one can be told apart -- e.g. cached rows for Find similar.
+        self._query_id = 0
+
+    @property
+    def query_id(self) -> int:
+        return self._query_id
+
+    @property
+    def total_rows(self) -> int:
+        """Rows in the whole result of the query on screen."""
+        return self._total_rows
+
+    @property
+    def last_request(self) -> QueryRequest | None:
+        """The request of the page on screen, or ``None``."""
+        return self._last_request
+
+    @property
+    def annosaurus_client(self) -> AnnosaurusClient | None:
+        return self._annosaurus_client
+
+    @property
+    def is_ranked(self) -> bool:
+        """True while the pages are in a ranked order (see :meth:`show_ranked`)."""
+        return self._ranked
+
+    @property
+    def is_loading_ranked(self) -> bool:
+        """True while the page being loaded is one of a ranked order."""
+        pending = self._pending
+        if pending is None or pending[0] != self._request_generation:
+            return False
+        return pending[2]
+
+    def show_ranked(self, keys: list[tuple[str, str]]) -> None:
+        """Page through the last query's rows in the order of *keys*
+        (``(association UUID, image reference UUID)``), from page 1, e.g. the
+        whole result ranked by similarity. A new query ends it."""
+        last = self._last_request
+        if last is None or not keys:
+            return
+        self._dispatch(
+            QueryRequest(
+                select=last.select,
+                where=last.where,
+                order_by=last.order_by,
+                limit=last.limit,
+                offset=0,
+            ),
+            split_query.ranked_plan(last.where or [], keys),
+            ranked=True,
+        )
 
     @property
     def cancel_event(self) -> threading.Event:
@@ -120,6 +185,7 @@ class QueryController(QObject):
             limit: Maximum number of rows per page.
             offset: Row offset for the first page (default ``0``).
         """
+        self._query_id += 1
         merged = merge_constraints(list(constraints))
         request = QueryRequest(
             select=[
@@ -158,11 +224,28 @@ class QueryController(QObject):
                 "observation_group",
             ],
             where=[QueryConstraint("link_name", equals="bounding box"), *merged],
-            order_by=["index_recorded_timestamp"],
+            # Tie-breakers: many rows share a timestamp, and OFFSET/FETCH paging
+            # over a non-unique order can repeat or skip rows between pages.
+            order_by=[
+                "index_recorded_timestamp",
+                "association_uuid",
+                "image_reference_uuid",
+            ],
             limit=limit,
             offset=offset,
         )
-        self._dispatch(request)
+        self._dispatch(request, None, ranked=False)  # a new query is counted afresh
+
+    def has_next_page(self) -> bool:
+        """True when a later page of the last query exists."""
+        if self._last_request is None:
+            return False
+        limit = max(1, self._last_request.limit or 1)
+        return self._last_request.offset + limit < self._total_rows
+
+    def has_previous_page(self) -> bool:
+        """True when an earlier page of the last query exists."""
+        return self._last_request is not None and (self._last_request.offset or 0) > 0
 
     def next_page(self) -> None:
         """Fetch the next page of the last query.
@@ -203,11 +286,19 @@ class QueryController(QObject):
 
     # ── Private helpers ────────────────────────────────────────────────────────
 
-    def _dispatch(self, request: QueryRequest) -> None:
+    _KEEP = object()  # _dispatch: page the query on screen as it is
+
+    def _dispatch(
+        self, request: QueryRequest, plan=_KEEP, *, ranked: bool | None = None
+    ) -> None:
         """Dispatch *request* to a thread-pool worker.
 
         Args:
             request: The query to run.
+            plan: The split plan to load it with; by default the one of the
+                pages on screen (paging).
+            ranked: Whether its pages are in a ranked order; by default as
+                the pages on screen.
         """
         if self._annosaurus_client is None:
             self.query_failed.emit("Query service is unavailable: no Annosaurus client")
@@ -216,13 +307,28 @@ class QueryController(QObject):
         self._request_generation += 1
         generation = self._request_generation
         self._cancel_event = threading.Event()
+        if plan is self._KEEP:
+            plan = self._split_plan
+        self._pending = (
+            generation,
+            plan,
+            self._ranked if ranked is None else ranked,
+        )
 
         self.query_started.emit()
         self.query_stage_started.emit("count")
 
-        worker = Worker(self._fetch_count, self._annosaurus_client, request, generation)
+        worker = Worker(
+            self._fetch_count,
+            self._annosaurus_client,
+            request,
+            generation,
+            plan,
+        )
         worker.signals.result.connect(self._on_count_result)
-        worker.signals.error.connect(self._on_error)
+        worker.signals.error.connect(
+            lambda error, generation=generation: self._on_error(error, generation)
+        )
         QThreadPool.globalInstance().start(worker)
 
     @staticmethod
@@ -230,23 +336,34 @@ class QueryController(QObject):
         client: AnnosaurusClient,
         request: QueryRequest,
         generation: int,
-    ) -> tuple[QueryRequest, int, int]:
+        cached: SplitPlan | None = None,
+    ) -> tuple[QueryRequest, int, int, SplitPlan | None]:
         """Count matching rows in a worker thread.
+
+        A query whose ``in`` list is too long for one database statement is
+        planned as a split query (see :mod:`~vars_gridview.lib.m3.split_query`)
+        when it's first run; its later pages reuse that plan.
 
         Args:
             request: Query parameters.
             generation: Request generation token.
+            cached: The plan of the last split query, if any.
 
         Returns:
-            A tuple ``(request, total_rows, generation)``.
+            A tuple ``(request, total_rows, generation, plan)``; *plan* is
+            ``None`` unless the query is split.
 
         Raises:
             Exception: Any network error.
         """
+        if cached is not None and cached.where == request.where:
+            return request, cached.total, generation, cached
+        split = split_query.plan(client, request)
+        if split is not None:
+            return request, split.total, generation, split
         response = client.query_count(request)
         response.raise_for_status()
-        total = response.json()["count"]
-        return request, total, generation
+        return request, response.json()["count"], generation, None
 
     @staticmethod
     def _fetch_download(
@@ -254,6 +371,7 @@ class QueryController(QObject):
         request: QueryRequest,
         total_rows: int,
         generation: int,
+        split: SplitPlan | None = None,
     ) -> tuple[QueryRequest, int, int, str]:
         """Download raw TSV payload in a worker thread.
 
@@ -261,6 +379,7 @@ class QueryController(QObject):
             request: Query parameters.
             total_rows: Precomputed total row count.
             generation: Request generation token.
+            split: The plan of a split query, from :meth:`_fetch_count`.
 
         Returns:
             A tuple ``(request, total_rows, generation, raw_tsv)``.
@@ -268,9 +387,12 @@ class QueryController(QObject):
         Raises:
             Exception: Any network error.
         """
-        response = client.query_download(request)
-        response.raise_for_status()
-        raw = response.text
+        if split is not None:
+            raw = split_query.fetch_page(client, request, split)
+        else:
+            response = client.query_download(request)
+            response.raise_for_status()
+            raw = response.text
         return request, total_rows, generation, raw
 
     @staticmethod
@@ -298,15 +420,19 @@ class QueryController(QObject):
         return request, total_rows, generation, headers, rows
 
     def _on_count_result(self, payload: tuple) -> None:
-        request, total_rows, generation = payload
+        request, total_rows, generation, split = payload
         if generation != self._request_generation:
             return
+        if self._pending is not None and self._pending[0] == generation:
+            self._pending = (generation, split, self._pending[2])
         if self._cancel_event.is_set():
+            self._pending = None
             self.query_cancelled.emit()
             return
 
         self.query_stage_started.emit("download")
         if self._annosaurus_client is None:
+            self._pending = None
             self.query_failed.emit("Query service is unavailable: no Annosaurus client")
             return
         worker = Worker(
@@ -315,9 +441,12 @@ class QueryController(QObject):
             request,
             total_rows,
             generation,
+            split,
         )
         worker.signals.result.connect(self._on_download_result)
-        worker.signals.error.connect(self._on_error)
+        worker.signals.error.connect(
+            lambda error, generation=generation: self._on_error(error, generation)
+        )
         QThreadPool.globalInstance().start(worker)
 
     def _on_download_result(self, payload: tuple) -> None:
@@ -325,6 +454,7 @@ class QueryController(QObject):
         if generation != self._request_generation:
             return
         if self._cancel_event.is_set():
+            self._pending = None
             self.query_cancelled.emit()
             return
 
@@ -337,7 +467,9 @@ class QueryController(QObject):
             raw_tsv,
         )
         worker.signals.result.connect(self._on_result)
-        worker.signals.error.connect(self._on_error)
+        worker.signals.error.connect(
+            lambda error, generation=generation: self._on_error(error, generation)
+        )
         QThreadPool.globalInstance().start(worker)
 
     def _on_result(self, payload: tuple) -> None:
@@ -350,22 +482,33 @@ class QueryController(QObject):
         if generation != self._request_generation:
             return
         if self._cancel_event.is_set():
+            self._pending = None
             self.query_cancelled.emit()
             return
 
+        pending = self._pending
+        if pending is not None and pending[0] == generation:
+            _gen, self._split_plan, self._ranked = pending
+        self._pending = None
         self._last_request = request
         self._total_rows = total
-        page = 1 + request.offset // request.limit
-        total_pages = total // request.limit + (1 if total % request.limit else 0)
+        limit = max(1, request.limit or 1)
+        page = 1 + request.offset // limit
+        total_pages = total // limit + (1 if total % limit else 0)
         _LOG.info("Query complete: %d total rows, page %d/%d", total, page, total_pages)
         self.results_ready.emit(headers, rows, page, total_pages, total)
 
-    def _on_error(self, error: tuple) -> None:
+    def _on_error(self, error: tuple, generation: int | None = None) -> None:
         """Handle a query failure.
 
         Args:
             error: ``(exc_type, exc_value, traceback)`` from the worker.
+            generation: Request generation the failing worker belonged to;
+                failures of superseded queries are ignored.
         """
+        if generation is not None and generation != self._request_generation:
+            return
+        self._pending = None
         exc_type, exc_value, _tb = error
         msg = f"{exc_type.__name__}: {exc_value}"
         _LOG.error("Query failed: %s", msg)

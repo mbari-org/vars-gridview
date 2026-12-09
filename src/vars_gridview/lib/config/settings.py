@@ -98,6 +98,8 @@ class AppSettings:
         username: Last-used VARS username.
         label_font_size: Font size (pt) for bounding-box labels.
         selection_highlight_color: Hex colour string for the selection highlight.
+        show_other_frame_boxes: Also show, in the image view, the frame's boxes
+            that the query didn't return (grey, dotted; resizable and relabelable).
         sharktopoda_host: Hostname / IP of the Sharktopoda video player.
         sharktopoda_outgoing_port: UDP port for outgoing Sharktopoda messages.
         sharktopoda_incoming_port: UDP port for incoming Sharktopoda responses.
@@ -106,6 +108,10 @@ class AppSettings:
         embeddings_enabled: Whether embedding-backed similarity features are active.
         embedding_service_url: Base URL of the embedding HTTP service.
         embedding_model_name: Image model name to use on the embedding service.
+        vector_db_enabled: Use embeddings already stored in the VARS vector
+            database (Qdrant) for tiles that have one, before computing any.
+        vector_db_url: Base URL of the VARS vector database (Qdrant REST).
+        vector_db_collection: Qdrant collection holding VARS annotations.
         gui_geometry: Saved ``QMainWindow`` geometry bytes.
         gui_window_state: Saved ``QMainWindow`` toolbar/dock state bytes.
         gui_splitter1_state: Saved state of the main horizontal splitter.
@@ -145,6 +151,9 @@ class AppSettings:
             str,
             DEFAULT_SELECTION_HIGHLIGHT_COLOR,
         )
+        self.show_other_frame_boxes: SettingProxy[bool] = SettingProxy(
+            _s, "appearance/show_other_frame_boxes", bool, True
+        )
 
         # ── Sharktopoda video player ───────────────────────────────────────────
         self.sharktopoda_host: SettingProxy[str] = SettingProxy(
@@ -183,6 +192,18 @@ class AppSettings:
             "embeddings/model_name",
             str,
             "dinov3",
+        )
+        self.vector_db_enabled: SettingProxy[bool] = SettingProxy(
+            _s, "embeddings/vector_db_enabled", bool, True
+        )
+        self.vector_db_url: SettingProxy[str] = SettingProxy(
+            _s,
+            "embeddings/vector_db_url",
+            str,
+            "http://scirocco.shore.mbari.org:6333",
+        )
+        self.vector_db_collection: SettingProxy[str] = SettingProxy(
+            _s, "embeddings/vector_db_collection", str, "vars_annotations"
         )
 
         # ── GUI persistence ────────────────────────────────────────────────────

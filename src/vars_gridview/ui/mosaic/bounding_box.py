@@ -16,6 +16,13 @@ if TYPE_CHECKING:
     from vars_gridview.ui.mosaic.rect_widget import RectWidget
 
 
+# Boxes on the frame that the query didn't return ("other boxes"): grey,
+# dashed, thinner than the query's boxes and drawn under them.
+OTHER_BOX_COLOR = (165, 165, 165)
+OTHER_BOX_WIDTH = 2
+OTHER_BOX_Z = 5  # query boxes keep pyqtgraph's ROI default (10)
+
+
 class BoundingBox(pg.RectROI):
     """
     A class to represent a bounding box in an image.
@@ -45,6 +52,9 @@ class BoundingBox(pg.RectROI):
         delete_callback=None,
         color: tuple[int, int, int] = (255, 0, 0),
         label: str = "ROI",
+        other: bool = False,
+        change_other_concept_callback=None,
+        activated_callback=None,
     ) -> None:
         """Construct a bounding-box overlay.
 
@@ -63,24 +73,47 @@ class BoundingBox(pg.RectROI):
             delete_callback: Optional callback for deletion.
             color: RGB fill colour for the box pen. Defaults to red.
             label: Display label. Defaults to ``"ROI"``.
+            other: The box is one of the frame's boxes the query didn't return
+                (shown gray and dashed, under the query's boxes). Once clicked
+                it can be moved, resized and relabeled, but it has no tile in
+                the mosaic, so clicking it selects nothing.
+            change_other_concept_callback: For an *other* box, called as
+                ``(association) -> concept|None``; it asks for the concept and
+                sets it on the association (saved with the next save).
+            activated_callback: For an *other* box, called as ``(box)`` when
+                it is clicked. Other boxes can be moved or resized only once
+                clicked (see :meth:`set_editable`): a frame can have ~100 of
+                them, so a drag that starts on one while panning must pan, not
+                move a box that is then saved to VARS; and eight handles each
+                buried the small ones. The callback locks the one clicked
+                before.
         """
+        if other:
+            color = OTHER_BOX_COLOR
         pg.RectROI.__init__(
             self,
             pos,
             size,
-            pen=pg.mkPen(color, width=3, style=QtCore.Qt.PenStyle.DashLine),
+            pen=pg.mkPen(
+                color,
+                width=OTHER_BOX_WIDTH if other else 3,
+                style=QtCore.Qt.PenStyle.DashLine,
+            ),
             invertible=True,
             rotatable=False,
             removable=False,
             sideScalers=True,
             maxBounds=max_bounds,
         )
+        self.other = other
         self.association = association
         self.rect_widget = rect_widget
         self.image_mosaic = image_mosaic
         self._change_concept_callback = change_concept_callback
         self._change_part_callback = change_part_callback
         self._delete_callback = delete_callback
+        self._change_other_concept_callback = change_other_concept_callback
+        self._activated_callback = activated_callback
 
         # GUI things. RectROI.__init__ (with sideScalers=True) already adds
         # scale handles at the top-right corner and the top/right edge
@@ -92,12 +125,16 @@ class BoundingBox(pg.RectROI):
         self.addScaleHandle([0, 0.5], [1, 0.5])
         self.addScaleHandle([0.5, 0], [0.5, 1])
         self.addTranslateHandle([0.5, 0.5])
+        if other:
+            self.set_editable(False)
 
         self.label = label
         self.color = color
         self.textItem = None
 
         self.view = view
+        if other:
+            self.setZValue(OTHER_BOX_Z)
         self.view.addItem(self)
         self.draw_name()
 
@@ -114,26 +151,75 @@ class BoundingBox(pg.RectROI):
         """
         Connect signals and slots.
 
-        The slots below close over ``self``, which creates a reference cycle
-        (this object's own signal-connection list ends up holding a reference
-        back to itself). That cycle can only be broken by Python's cyclic GC,
-        which races with Qt's own C++-side teardown of the scene graph and can
-        segfault (same failure mode as pyqtgraph#1628). ``remove()``
-        disconnects everything below before dropping the item from the scene
-        so it is freed deterministically by refcounting instead.
+        The slots below close over ``self``, a reference cycle that only
+        Python's cyclic GC can break, and a GC-driven teardown racing Qt's own
+        can segfault (pyqtgraph#1628). ``remove()`` therefore disconnects them
+        and hands the items to Qt's ``deleteLater``, so the C++ objects are
+        destroyed on the GUI thread whenever Python frees the wrappers.
+
+        The connections are kept so ``remove()`` can undo exactly these. A
+        bare ``self.disconnect()`` also cut Qt's internal ``destroyed``
+        connection, which Qt warns about once per box ("wildcard call
+        disconnects from destroyed signal of BoundingBox").
         """
-        self.sigRemoveRequested.connect(lambda _: self.remove())
-        self.sigRegionChanged.connect(self.draw_name)
-        self.sigRegionChanged.connect(self._dirty)
-        self.sigRegionChangeFinished.connect(self.update_association_box)
-        self.sigClicked.connect(
-            lambda _, ev: self.rect_widget.clicked.emit(self.rect_widget, ev)
-        )
+        self._connections = [
+            (self.sigRemoveRequested, lambda _: self.remove()),
+            (self.sigRegionChanged, self.draw_name),
+            (self.sigRegionChanged, self._dirty),
+            (self.sigRegionChangeFinished, self.update_association_box),
+        ]
+        if self.other:  # no tile to select: clicking shows its handles
+            self._connections.append((self.sigClicked, lambda *_: self._activate()))
+        else:
+            self._connections.append(
+                (
+                    self.sigClicked,
+                    lambda _, ev: self.rect_widget.clicked.emit(self.rect_widget, ev),
+                )
+            )
+        for signal, slot in self._connections:
+            signal.connect(slot)
+
+    def set_editable(self, editable: bool) -> None:
+        """Let the box be moved and resized, or not.
+
+        Locked, its handles are hidden (hidden items get no mouse events) and
+        a drag that starts on it isn't taken (pyqtgraph's ROI checks
+        ``translatable`` / ``resizable``), so it falls through to the view,
+        which pans. Clicks still reach the box.
+        """
+        self.translatable = editable
+        self.resizable = editable
+        for handle in self.getHandles():
+            handle.setVisible(editable)
+
+    @property
+    def editable(self) -> bool:
+        return self.translatable
+
+    def _activate(self) -> None:
+        """An other box was clicked: make it editable (and let the handler
+        lock the box clicked before)."""
+        self.set_editable(True)
+        if self._activated_callback is not None:
+            self._activated_callback(self)
+
+    def _disconnect(self) -> None:
+        """Undo the connections made in :meth:`_connect`, and only those."""
+        connections, self._connections = self._connections, []
+        for signal, slot in connections:
+            try:
+                signal.disconnect(slot)
+            except (TypeError, RuntimeError):
+                pass  # already disconnected
 
     def _setup_menu(self) -> None:
         """
         Set up the context menu for the bounding box.
         """
+        if self.other:
+            self._menu.addAction("Edit label...", self._do_change_other_concept)
+            return
         self._menu.addAction("Change concept", self._do_change_concept)
         self._menu.addAction("Change part", self._do_change_part)
         self._menu.addSeparator()
@@ -173,6 +259,16 @@ class BoundingBox(pg.RectROI):
             "Concept-change callback is not configured for BoundingBox context action"
         )
 
+    def _do_change_other_concept(self) -> None:
+        """Relabel an other box (context menu). Saved with the next save,
+        like a resize."""
+        if self._change_other_concept_callback is None:
+            LOGGER.error("Concept-change callback is not configured for other boxes")
+            return
+        if self._change_other_concept_callback(self.association):
+            self.dirty = True
+            self.update_label()
+
     def _do_change_part(self) -> None:
         """
         Change the part of the bounding box (clicked from context menu).
@@ -208,7 +304,13 @@ class BoundingBox(pg.RectROI):
         """
         x, y, w, h = self.get_box()
         self.association.update_data(x=x, y=y, width=w, height=h)
-        self.rect_widget.request_roi_refresh()
+        if self.other:
+            return  # no tile shows it
+        # The box dragged may belong to another tile of this frame than the
+        # one clicked: refresh the tile(s) actually showing it.
+        refresh = getattr(self.image_mosaic, "refresh_tiles_for_association", None)
+        if refresh is None or not refresh(self.association):
+            self.rect_widget.request_roi_refresh()
 
     def update_label(self) -> None:
         """
@@ -221,9 +323,15 @@ class BoundingBox(pg.RectROI):
         """
         Remove the bounding box from the view.
         """
-        self.disconnect()
+        self._disconnect()
         self.view.removeItem(self.textItem)
         self.view.removeItem(self)
+        # removeItem hands ownership back to Python; left to the garbage
+        # collector, the items (and their handles' menus) can be destroyed at
+        # an arbitrary time on an arbitrary thread -- the pyqtgraph segfault
+        # this module's docstring mentions. Let Qt delete them on its loop.
+        self.textItem.deleteLater()
+        self.deleteLater()
 
     def get_box(self) -> list[float]:
         """Return ``[x, y, width, height]`` coordinates of the bounding box, in
@@ -261,8 +369,8 @@ class BoundingBox(pg.RectROI):
         if self.textItem is None:
             self.textItem = pg.TextItem(
                 text=self.label,
-                color=(255, 255, 255),
-                fill=(70, 70, 70),
+                color=(225, 225, 225) if self.other else (255, 255, 255),
+                fill=(60, 60, 60, 150) if self.other else (70, 70, 70),
                 anchor=(0, 1),
             )
             self.textItem.setPos(x, y)
