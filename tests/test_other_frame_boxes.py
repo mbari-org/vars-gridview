@@ -180,7 +180,7 @@ def test_other_box_relabel_from_its_menu() -> None:
     handler.add_other_boxes(rect, [other], 100, 100)
     box = next(b for b in handler.boxes if b.other)
 
-    assert [a.text() for a in box._menu.actions()] == ["Edit label…"]
+    assert [a.text() for a in box._menu.actions()] == ["Edit label..."]
     box._do_change_other_concept()
 
     assert box.dirty and box.label == "Heterochone calyx"
@@ -275,7 +275,7 @@ def test_other_boxes_off_in_settings_fetches_nothing() -> None:
     assert loaded == [] and handler.added == []
 
 
-def test_other_box_handles_show_only_once_clicked() -> None:
+def test_other_box_is_locked_until_clicked() -> None:
     a, b = _assoc("Farrea", x=40), _assoc("Porifera", x=70)
     rect = _rect([_assoc("Munida")])
     handler = _handler()
@@ -288,10 +288,65 @@ def test_other_box_handles_show_only_once_clicked() -> None:
         return [h.isVisible() for h in box.getHandles()]
 
     assert not any(shown(first)) and not any(shown(second))
-    assert all(shown(query_box))
+    assert not first.editable and not first.resizable and not second.editable
+    assert all(shown(query_box)) and query_box.editable
 
     first._activate()
     assert all(shown(first)) and not any(shown(second))
+    assert first.editable and first.resizable and not second.editable
     second._activate()
     assert not any(shown(first)) and all(shown(second))
+    assert not first.editable and not first.resizable and second.editable
     assert all(shown(query_box))
+
+
+class _Drag:
+    """The parts of pyqtgraph's MouseDragEvent that ROI.mouseDragEvent reads."""
+
+    def __init__(self, modifiers=QtCore.Qt.KeyboardModifier.NoModifier):
+        self._mods, self.accepted = modifiers, None
+
+    def isStart(self):
+        return True
+
+    def isFinish(self):
+        return False
+
+    def button(self):
+        return QtCore.Qt.MouseButton.LeftButton
+
+    def modifiers(self):
+        return self._mods
+
+    def buttonDownPos(self, *_):
+        return QtCore.QPointF(1, 1)
+
+    def pos(self):
+        return QtCore.QPointF(1, 1)
+
+    def accept(self):
+        self.accepted = True
+
+    def ignore(self):
+        self.accepted = False
+
+
+def test_drag_on_a_locked_other_box_is_left_to_the_view() -> None:
+    rect = _rect([_assoc("Munida")])
+    handler = _handler()
+    handler.add_annotation(0, rect)
+    handler.add_other_boxes(rect, [_assoc("Farrea", x=60)], 100, 100)
+    box = next(b for b in handler.boxes if b.other)
+
+    for mods in (
+        QtCore.Qt.KeyboardModifier.NoModifier,
+        QtCore.Qt.KeyboardModifier.ControlModifier,
+    ):
+        drag = _Drag(mods)
+        box.mouseDragEvent(drag)
+        assert drag.accepted is False  # not taken: the view pans
+
+    box._activate()
+    drag = _Drag()
+    box.mouseDragEvent(drag)
+    assert drag.accepted is True

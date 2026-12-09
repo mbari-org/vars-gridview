@@ -35,8 +35,8 @@ class AppearanceTab(AbstractSettingsTab):
         self.show_other_boxes_checkbox = QtWidgets.QCheckBox()
         self.show_other_boxes_checkbox.setToolTip(
             "In the image view, also show the frame's boxes that the query didn't "
-            "return (grey, dashed). They can be resized, and relabelled from "
-            "their right-click menu."
+            "return (gray, dashed). Click one to move or resize it, or relabel "
+            "it from its right-click menu."
         )
         self.show_other_boxes_checkbox.setChecked(
             bool(self._settings.show_other_frame_boxes.value)

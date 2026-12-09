@@ -74,17 +74,19 @@ class BoundingBox(pg.RectROI):
             color: RGB fill colour for the box pen. Defaults to red.
             label: Display label. Defaults to ``"ROI"``.
             other: The box is one of the frame's boxes the query didn't return
-                (shown grey and dashed, under the query's boxes). It can be
-                resized and relabelled, but has no tile in the mosaic, so
-                clicking it selects nothing.
+                (shown gray and dashed, under the query's boxes). Once clicked
+                it can be moved, resized and relabeled, but it has no tile in
+                the mosaic, so clicking it selects nothing.
             change_other_concept_callback: For an *other* box, called as
                 ``(association) -> concept|None``; it asks for the concept and
                 sets it on the association (saved with the next save).
             activated_callback: For an *other* box, called as ``(box)`` when
-                it is clicked. Other boxes show their resize handles only
-                once clicked (a frame can have ~100 of them, and eight handles
-                each buried the small ones); the callback hides the handles of
-                the one clicked before.
+                it is clicked. Other boxes can be moved or resized only once
+                clicked (see :meth:`set_editable`): a frame can have ~100 of
+                them, so a drag that starts on one while panning must pan, not
+                move a box that is then saved to VARS; and eight handles each
+                buried the small ones. The callback locks the one clicked
+                before.
         """
         if other:
             color = OTHER_BOX_COLOR
@@ -124,7 +126,7 @@ class BoundingBox(pg.RectROI):
         self.addScaleHandle([0.5, 0], [0.5, 1])
         self.addTranslateHandle([0.5, 0.5])
         if other:
-            self.show_handles(False)
+            self.set_editable(False)
 
         self.label = label
         self.color = color
@@ -178,15 +180,27 @@ class BoundingBox(pg.RectROI):
         for signal, slot in self._connections:
             signal.connect(slot)
 
-    def show_handles(self, visible: bool) -> None:
-        """Show or hide the resize/move handles."""
+    def set_editable(self, editable: bool) -> None:
+        """Let the box be moved and resized, or not.
+
+        Locked, its handles are hidden (hidden items get no mouse events) and
+        a drag that starts on it isn't taken (pyqtgraph's ROI checks
+        ``translatable`` / ``resizable``), so it falls through to the view,
+        which pans. Clicks still reach the box.
+        """
+        self.translatable = editable
+        self.resizable = editable
         for handle in self.getHandles():
-            handle.setVisible(visible)
+            handle.setVisible(editable)
+
+    @property
+    def editable(self) -> bool:
+        return self.translatable
 
     def _activate(self) -> None:
-        """An other box was clicked: show its handles (and let the handler
-        hide those of the box clicked before)."""
-        self.show_handles(True)
+        """An other box was clicked: make it editable (and let the handler
+        lock the box clicked before)."""
+        self.set_editable(True)
         if self._activated_callback is not None:
             self._activated_callback(self)
 
@@ -204,7 +218,7 @@ class BoundingBox(pg.RectROI):
         Set up the context menu for the bounding box.
         """
         if self.other:
-            self._menu.addAction("Edit label…", self._do_change_other_concept)
+            self._menu.addAction("Edit label...", self._do_change_other_concept)
             return
         self._menu.addAction("Change concept", self._do_change_concept)
         self._menu.addAction("Change part", self._do_change_part)

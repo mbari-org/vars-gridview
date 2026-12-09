@@ -168,9 +168,10 @@ class BoxHandler:
         :func:`~vars_gridview.services.localization_loader.load_frame_boxes`);
         those the query already shows (the tiles' own, deleted ones included)
         and those already shown as other boxes are skipped. They are drawn
-        grey and dashed under the query's boxes; they can be resized and
-        relabelled, and are saved like the query's boxes (when the selection
-        changes, and on quit).
+        gray and dashed under the query's boxes. Each is locked until clicked
+        (so dragging across a crowded frame pans instead of moving one); then
+        it can be moved, resized and relabeled, and is saved like the query's
+        boxes (when the selection changes, and on quit).
 
         Returns:
             How many were added.
@@ -204,10 +205,10 @@ class BoxHandler:
         return added
 
     def _on_other_box_activated(self, active: BoundingBox) -> None:
-        """Only the last clicked other box shows its handles."""
+        """Only the last clicked other box is editable."""
         for box in self.boxes:
             if box.other and box is not active:
-                box.show_handles(False)
+                box.set_editable(False)
 
     def has_other_boxes(self) -> bool:
         """Whether any of the frame's other boxes are shown."""
