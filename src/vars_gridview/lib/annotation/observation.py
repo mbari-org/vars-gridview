@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from uuid import UUID
 
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
 
 
 class Observation(BaseModel):
@@ -26,6 +26,13 @@ class Observation(BaseModel):
     observer: str
     group: str
     imaged_moment_uuid: UUID
+
+    @field_validator("group", mode="before")
+    @classmethod
+    def _no_group(cls, value: object) -> object:
+        """VARS leaves the group empty (null) on many observations; that's
+        no group, not an invalid observation whose boxes are dropped."""
+        return "" if value is None else value
 
 
 __all__ = ["Observation"]
