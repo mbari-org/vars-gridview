@@ -63,3 +63,16 @@ def test_localization_store_maps_metadata_and_extracts_bounding_boxes():
     group = next(iter(store.association_groups.values()))
     assert len(group) == 1
     assert str(group[0].uuid) == "44444444-4444-4444-4444-444444444444"
+
+
+def test_observation_with_no_group_keeps_its_box() -> None:
+    # VARS leaves the group null on many observations; their boxes still show.
+    row = _make_row("44444444-4444-4444-4444-444444444444").model_copy(
+        update={"observation_group": None}
+    )
+    store = LocalizationStore()
+    store.map_metadata([row])
+    store.extract_associations([row])
+    observation = store.observations[row.observation_uuid]
+    assert observation.group == ""
+    assert sum(len(g) for g in store.association_groups.values()) == 1
