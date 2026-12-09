@@ -87,7 +87,7 @@ SHOWN_VALUES = 8
 def _summarise(values: list[Any]) -> str:
     shown = ", ".join(map(str, values[:SHOWN_VALUES]))
     if len(values) > SHOWN_VALUES:
-        shown += f", … ({len(values):,} in all)"
+        shown += f", ... ({len(values):,} in all)"
     return shown
 
 
@@ -591,7 +591,7 @@ class BulkInputDialog(QDialog):
         button_layout = QHBoxLayout()
         self._add_button = QPushButton("Add")
         self._delete_button = QPushButton("Delete Selected")
-        self._open_button = QPushButton("Open File…")
+        self._open_button = QPushButton("Open File...")
         self._open_button.setToolTip(
             f"Add {self._noun}s from a text file, one per line"
         )
@@ -624,7 +624,7 @@ class BulkInputDialog(QDialog):
         self.dialog_buttons.rejected.connect(self.reject)
         self._input.returnPressed.connect(self.add_items)
 
-    # ── Parsing and checking (overridden per kind of value) ───────────────────
+    # --- Parsing and checking (overridden per kind of value) ---
 
     def parse_text(self, text: str) -> list[str]:
         """Split typed or pasted text into values."""
@@ -639,7 +639,7 @@ class BulkInputDialog(QDialog):
         """Return ``(accepted, rejected)``; accepted values may be normalised."""
         return values, []
 
-    # ── Adding and removing ───────────────────────────────────────────────────
+    # --- Adding and removing ---
 
     def _append(self, values: Iterable[str]) -> int:
         """List the values not already listed; return how many were new."""
@@ -724,12 +724,12 @@ class BulkInputDialog(QDialog):
         shown = "\n".join(rejected[:SHOWN_REJECTED])
         more = len(rejected) - SHOWN_REJECTED
         if more > 0:
-            shown += f"\n… and {more:,} more"
+            shown += f"\n... and {more:,} more"
         QMessageBox.warning(
             self,
             f"Invalid {self._item_label}s",
             f"{_plural(len(rejected), 'value')} "
-            f"{'was' if len(rejected) == 1 else 'were'} not recognised as "
+            f"{'was' if len(rejected) == 1 else 'were'} not recognized as "
             f"{label}s and {'was' if len(rejected) == 1 else 'were'} not "
             f"added:\n\n{shown}",
         )
@@ -771,11 +771,13 @@ class BulkUUIDInputDialog(BulkInputDialog):
         accepted, rejected = [], []
         for value in values:
             try:
-                UUID(value)
+                uuid = UUID(value)
             except ValueError:
                 rejected.append(value)
             else:
-                accepted.append(value)
+                # The canonical form: UUID() also takes undashed, upper-case
+                # and braced UUIDs, which the query wouldn't match.
+                accepted.append(str(uuid))
         return accepted, rejected
 
     @classmethod

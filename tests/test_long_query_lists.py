@@ -33,7 +33,7 @@ def _params(where: list[QueryConstraint]) -> int:
     return n
 
 
-# ── split_where ───────────────────────────────────────────────────────────────
+# --- split_where ---
 
 
 def test_short_query_isnt_split() -> None:
@@ -81,7 +81,7 @@ def test_two_long_lists_are_refused() -> None:
         )
 
 
-# ── page_slices ───────────────────────────────────────────────────────────────
+# --- page_slices ---
 
 
 @pytest.mark.parametrize(
@@ -103,7 +103,7 @@ def test_page_slices_skip_empty_pieces() -> None:
     assert page_slices([2, 0, 3], 1, 2) == [(0, 1, 1), (2, 0, 1)]
 
 
-# ── the controller against a fake Annosaurus ──────────────────────────────────
+# --- the controller against a fake Annosaurus ---
 
 
 class _Response:

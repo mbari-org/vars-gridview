@@ -41,7 +41,7 @@ def test_open_file_of_forty_thousand_uuids(tmp_path, monkeypatch, warnings) -> N
     path = tmp_path / "uuids.csv"
     # A header, a repeat, quotes, blank lines and Windows line ends.
     lines = ["association_uuid", *uuids, uuids[0], f'"{uuids[1]}"', ""]
-    path.write_bytes(("﻿" + "\r\n".join(lines)).encode())
+    path.write_bytes(("\ufeff" + "\r\n".join(lines)).encode())
     _pick(monkeypatch, path)
 
     dialog = BulkUUIDInputDialog()
@@ -49,10 +49,20 @@ def test_open_file_of_forty_thousand_uuids(tmp_path, monkeypatch, warnings) -> N
     dialog.open_file()
     elapsed = time.perf_counter() - start
 
-    assert dialog.items() == uuids
+    assert dialog.items() == [u.lower() for u in uuids]  # canonical form
     assert elapsed < 2.0
     assert len(warnings) == 1 and "association_uuid" in warnings[0]
     assert "40,000" in dialog._count_label.text()
+
+
+def test_uuids_are_added_in_canonical_form(warnings) -> None:
+    # UUID() takes these forms too, but the query matches only the canonical one.
+    value = uuid.uuid4()
+    dialog = BulkUUIDInputDialog()
+    dialog._input.setText(f"{value.hex.upper()}\n{{{value}}}\nurn:uuid:{value}")
+    dialog.add_items()
+    assert dialog.items() == [str(value)]  # one, as typed three ways
+    assert warnings == []
 
 
 def test_paste_more_than_the_old_cap(warnings) -> None:
@@ -118,6 +128,6 @@ def test_long_lists_are_summarised_in_the_query() -> None:
     concepts = ConceptInConstraintResult(
         "Concepts", [f"c{i}" for i in range(3_000)], "concept"
     )
-    assert str(concepts).endswith("… (3,000 in all)")
+    assert str(concepts).endswith("... (3,000 in all)")
     uuids = UUIDInConstraintResult("Association UUID", ["x"] * 40_000, "a")
     assert str(uuids) == "Association UUID: (40,000 items)"

@@ -1,4 +1,5 @@
 """Worker must not raise when Qt deleted its signals first (app quitting)."""
+
 from PyQt6 import sip
 from PyQt6.QtCore import QCoreApplication
 
