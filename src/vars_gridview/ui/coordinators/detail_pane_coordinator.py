@@ -40,7 +40,7 @@ def display_rgb(
             try:
                 bgr = corrector.apply(bgr, frame_key, params)
             except Exception as exc:  # noqa: BLE001 -- show the original instead
-                LOGGER.error(f"Colour correction failed for the image view: {exc}")
+                LOGGER.error(f"Color correction failed for the image view: {exc}")
         bgr = brightness_contrast(bgr, adjustment.brightness, adjustment.contrast)
     return np.ascontiguousarray(cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB))
 
@@ -254,7 +254,7 @@ class DetailPaneCoordinator(QtCore.QObject):
             try:
                 params = measure_pixels(image)
             except Exception as exc:  # noqa: BLE001
-                LOGGER.error(f"Could not measure frame colour: {exc}")
+                LOGGER.error(f"Could not measure frame color: {exc}")
         rgb = display_rgb(image, adjustment, corrector, frame_key, params)
         return generation, needs_autorange, image, rgb, False, params, adjustment
 

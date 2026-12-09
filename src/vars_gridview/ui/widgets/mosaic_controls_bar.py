@@ -156,7 +156,7 @@ class MosaicControlsBar(QtWidgets.QWidget):
         # -- view row --------------------------------------------------------
         self.colour_box = QtWidgets.QCheckBox("Color-correct")
         self.colour_box.setToolTip(
-            "Remove the water's colour cast and restore contrast and colour in "
+            "Remove the water's color cast and restore contrast and color in "
             "what you see. Display only: labels, boxes and embeddings use the "
             "original pixels. Tiles are corrected from their own crop until the "
             "full frame has been shown (click a tile); then every tile from "
@@ -169,7 +169,7 @@ class MosaicControlsBar(QtWidgets.QWidget):
         self.local_contrast_slider.setRange(0, LOCAL_CONTRAST_MAX_STEPS)
         self.local_contrast_slider.setFixedWidth(90)
         self.local_contrast_slider.setToolTip(
-            "CLAHE on the colour-corrected display: brings out faint, "
+            "CLAHE on the color-corrected display: brings out faint, "
             "low-contrast detail, but also grain. Off at the far left."
         )
         self.local_contrast_slider.valueChanged.connect(self._schedule_display)
@@ -372,7 +372,7 @@ class MosaicControlsBar(QtWidgets.QWidget):
             tooltip = "Hidden by the confidence range, per label:\n" + "\n".join(
                 shown_lines
             )
-        self.filter_status.setText(" · ".join(parts))
+        self.filter_status.setText(" | ".join(parts))
         self.filter_status.setToolTip(tooltip)
 
     # -- view -----------------------------------------------------------------

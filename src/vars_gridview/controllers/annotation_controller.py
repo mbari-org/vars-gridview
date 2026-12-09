@@ -319,7 +319,7 @@ class AnnotationController(QObject):
         _LOG.error("Annotation operation failed: %s", msg)
         self.operation_failed.emit(msg)
 
-    # ── Bulk partial label ─────────────────────────────────────────────────────
+    # --- Bulk partial label ---
 
     def label_selected_partial(
         self,
@@ -368,7 +368,7 @@ class AnnotationController(QObject):
             desc, self._apply_labels, list(associations), canonical, part, observer
         )
 
-    # ── Worker functions (run off-thread) ──────────────────────────────────────
+    # --- Worker functions (run off-thread) ---
 
     def _apply_labels(
         self,
