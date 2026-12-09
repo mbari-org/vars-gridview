@@ -1,0 +1,7 @@
+{
+  "check": "uv run ruff check . && uv run pytest -q -x",
+  "check_timeout": 600,
+  "protected_paths": [
+    ".github/workflows/**"
+  ]
+}
