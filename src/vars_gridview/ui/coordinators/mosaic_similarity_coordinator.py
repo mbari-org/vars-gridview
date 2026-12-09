@@ -96,9 +96,10 @@ class MosaicSimilarityCoordinator(QtCore.QObject):
         self._space_getter = space_getter or (lambda: None)
         self._request = 0
         # Ranks the whole result when the query has more pages (see
-        # GlobalSimilarityCoordinator.try_start); returns False to rank here.
+        # GlobalSimilarityCoordinator.try_start): True if it does, else False
+        # or a note for the status line, and this page is ranked here.
         self.global_sort: (
-            Callable[[np.ndarray, str, bool, dict[str, np.ndarray]], bool] | None
+            Callable[[np.ndarray, str, bool, dict[str, np.ndarray]], bool | str] | None
         ) = None
 
     def _usable(self, rect_widget: RectWidget, space: str | None) -> bool:
@@ -169,19 +170,23 @@ class MosaicSimilarityCoordinator(QtCore.QObject):
             rw._embedding if self._usable(rw, space) else None for rw in rect_widgets
         ]
         query = clicked_rect._embedding if query is None else query
+        note = ""
         if self.global_sort is not None:
             local = {
                 str(rw.association_uuid).lower(): e
                 for rw, e in zip(rect_widgets, embeddings, strict=True)
                 if e is not None
             }
-            if self.global_sort(
+            ranking = self.global_sort(
                 np.asarray(query, np.float32),
                 clicked_rect.text_label,
                 same_class_only,
                 local,
-            ):
+            )
+            if ranking is True:
                 return  # ranking every page; the results reload ranked
+            if isinstance(ranking, str):
+                note = f" ({ranking})"
         labels = [rw.text_label for rw in rect_widgets]
         order, missing = rank_by_similarity(
             query, embeddings, labels, clicked_rect.text_label, same_class_only
@@ -199,15 +204,17 @@ class MosaicSimilarityCoordinator(QtCore.QObject):
             self._status_callback(
                 f"Sorted by similarity: {ranked:,} '{clicked_rect.text_label}' "
                 f"tiles ranked; the other {total - ranked:,} of {total:,} "
-                "(other labels, or no embedding yet) are after them"
+                "(other labels, or no embedding yet) are after them" + note
             )
         elif missing:
             self._status_callback(
                 f"Sorted by similarity: {total - missing:,} of {total:,} tiles "
-                f"ranked; {missing:,} without an embedding yet are after them"
+                f"ranked; {missing:,} without an embedding yet are after them" + note
             )
         else:
-            self._status_callback(f"Sorted by similarity: all {total:,} tiles ranked")
+            self._status_callback(
+                f"Sorted by similarity: all {total:,} tiles ranked" + note
+            )
 
     def _unavailable(self, message: str) -> None:
         LOGGER.warning(f"Find similar: {message}")

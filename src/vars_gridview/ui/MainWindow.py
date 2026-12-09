@@ -748,7 +748,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
     @QtCore.pyqtSlot()
     def _on_query_started(self) -> None:
-        if self._query_controller.is_ranked:
+        if self._query_controller.is_loading_ranked:
             # A page of a Find similar ranking: nothing is counted, and the
             # panel shouldn't read as if a new query were being run.
             self._query_progress.on_query_started(
@@ -824,9 +824,6 @@ class MainWindow(QtWidgets.QMainWindow):
         )
         self._refresh_filter_labels()
         self._query_progress.mark_done()
-        # Fetch the whole result's rows in the background so a Find similar
-        # on this multi-page query doesn't wait for them.
-        self._global_similarity.prefetch()
 
     def _refresh_filter_labels(self) -> None:
         """Offer the labels now in the results (with counts) in the filter."""
