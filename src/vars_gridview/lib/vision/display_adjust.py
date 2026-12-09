@@ -16,20 +16,28 @@ Colour correction (``ColourCorrector``), per image:
      pixels (overlays, borders) don't vote.
   3. One contrast stretch on luminance, the same for every channel so it
      can't shift hue, gain capped at 3x so flat frames aren't turned into
-     amplified noise, then a gamma (>= 0.6) that lifts a dark frame's median
+     amplified noise, then a gamma (>= 0.6) that lifts a dark image's median
      toward mid-grey. The top 0.5% maps to 92% white so bright sand doesn't
-     blow out.
+     blow out, and above 75% the stretch rolls off smoothly toward white
+     (``SHOULDER``) instead of clipping, so anything brighter than what the
+     stretch was measured on -- a lit animal in a dark frame -- keeps its
+     detail.
   4. A 1.15x saturation boost, and CLAHE on lightness only when "Local
      contrast" is turned up (off by default: it raises object contrast ~40%
      but fine grain ~55%).
 
 Steps 1-3 reduce to lookup tables, so applying them costs about one LUT pass.
 
-The parameters are best measured on the whole frame (a crop's own average is
-pulled toward grey). GridView gets tiles as server-side crops, so a tile is
-measured on its crop until the full frame has been seen -- e.g. when it is
-clicked and shown in the image view -- after which every tile from that frame
-uses the frame's parameters (``remember_frame``).
+Steps 1-2 (the colour balance) are best measured on the whole frame: a
+crop's own average is pulled toward grey. Step 3 (brightness and contrast) is
+always measured on the pixels being shown. A frame's stretch and gamma are set
+by its background -- mostly dark water -- and a small bright animal is often
+in the frame's top 0.5%, so a tile toned with the frame's numbers came out
+much brighter than the same tile toned on its own, with the animal clipped to
+white. GridView gets tiles as server-side crops, so a tile is balanced on its
+crop until the full frame has been seen -- e.g. when it is clicked and shown
+in the image view -- after which every tile from that frame takes the frame's
+balance (``remember_frame``) but keeps its own brightness and contrast.
 
 ``fix_fringes`` shifts red and blue back onto green (ECC on gradient
 magnitude, kept only if it measurably reduces fringing) and median-filters
@@ -54,6 +62,8 @@ import numpy as np
 WB_STRENGTH = 0.85
 WARM = np.array([0.92, 1.0, 1.04], np.float32)  # BGR gains on top of gray-world
 TOP = 0.92  # where the brightest 0.5% lands after the contrast stretch
+# Above this the stretch rolls off toward white instead of clipping at it.
+SHOULDER = 0.75
 MAX_CONTRAST_GAIN = 3.0
 SATURATION = 1.15
 MAX_REMEMBERED_FRAMES = 20_000  # (7,) float32 each: ~1 MB at the cap
@@ -66,9 +76,14 @@ def _compensate_red(red: np.ndarray, green: np.ndarray, k: float) -> np.ndarray:
     return red + k * (1.0 - red) * green
 
 
-def measure_pixels(bgr: np.ndarray) -> np.ndarray:
+def measure_pixels(bgr: np.ndarray, balance: np.ndarray | None = None) -> np.ndarray:
     """(7,) colour parameters ``[k, gain_b, gain_g, gain_r, lo, scale, gamma]``
-    measured on *bgr* (downscaled internally to <= 256 px a side)."""
+    measured on *bgr* (downscaled internally to <= 256 px a side).
+
+    With *balance* (``[k, gain_b, gain_g, gain_r]``, e.g. the first four
+    parameters measured on the whole frame), that red compensation and those
+    gains are used instead of *bgr*'s own, and only the tone step is measured
+    on *bgr*."""
     scale = 256 / max(bgr.shape[:2])
     small = (
         cv2.resize(bgr, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
@@ -79,11 +94,18 @@ def measure_pixels(bgr: np.ndarray) -> np.ndarray:
     keep = (f.max(1) < 0.98) & (f.mean(1) > 0.02)
     if keep.sum() > 100:
         f = f[keep]
-    mean = f.mean(0)
-    k = max(0.0, float(mean[1] - mean[2]))
-    f[:, 2] = _compensate_red(f[:, 2], f[:, 1], k)
-    m = f.mean(0)
-    gains = np.clip((m.mean() / np.maximum(m, 1e-4)) ** WB_STRENGTH, 0.5, 3.0) * WARM
+    if balance is None:
+        mean = f.mean(0)
+        k = max(0.0, float(mean[1] - mean[2]))
+        f[:, 2] = _compensate_red(f[:, 2], f[:, 1], k)
+        m = f.mean(0)
+        gains = (
+            np.clip((m.mean() / np.maximum(m, 1e-4)) ** WB_STRENGTH, 0.5, 3.0) * WARM
+        )
+    else:
+        k = float(balance[0])
+        gains = np.asarray(balance[1:4], np.float32)
+        f[:, 2] = _compensate_red(f[:, 2], f[:, 1], k)
     lum = (f * gains) @ _LUMA
     lo, hi = np.percentile(lum, [0.5, 99.5])
     stretch = min(TOP / max(hi - lo, 1e-3), MAX_CONTRAST_GAIN)
@@ -93,8 +115,17 @@ def measure_pixels(bgr: np.ndarray) -> np.ndarray:
     return np.array([k, *gains, lo, stretch, gamma], np.float32)
 
 
+def _shoulder(y: np.ndarray) -> np.ndarray:
+    """Identity up to SHOULDER, then an exponential roll-off that meets it
+    with the same slope and approaches 1 without reaching it."""
+    width = 1.0 - SHOULDER
+    over = np.maximum(y - SHOULDER, 0.0) / width
+    return np.where(y > SHOULDER, SHOULDER + width * -np.expm1(-over), y)
+
+
 def _tone(x: np.ndarray, lo: float, scale: float, gamma: float) -> np.ndarray:
-    return (np.clip((x - lo) * scale, 0.0, 1.0) ** gamma * 255.0 + 0.5).astype(np.uint8)
+    y = np.clip(_shoulder((x - lo) * scale), 0.0, 1.0)
+    return (y**gamma * 255.0 + 0.5).astype(np.uint8)
 
 
 def _luts(p: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -131,7 +162,7 @@ class ColourCorrector:
 
     def remember_frame(self, frame_key: object, full_frame_bgr: np.ndarray) -> None:
         """Measure a full frame once so every tile cropped from it shares its
-        correction instead of each crop being measured on its own."""
+        colour balance instead of each crop being balanced on its own."""
         if frame_key is None or full_frame_bgr is None or full_frame_bgr.size == 0:
             return
         self.store_frame(frame_key, measure_pixels(full_frame_bgr))
@@ -171,15 +202,18 @@ class ColourCorrector:
         frame_key: object = None,
         params: np.ndarray | None = None,
     ) -> np.ndarray:
-        """Return a colour-corrected copy of *bgr* (BGR uint8), using *params*
-        if given, else the remembered frame's, else *bgr*'s own."""
+        """Return a colour-corrected copy of *bgr* (BGR uint8).
+
+        The colour balance (red compensation and gains) comes from *params*
+        if given, else the remembered frame's, else *bgr*'s own; brightness
+        and contrast are always measured on *bgr*, so a tile isn't toned for
+        the frame's dark background (see the module docstring)."""
         if bgr is None or bgr.size == 0 or bgr.ndim != 3 or bgr.shape[2] != 3:
             return bgr
         if params is None and frame_key is not None:
             with self._lock:
                 params = self._frames.get(frame_key)
-        if params is None:
-            params = measure_pixels(bgr)
+        params = measure_pixels(bgr, None if params is None else params[:4])
         lut_b, lut_g, lut_r = self._cached_luts(params)
         b, g, r = cv2.split(bgr)
         red = np.take(lut_r, (r.astype(np.intp) << 8) | g)
