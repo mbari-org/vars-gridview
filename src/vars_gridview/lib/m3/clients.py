@@ -115,8 +115,10 @@ def reauth(
 class M3Client:
     """Base HTTP client for an M3 microservice.
 
-    Maintains a :class:`~requests.Session` and provides convenience wrappers
-    for the four HTTP methods used by M3 (GET, PUT, POST, DELETE).
+    Keeps one :class:`~requests.Session` per thread (a Session isn't
+    thread-safe, and saves write from several threads at once) and one JWT
+    shared by all of them, and provides convenience wrappers for the four
+    HTTP methods used by M3 (GET, PUT, POST, DELETE).
 
     Args:
         base_url: Root URL of the service (trailing slashes are stripped).
@@ -124,7 +126,10 @@ class M3Client:
     """
 
     def __init__(self, base_url: str, api_key: str | None = None) -> None:
-        self._session = requests.Session()
+        self._local = threading.local()  # this thread's Session
+        # The JWT every request carries; replaced whole on re-authentication,
+        # so a request in flight on another thread keeps a consistent one.
+        self._auth: JWTAuth | None = None
         self._auth_lock = threading.Lock()
         self._api_key: str | None = api_key
         self.base_url = base_url  # uses the setter to strip trailing slash
@@ -149,8 +154,8 @@ class M3Client:
 
     @property
     def authenticated(self) -> bool:
-        """``True`` if the session has a :class:`JWTAuth` attached."""
-        return self._session.auth is not None
+        """``True`` once a :class:`JWTAuth` has been obtained."""
+        return self._auth is not None
 
     # ── HTTP helpers ────────────────────────────────────────────────────────────
 
@@ -165,25 +170,34 @@ class M3Client:
         """
         return self._base_url + path
 
+    @property
+    def _session(self) -> requests.Session:
+        """This thread's session."""
+        session = getattr(self._local, "session", None)
+        if session is None:
+            session = self._local.session = requests.Session()
+        return session
+
+    def _send(self, method: str, path: str, kwargs: dict) -> requests.Response:
+        kwargs.setdefault("timeout", DEFAULT_TIMEOUT)
+        kwargs.setdefault("auth", self._auth)
+        return self._session.request(method, self.url_to(path), **kwargs)
+
     def get(self, path: str, **kwargs) -> requests.Response:
         """Send a GET request to *path*."""
-        kwargs.setdefault("timeout", DEFAULT_TIMEOUT)
-        return self._session.get(self.url_to(path), **kwargs)
+        return self._send("GET", path, kwargs)
 
     def put(self, path: str, **kwargs) -> requests.Response:
         """Send a PUT request to *path*."""
-        kwargs.setdefault("timeout", DEFAULT_TIMEOUT)
-        return self._session.put(self.url_to(path), **kwargs)
+        return self._send("PUT", path, kwargs)
 
     def post(self, path: str, **kwargs) -> requests.Response:
         """Send a POST request to *path*."""
-        kwargs.setdefault("timeout", DEFAULT_TIMEOUT)
-        return self._session.post(self.url_to(path), **kwargs)
+        return self._send("POST", path, kwargs)
 
     def delete(self, path: str, **kwargs) -> requests.Response:
         """Send a DELETE request to *path*."""
-        kwargs.setdefault("timeout", DEFAULT_TIMEOUT)
-        return self._session.delete(self.url_to(path), **kwargs)
+        return self._send("DELETE", path, kwargs)
 
     # ── Authentication ──────────────────────────────────────────────────────────
 
@@ -201,23 +215,26 @@ class M3Client:
             ValueError: If no API key is available.
             requests.HTTPError: If the auth request fails.
         """
-        self._session.auth = None
         api_key = api_key or self._api_key
         if api_key is None:
             raise ValueError("An API key is required for authentication")
 
-        response = self.post(auth_path, headers={"Authorization": f"APIKEY {api_key}"})
+        response = self._session.post(
+            self.url_to(auth_path),
+            headers={"Authorization": f"APIKEY {api_key}"},
+            timeout=DEFAULT_TIMEOUT,
+        )
         response.raise_for_status()
 
         token: str = response.json()["access_token"]
-        self._session.auth = JWTAuth(token)
+        self._auth = JWTAuth(token)
 
     def reauthenticate(self) -> None:
         """Get a fresh JWT; concurrent callers that all saw the old one
         expire share a single re-authentication."""
-        stale = self._session.auth
+        stale = self._auth
         with self._auth_lock:
-            if self._session.auth is stale or self._session.auth is None:
+            if self._auth is stale or self._auth is None:
                 self.authenticate()
 
 
