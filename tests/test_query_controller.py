@@ -5,7 +5,7 @@ from vars_gridview.lib.m3.query import QueryConstraint
 def _build_request_from_execute(ctrl: QueryController):
     captured = {}
 
-    def _capture(request):
+    def _capture(request, *_args, **_kwargs):
         captured["request"] = request
 
     ctrl._dispatch = _capture  # type: ignore[method-assign]
@@ -17,7 +17,7 @@ def test_execute_builds_query_request_with_required_fields():
     ctrl = QueryController()
     captured = {}
 
-    def _capture(request):
+    def _capture(request, *_args, **_kwargs):
         captured["request"] = request
 
     ctrl._dispatch = _capture  # type: ignore[method-assign]
@@ -45,7 +45,7 @@ def test_paging_carries_previous_constraints():
     ctrl = QueryController()
     requests = []
 
-    def _capture(request):
+    def _capture(request, *_args, **_kwargs):
         requests.append(request)
 
     ctrl._dispatch = _capture  # type: ignore[method-assign]

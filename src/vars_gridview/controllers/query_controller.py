@@ -70,6 +70,11 @@ class QueryController(QObject):
         # True while the pages show the whole result in a given order (a
         # similarity ranking across all pages) instead of time order.
         self._ranked = False
+        # The plan and ranked flag of the load in flight: (generation, plan,
+        # ranked). They replace the two above only when its page arrives, so
+        # a load that fails or is canceled leaves the pages on screen as
+        # they were (Next keeps paging what's shown).
+        self._pending: tuple[int, SplitPlan | None, bool] | None = None
         # Bumped by each new query (not by paging), so results of an earlier
         # one can be told apart -- e.g. cached rows for Find similar.
         self._query_id = 0
@@ -97,6 +102,14 @@ class QueryController(QObject):
         """True while the pages are in a ranked order (see :meth:`show_ranked`)."""
         return self._ranked
 
+    @property
+    def is_loading_ranked(self) -> bool:
+        """True while the page being loaded is one of a ranked order."""
+        pending = self._pending
+        if pending is None or pending[0] != self._request_generation:
+            return False
+        return pending[2]
+
     def show_ranked(self, keys: list[tuple[str, str]]) -> None:
         """Page through the last query's rows in the order of *keys*
         (``(association UUID, image reference UUID)``), from page 1, e.g. the
@@ -104,8 +117,6 @@ class QueryController(QObject):
         last = self._last_request
         if last is None or not keys:
             return
-        self._split_plan = split_query.ranked_plan(last.where or [], keys)
-        self._ranked = True
         self._dispatch(
             QueryRequest(
                 select=last.select,
@@ -113,7 +124,9 @@ class QueryController(QObject):
                 order_by=last.order_by,
                 limit=last.limit,
                 offset=0,
-            )
+            ),
+            split_query.ranked_plan(last.where or [], keys),
+            ranked=True,
         )
 
     @property
@@ -172,8 +185,6 @@ class QueryController(QObject):
             limit: Maximum number of rows per page.
             offset: Row offset for the first page (default ``0``).
         """
-        self._split_plan = None  # a new query is counted afresh
-        self._ranked = False
         self._query_id += 1
         merged = merge_constraints(list(constraints))
         request = QueryRequest(
@@ -223,7 +234,7 @@ class QueryController(QObject):
             limit=limit,
             offset=offset,
         )
-        self._dispatch(request)
+        self._dispatch(request, None, ranked=False)  # a new query is counted afresh
 
     def has_next_page(self) -> bool:
         """True when a later page of the last query exists."""
@@ -275,11 +286,19 @@ class QueryController(QObject):
 
     # ── Private helpers ────────────────────────────────────────────────────────
 
-    def _dispatch(self, request: QueryRequest) -> None:
+    _KEEP = object()  # _dispatch: page the query on screen as it is
+
+    def _dispatch(
+        self, request: QueryRequest, plan=_KEEP, *, ranked: bool | None = None
+    ) -> None:
         """Dispatch *request* to a thread-pool worker.
 
         Args:
             request: The query to run.
+            plan: The split plan to load it with; by default the one of the
+                pages on screen (paging).
+            ranked: Whether its pages are in a ranked order; by default as
+                the pages on screen.
         """
         if self._annosaurus_client is None:
             self.query_failed.emit("Query service is unavailable: no Annosaurus client")
@@ -288,6 +307,13 @@ class QueryController(QObject):
         self._request_generation += 1
         generation = self._request_generation
         self._cancel_event = threading.Event()
+        if plan is self._KEEP:
+            plan = self._split_plan
+        self._pending = (
+            generation,
+            plan,
+            self._ranked if ranked is None else ranked,
+        )
 
         self.query_started.emit()
         self.query_stage_started.emit("count")
@@ -297,7 +323,7 @@ class QueryController(QObject):
             self._annosaurus_client,
             request,
             generation,
-            self._split_plan,
+            plan,
         )
         worker.signals.result.connect(self._on_count_result)
         worker.signals.error.connect(
@@ -397,13 +423,16 @@ class QueryController(QObject):
         request, total_rows, generation, split = payload
         if generation != self._request_generation:
             return
-        self._split_plan = split
+        if self._pending is not None and self._pending[0] == generation:
+            self._pending = (generation, split, self._pending[2])
         if self._cancel_event.is_set():
+            self._pending = None
             self.query_cancelled.emit()
             return
 
         self.query_stage_started.emit("download")
         if self._annosaurus_client is None:
+            self._pending = None
             self.query_failed.emit("Query service is unavailable: no Annosaurus client")
             return
         worker = Worker(
@@ -425,6 +454,7 @@ class QueryController(QObject):
         if generation != self._request_generation:
             return
         if self._cancel_event.is_set():
+            self._pending = None
             self.query_cancelled.emit()
             return
 
@@ -452,9 +482,14 @@ class QueryController(QObject):
         if generation != self._request_generation:
             return
         if self._cancel_event.is_set():
+            self._pending = None
             self.query_cancelled.emit()
             return
 
+        pending = self._pending
+        if pending is not None and pending[0] == generation:
+            _gen, self._split_plan, self._ranked = pending
+        self._pending = None
         self._last_request = request
         self._total_rows = total
         limit = max(1, request.limit or 1)
@@ -473,6 +508,7 @@ class QueryController(QObject):
         """
         if generation is not None and generation != self._request_generation:
             return
+        self._pending = None
         exc_type, exc_value, _tb = error
         msg = f"{exc_type.__name__}: {exc_value}"
         _LOG.error("Query failed: %s", msg)

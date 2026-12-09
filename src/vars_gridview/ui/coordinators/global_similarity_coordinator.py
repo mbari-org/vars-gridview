@@ -5,10 +5,9 @@ best matches on other pages out of sight. When the query has more than one
 page, this ranks its whole result instead:
 
 1. every row's box and label are fetched (one light query, split like any
-   long query -- see :func:`~vars_gridview.lib.m3.split_query.fetch_all`).
-   That starts in the background as soon as a multi-page query loads
-   (:meth:`GlobalSimilarityCoordinator.prefetch`), so Find similar usually
-   finds the rows already there: each Annosaurus request costs ~4 s;
+   long query -- see :func:`~vars_gridview.lib.m3.split_query.fetch_all`),
+   on the query's first Find similar; later ones on the same query reuse
+   them (each Annosaurus request costs ~4 s);
 2. the VARS vector database scores them all against the clicked tile on its
    own server (:meth:`~vars_gridview.lib.vision.vector_store.VarsVectorStore.rank`:
    ~0.4 s and 5 MB for 50,000 boxes, where downloading their vectors to rank
@@ -28,8 +27,9 @@ the status line says how many.
 from __future__ import annotations
 
 import json
+import threading
 from collections.abc import Callable
-from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import Future, InvalidStateError
 from uuid import UUID
 
 import numpy as np
@@ -40,6 +40,10 @@ from vars_gridview.lib.runtime.log import LOGGER
 from vars_gridview.lib.runtime.runnables import Worker
 
 COLUMNS = ["concept", "link_value"]
+
+PAGE_ONLY_NOTE = (
+    "this page only: turn on the VARS vector database in Settings to rank all pages"
+)
 
 Rows = tuple[list[str], list[list[str]]]  # (columns, rows) from fetch_all
 
@@ -120,13 +124,28 @@ class GlobalSimilarityCoordinator(QtCore.QObject):
         self._failed_callback = failed_callback
         self._request = 0
         self.summary: str | None = None  # status line for the ranked pages
-        # The rows of the query on screen, fetched once per query: (query id,
-        # future of (columns, rows)). A new query (or re-running one) gets a
-        # new id, so edits made since are picked up then; rows deleted
-        # meanwhile are simply missing from the pages (split_query.fetch_page).
+        # The rows of the query on screen, fetched on its first Find similar:
+        # (query id, future of (columns, rows)). A new query (or re-running
+        # one) gets a new id, so edits made since are picked up then; rows
+        # deleted meanwhile are simply missing from the pages
+        # (split_query.fetch_page).
         self._rows: tuple[int, Future] | None = None
-        self._pool = ThreadPoolExecutor(1, thread_name_prefix="similarity-rows")
+        self._closed = False
         self._busy = False
+        app = QtCore.QCoreApplication.instance()
+        if app is not None:
+            app.aboutToQuit.connect(self.shutdown)
+
+    def shutdown(self) -> None:
+        """Stop waiting for a row fetch, so quitting doesn't hang on it: a
+        ranking waiting for the rows fails at once, and the fetch's daemon
+        thread is left to end with the app."""
+        self._closed = True
+        self._request += 1  # any ranking under way is dropped
+        self._set_busy(False)
+        rows, self._rows = self._rows, None
+        if rows is not None:
+            rows[1].cancel()
 
     def _set_busy(self, busy: bool) -> None:
         if busy == self._busy:
@@ -146,21 +165,29 @@ class GlobalSimilarityCoordinator(QtCore.QObject):
         query_id = controller.query_id
         if self._rows is None or self._rows[0] != query_id:
             total = controller.total_rows or None
-            self._rows = (
-                query_id,
-                self._pool.submit(
-                    split_query.fetch_all, client, request, COLUMNS, None, total
-                ),
-            )
-        return self._rows[1]
+            future: Future = Future()  # left pending, so shutdown can cancel it
 
-    def prefetch(self) -> None:
-        """Start fetching the rows of a multi-page query in the background, so
-        a Find similar on it doesn't wait for them. Called when a page loads;
-        no-op for one page, without the vector database, or when fetched."""
-        controller = self._query_controller
-        if controller.total_pages > 1 and self._vector_source_getter() is not None:
-            self._rows_future()
+            def fetch() -> None:
+                try:
+                    result = split_query.fetch_all(
+                        client, request, COLUMNS, None, total
+                    )
+                except BaseException as exc:  # noqa: BLE001 -- handed to the waiter
+                    try:
+                        future.set_exception(exc)
+                    except InvalidStateError:
+                        pass  # canceled at quit
+                    return
+                try:
+                    future.set_result(result)
+                except InvalidStateError:
+                    pass  # canceled at quit
+
+            # A daemon thread: a fetch under way when the app quits (it can
+            # take minutes) doesn't keep the process alive.
+            threading.Thread(target=fetch, name="similarity-rows", daemon=True).start()
+            self._rows = (query_id, future)
+        return self._rows[1]
 
     def try_start(
         self,
@@ -168,25 +195,23 @@ class GlobalSimilarityCoordinator(QtCore.QObject):
         query_label: str,
         same_class_only: bool,
         local_vectors: dict[str, np.ndarray],
-    ) -> bool:
+    ) -> bool | str:
         """Rank the whole result if the query has more than one page and the
-        vector database is configured; ``False`` to rank the page instead."""
+        vector database is configured: ``True``. Otherwise the page is ranked
+        instead: ``False``, or a note for its status line when the query has
+        more pages."""
         controller = self._query_controller
-        if controller.total_pages <= 1:
+        if controller.total_pages <= 1 or self._closed:
             return False
         source = self._vector_source_getter()
         if source is None:
-            self._status_callback(
-                "Find similar ranked this page only: turn on the VARS vector "
-                "database (Settings) to rank all pages"
-            )
-            return False
+            return PAGE_ONLY_NOTE
         rows = self._rows_future()
         if rows is None:
             return False
         store, space = source
         self._request += 1
-        token = self._request
+        token = (self._request, controller.query_id)
         self._set_busy(True)
         self._status_callback(
             f"Find similar: ranking all {controller.total_rows:,} boxes "
@@ -220,10 +245,17 @@ class GlobalSimilarityCoordinator(QtCore.QObject):
             scores[uuid] = float(v @ q / (np.linalg.norm(v) or 1.0))
         return rank_rows(columns, rows, scores, query_label, same_class_only)
 
-    def _on_ranked(self, token: int, result: tuple) -> None:
-        if token != self._request:
-            return  # a newer Find similar replaced this one
-        self._set_busy(False)
+    def _current(self, token: tuple[int, int]) -> bool:
+        """The ranking is still wanted: no newer Find similar, and the query
+        it ranks is still the one on screen."""
+        request, query_id = token
+        return request == self._request and query_id == self._query_controller.query_id
+
+    def _on_ranked(self, token: tuple[int, int], result: tuple) -> None:
+        if token[0] == self._request:
+            self._set_busy(False)
+        if not self._current(token):
+            return  # replaced by a newer Find similar or another query
         keys, _missing, ranked = result
         total = len(keys)
         if ranked == 0:
@@ -244,13 +276,18 @@ class GlobalSimilarityCoordinator(QtCore.QObject):
         LOGGER.info(self.summary)
         self._show_ranked(keys)
 
-    def _on_failed(self, token: int, err: tuple) -> None:
+    def _on_failed(self, token: tuple[int, int], err: tuple) -> None:
         rows = self._rows
-        if rows is not None and rows[1].done() and rows[1].exception() is not None:
+        if (
+            rows is not None
+            and rows[1].done()
+            and (rows[1].cancelled() or rows[1].exception() is not None)
+        ):
             self._rows = None  # the row fetch failed: fetch again next time
-        if token != self._request:
+        if token[0] == self._request:
+            self._set_busy(False)
+        if not self._current(token):
             return
-        self._set_busy(False)
         message = f"Could not rank all pages: {err[1]}"
         LOGGER.warning(message)
         self._failed_callback(message)

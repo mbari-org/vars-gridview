@@ -153,3 +153,27 @@ def test_model_built_from_old_settings_is_not_labelled_with_new_ones() -> None:
     EmbeddingLifecycleCoordinator._on_embedding_model_ready(fake, old)
 
     assert applied == [] and fake._pending_embedding_reload  # reload the new one
+
+
+def test_page_only_ranking_keeps_the_global_sorts_note() -> None:
+    # Find similar on a multi-page query without the vector database ranks
+    # this page; the reason shows in the status rather than being replaced.
+    tiles = [_tile([_assoc(i)]) for i in range(2)]
+    tiles[0].cache_embedding(np.array([1.0, 0.0], np.float32), space="dinov3")
+    tiles[1].cache_embedding(np.array([1.0, 0.1], np.float32), space="dinov3")
+    status: list[str] = []
+    coordinator = MosaicSimilarityCoordinator(
+        parent=None,
+        dialog_parent=None,
+        rect_widgets_getter=lambda: tiles,
+        apply_order=lambda _order: None,
+        status_callback=status.append,
+        space_getter=lambda: "dinov3",
+    )
+    coordinator.global_sort = lambda *_args: "this page only: no vector database"
+
+    coordinator.start(tiles[0], False)
+
+    assert status == [
+        "Sorted by similarity: all 2 tiles ranked (this page only: no vector database)"
+    ]
