@@ -94,6 +94,10 @@ ported afterwards from the shared `services/` and `lib/` code.
   save the flag on each.
 - R4.3 WHEN filtering what is shown THE SYSTEM SHALL let the user hide truncated or difficult boxes,
   in the same way as the existing hide-training options.
+- R4.4 WHEN a move or resize leaves an edge of the box on the frame boundary that was not on it
+  before the edit (the editor clamps boxes to the frame) THE SYSTEM SHALL set `truncated = true`.
+  A later edit that moves the box inside the frame leaves `truncated` unchanged; the user can clear
+  it. (Same rule as vars-localize.)
 
 ### R5 Conflicts
 - R5.1 IF the server returns `409` for a save THEN THE SYSTEM SHALL NOT retry or overwrite, SHALL
@@ -140,7 +144,6 @@ ported afterwards from the shared `services/` and `lib/` code.
 ## Non-goals
 - Creating new boxes (GridView does not create boxes today).
 - Showing or editing points, lines, polygons or masks.
-- Automatically setting `truncated` when a box is clamped at the frame edge (users set it).
 - Query-dialog filters on truncated, difficult or training (show/hide in the view covers R4.3).
 - The legacy association path or any dual-schema mode.
 - Surveying or fixing moments whose framegrab and video frame show different instants (see Risks).

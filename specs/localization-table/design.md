@@ -69,7 +69,9 @@ class BoundingBoxLocalization:
 - `part`: the KB part list still offers `self`; `set_concept(part="self")` stores `None`; `text_label`
   treats `None` as the whole organism.
 - `set_pixel_box` normalizes against `frame`, and is a no-op when the edge-quantized result equals the
-  current `box`, so clicking a box without moving it never dirties it.
+  current `box`, so clicking a box without moving it never dirties it. It sets `truncated` when an edge
+  that was inside the frame now lies on its boundary (R4.4): the editor's `maxBounds` is the clamp,
+  so reaching the boundary through an edit is the clamped case. It never clears `truncated`.
 - `now` is injected (`Callable[[], datetime]`, default UTC now) so timestamps are testable.
 
 ### Coordinates (`lib/annotation/coordinates.py`)
@@ -248,6 +250,7 @@ sequenceDiagram
 | R3.6 | tests/test_localization_model.py::test_training_flag | unit |
 | R3.7, R3.8 | tests/test_localization_model.py::test_verify_sets_timestamp_unverify_clears; ::test_move_keeps_verification | unit |
 | R3.9 | tests/test_annotation_service.py::test_failure_keeps_dirty | unit |
+| R4.4 | tests/test_localization_model.py::test_edit_to_boundary_sets_truncated, ::test_move_inside_keeps_truncated | unit |
 | R4.1-R4.3 | tests/test_localization_model.py::test_truncated_difficult; tests/test_annotation_controller.py::test_bulk_flag; tests/test_confidence_filter.py::test_hide_truncated_difficult; manual check of badges (dark theme) | unit + manual |
 | R5.1-R5.3 | tests/test_annotation_service.py::test_409_reloads_current, ::test_404_marks_gone; tests/test_annotation_controller.py::test_reloaded_signal_once_per_operation; tests/test_dirty_save_navigation.py (outcomes) | unit |
 | R6.1, R6.2 | tests/test_annotation_controller.py::test_plan_delete_counts_localizations; tests/test_annotation_service.py::test_delete_localization | unit |
