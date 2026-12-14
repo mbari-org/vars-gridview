@@ -39,8 +39,8 @@ ported afterwards from the shared `services/` and `lib/` code.
   camera ID to video reference UUIDs (vampire-squid), image reference UUIDs to imaged moment UUIDs
   (Annosaurus). "Association UUID" becomes "Localization UUID" (migrated rows keep the UUID).
 - R1.7 WHEN fetching a page THE SYSTEM SHALL request only the columns it uses, and SHALL fetch
-  video metadata (per distinct video reference, cached for the session) and image references (per
-  imaged moment on the page) in targeted calls, instead of one wide download joined to images.
+  video metadata and image references (per distinct video reference, paged and cached for the
+  session) in targeted calls, instead of one wide download joined to images.
 - R1.4 WHEN the user filters by verifier, generator, verified or not verified THE SYSTEM SHALL
   constrain the `verifier` / `generator` columns directly, not `LIKE` on JSON.
 - R1.5 WHEN results span more than one page, or a UUID/concept list long enough to be split
@@ -105,8 +105,9 @@ ported afterwards from the shared `services/` and `lib/` code.
   clear its dirty state.
 - R5.2 IF one or more saves in an operation conflict THEN THE SYSTEM SHALL show one notice naming how
   many boxes were reloaded because someone else changed them.
-- R5.3 IF the server returns `404` for a save or delete (box or observation gone) THEN THE SYSTEM
-  SHALL drop the tile and include it in the notice.
+- R5.3 IF the server returns `404` for a save (box or observation gone) THEN THE SYSTEM SHALL drop
+  the tile and include it in the notice. A `404` on delete means the box is already gone, which is
+  what the user asked for: the tile is dropped with no notice.
 
 ### R6 Deleting
 - R6.1 WHEN the user deletes a box THE SYSTEM SHALL call

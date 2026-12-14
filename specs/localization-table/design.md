@@ -27,11 +27,11 @@ modules so `feat/web` can reuse it.
 | `services/localization_store.py` | Build models from `LocalizationRow` + `MediaCatalog`; group per `(moment, chosen image or None)`; bind frames | vars-gridview |
 | `services/annotation_service.py` | `push_changes` returns a `SaveOutcome`; localization PUT/DELETE; conflict and gone handling; observation dependents for delete planning | annosaurus |
 | `services/localization_loader.py` | `load_frame_boxes` reads `observations[].localizations[]`; dead `LocalizationLoader` class removed | annosaurus |
-| `services/roi_loader.py`, `services/roi_service.py` | Crops from the bound pixel box; spec carries the alternate (video) source when a framegrab is shown (R2.6) | beholder, skimmer |
+| `services/roi_loader.py`, `services/roi_service.py` | Crops from the bound pixel box; the spec keeps the video source next to the framegrab. The tile holds its own frame (`RectWidget.tile_frame`, `has_video_alternate`), so the detail view can rebind boxes to the video frame while the tile keeps cropping the framegrab (R2.6) | beholder, skimmer |
 | `controllers/query_controller.py` | Uses `localization_query` + `MediaCatalog`; 404 on the localization endpoints raises a named error (R10.2) | vars-gridview |
 | `controllers/annotation_controller.py` | Collects `SaveOutcome`s; new `localizations_reloaded` signal; truncated/difficult bulk actions; delete planning counts localizations | vars-gridview |
 | UI (`ui/mosaic/*`, `ui/dialogs/query_dialog.py`, coordinators, `MainWindow.py`) | Model rename at call sites, `set_pixel_box`, typed info panel, truncated/difficult badges, menu items and hide toggles, framegrab/video toggle, filters on typed columns, conflict notice, Sharktopoda uses video-dim pixels | vars-gridview |
-| `lib/sorting/sort_methods.py`, `ui/mosaic/mosaic_view.py` | Typed fields instead of `.data`; confidence 0-1 | vars-gridview |
+| `lib/sorting/sort_methods.py`, `ui/mosaic/mosaic_view.py` | Typed fields instead of `.data`; confidence 0-1; "Image reference UUID" sort becomes "Media (framegrab, video)", "Association UUID" becomes "Localization UUID" | vars-gridview |
 | `lib/vision/vector_store.py` callers | `BoxQuery` from bound pixel box (no change to Qdrant) | vars-gridview |
 
 Qt `ui/` code keeps its `association` variable and attribute names (e.g. `rect.association`); only the
@@ -99,7 +99,7 @@ Sharktopoda gets `pixels_for(video_width, video_height)` explicitly, whatever th
 | --- | --- | --- |
 | Count / page boxes | `POST /v1/localizations/query/count`, `/query/download` | body = `QueryRequest`; `localization_type = 'bounding_box'` always added |
 | Save box | `PUT /v1/localizations/{observation_uuid}/bounding_box` | JSON `record.to_payload()`; 200 -> stored row; 409 -> `{"current": row}`; 404 -> observation gone |
-| Delete box | `DELETE /v1/localizations/{observation_uuid}/bounding_box` | 200 or 404 (already gone, treated as success + notice) |
+| Delete box | `DELETE /v1/localizations/{observation_uuid}/bounding_box` | 200 or 404 (already gone: treated as success, no notice; R5.3) |
 | Delete observation | `DELETE /v1/observations/{uuid}` | unchanged |
 | Concept change | `PUT /v1/observations/{uuid}` (form `concept`, `observer`) | unchanged |
 | Delete planning | `GET /v1/observations/{uuid}` | dangling iff `associations` empty and `localizations` has only this box |
@@ -138,8 +138,9 @@ Long resulting lists go through `split_query` as today.
 ```python
 class SaveOutcome(Enum): SAVED, UNCHANGED, RELOADED, GONE
 AnnotationService.push_changes(loc, observer=None) -> SaveOutcome
-    # dirty_concept -> PUT observation; dirty_localization -> PUT localization with token.
-    # 200: apply_server_record(response).  409: apply_server_record(current), clear dirty, RELOADED.
+    # dirty_localization -> PUT localization with token first, then dirty_concept -> PUT observation.
+    # 200: apply_server_record(response).  409: apply_server_record(current), discard the concept
+    # edit too (nothing half saved), RELOADED; the detail view resyncs its boxes (BoxHandler).
     # 404: loc.deleted = True, GONE.  Other errors raise and leave the model dirty (R3.9).
 AnnotationService.delete_localization(loc) -> SaveOutcome          # SAVED or GONE
 AnnotationService.observation_dependents(obs_uuid) -> (assoc_uuids, localization_uuids)
@@ -244,7 +245,7 @@ sequenceDiagram
 | R2.3 | tests/test_localization_model.py::test_pixels_follow_frame_binding_and_rebind; tests/test_roi_service.py (bound boxes, proxy scaling) | unit |
 | R2.4 | tests/test_coordinates.py::test_crop_region_edges (incl. 15/22, 13/23, 31/39 snap cases, clamp, 1 px minimum) | unit |
 | R2.5 | tests/test_coordinates.py::test_from_pixels_snaps_and_validates | unit |
-| R2.6 | tests/test_roi_loader.py::test_spec_carries_video_alternate_for_framegrab; manual check in the detail view | unit + manual |
+| R2.6 | tests/test_roi_loader.py::test_spec_carries_video_alternate_for_framegrab; tests/test_detail_pane_coordinator.py (video mode rebinds boxes, keeps the tile frame); manual check in the detail view | unit + manual |
 | R3.1-R3.3 | tests/test_annotation_service.py::test_put_full_record_with_token, ::test_response_replaces_record | unit |
 | R3.4 | tests/test_annotation_service.py::test_concept_change_updates_observation | unit |
 | R3.5 | tests/test_localization_model.py::test_part_self_maps_to_none | unit |
@@ -253,7 +254,7 @@ sequenceDiagram
 | R3.9 | tests/test_annotation_service.py::test_failure_keeps_dirty | unit |
 | R4.4 | tests/test_localization_model.py::test_edit_to_boundary_sets_truncated, ::test_move_inside_keeps_truncated | unit |
 | R4.1-R4.3 | tests/test_localization_model.py::test_truncated_difficult; tests/test_annotation_controller.py::test_bulk_flag; tests/test_confidence_filter.py::test_hide_truncated_difficult; manual check of badges (dark theme) | unit + manual |
-| R5.1-R5.3 | tests/test_annotation_service.py::test_409_reloads_current, ::test_404_marks_gone; tests/test_annotation_controller.py::test_reloaded_signal_once_per_operation; tests/test_dirty_save_navigation.py (outcomes) | unit |
+| R5.1-R5.3 | tests/test_annotation_service.py::test_409_reloads_current, ::test_409_drops_the_concept_edit_too, ::test_404_marks_gone; tests/test_other_frame_boxes.py::test_reload_moves_and_drops_detail_boxes_without_writing_back; tests/test_annotation_controller.py::test_reloaded_signal_once_per_operation; tests/test_dirty_save_navigation.py (outcomes) | unit |
 | R6.1, R6.2 | tests/test_annotation_controller.py::test_plan_delete_counts_localizations; tests/test_annotation_service.py::test_delete_localization | unit |
 | R7.1, R7.2 | tests/test_other_frame_boxes.py (fixtures moved to `localizations`) | unit |
 | R8.1 | tests/test_confidence_filter.py, tests/test_sort_methods.py (0-1, no percent heuristic) | unit |
