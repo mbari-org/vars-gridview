@@ -5,3 +5,4 @@ Superseded decisions stay, marked as such.
 
 | # | Decision | Status |
 | --- | --- | --- |
+| [0001](0001-normalized-localizations-bound-to-displayed-media.md) | Normalized localizations, bound to the displayed media for pixels | proposed |
