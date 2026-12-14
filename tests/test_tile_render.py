@@ -3,14 +3,11 @@ the GUI thread."""
 
 from __future__ import annotations
 
-import uuid
-
 import numpy as np
+from fake_media import make_localization
 from PyQt6 import QtWidgets
 
 import vars_gridview.lib.annotation  # noqa: F401  (import order)
-from vars_gridview.lib.annotation.association import BoundingBoxAssociation
-from vars_gridview.lib.annotation.observation import Observation
 from vars_gridview.lib.vision.display_adjust import ColourCorrector, DisplayAdjustment
 from vars_gridview.ui.mosaic import rect_widget as rw
 from vars_gridview.ui.mosaic.rect_widget import (
@@ -31,16 +28,7 @@ def _roi(seed: int = 0) -> np.ndarray:
 
 
 def _tile() -> RectWidget:
-    obs = Observation(
-        uuid=uuid.uuid4(),
-        concept="Pyrosoma",
-        observer="t",
-        group="",
-        imaged_moment_uuid=uuid.uuid4(),
-    )
-    association = BoundingBoxAssociation(
-        uuid.uuid4(), {"x": 0, "y": 0, "width": 10, "height": 10}, obs, "self"
-    )
+    association = make_localization(0, 0, 10, 10)
     tile = RectWidget(
         [association],
         "http://x",

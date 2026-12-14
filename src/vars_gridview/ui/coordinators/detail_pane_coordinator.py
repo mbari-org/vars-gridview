@@ -9,6 +9,7 @@ import cv2
 import numpy as np
 from PyQt6 import QtCore
 
+from vars_gridview.lib.annotation.localization import FrameSize
 from vars_gridview.lib.runtime.log import LOGGER
 from vars_gridview.lib.runtime.runnables import Worker
 from vars_gridview.lib.vision.display_adjust import (
@@ -43,6 +44,24 @@ def display_rgb(
                 LOGGER.error(f"Color correction failed for the image view: {exc}")
         bgr = brightness_contrast(bgr, adjustment.brightness, adjustment.contrast)
     return np.ascontiguousarray(cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB))
+
+
+def rebind_to_decoded(rect, width: int, height: int) -> bool:
+    """Bind the boxes of *rect*'s frame to the size the image actually decoded
+    at (the catalog's size may be missing or wrong). Their geometry is kept;
+    tiles cropped at the old size are re-cropped. Returns whether any changed."""
+    frame = FrameSize(width, height)
+    changed = [a for a in rect.associations if a.frame != frame]
+    if not changed:
+        return False
+    LOGGER.warning(
+        f"Frame of {rect.association.uuid} decoded at {width}x{height}, "
+        f"not {changed[0].frame.width}x{changed[0].frame.height}; boxes rebound"
+    )
+    for association in changed:
+        association.rebind_frame(frame)
+    rect.request_roi_refresh()
+    return True
 
 
 class DetailPaneCoordinator(QtCore.QObject):
@@ -322,6 +341,7 @@ class DetailPaneCoordinator(QtCore.QObject):
             # become the box bounds, and dragging a box on a 4K frame would
             # clamp it and save wrong coordinates.
             rect.set_source_image_dimensions(source_image_width, source_image_height)
+            rebind_to_decoded(rect, source_image_width, source_image_height)
 
         box_handler = self._box_handler_getter()
         if box_handler is None:

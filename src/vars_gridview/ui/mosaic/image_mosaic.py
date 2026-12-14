@@ -15,7 +15,7 @@ from uuid import UUID
 from PyQt6 import QtCore, QtGui, QtWidgets
 
 from vars_gridview.controllers.selection_model import SelectionModel
-from vars_gridview.lib.annotation.association import BoundingBoxAssociation
+from vars_gridview.lib.annotation.localization import BoundingBoxLocalization
 from vars_gridview.lib.config.constants import get_settings
 from vars_gridview.lib.config.settings import AppSettings
 from vars_gridview.lib.runtime.log import LOGGER
@@ -276,7 +276,7 @@ class ImageMosaic(QtCore.QObject):
     @property
     def association_groups(
         self,
-    ) -> dict[tuple[UUID, UUID | None], list[BoundingBoxAssociation]]:
+    ) -> dict[tuple[UUID, UUID | None], list[BoundingBoxLocalization]]:
         return self.store.association_groups
 
     @property

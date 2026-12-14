@@ -89,6 +89,7 @@ class _Rect:
         self.localization_index = 0
         self.source_url = key[0]
         self.association = SimpleNamespace(uuid="u")
+        self.associations = []
 
     def get_image(self, should_cancel=None) -> np.ndarray:
         return self._image

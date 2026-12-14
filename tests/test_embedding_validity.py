@@ -2,15 +2,13 @@
 
 from __future__ import annotations
 
-import uuid
 from types import SimpleNamespace
 
 import numpy as np
+from fake_media import make_localization
 from PyQt6 import QtWidgets
 
 import vars_gridview.lib.annotation  # noqa: F401  (import order)
-from vars_gridview.lib.annotation.association import BoundingBoxAssociation
-from vars_gridview.lib.annotation.observation import Observation
 from vars_gridview.ui.coordinators.embedding_lifecycle_coordinator import (
     EmbeddingLifecycleCoordinator,
 )
@@ -23,17 +21,8 @@ from vars_gridview.ui.mosaic.rect_widget import RectWidget
 _app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
 
 
-def _assoc(x: int) -> BoundingBoxAssociation:
-    obs = Observation(
-        uuid=uuid.uuid4(),
-        concept="Pyrosoma",
-        observer="t",
-        group="",
-        imaged_moment_uuid=uuid.uuid4(),
-    )
-    return BoundingBoxAssociation(
-        uuid.uuid4(), {"x": x, "y": 0, "width": 10, "height": 10}, obs, "self"
-    )
+def _assoc(x: int):
+    return make_localization(x, 0, 10, 10)
 
 
 def _tile(associations, index=0) -> RectWidget:
@@ -50,8 +39,8 @@ def _tile(associations, index=0) -> RectWidget:
     )
 
 
-def _move(association: BoundingBoxAssociation, x: int) -> None:
-    association.update_data(x=x, y=0, width=10, height=10)
+def _move(association, x: int) -> None:
+    association.set_pixel_box(x, 0, 10, 10)
 
 
 def _fake_mosaic(tiles, space="dinov3"):

@@ -16,7 +16,7 @@ from PyQt6.QtCore import QThreadPool
 from requests import HTTPError
 from scipy.spatial.distance import cosine
 
-from vars_gridview.lib.annotation.association import BoundingBoxAssociation
+from vars_gridview.lib.annotation.localization import BoundingBoxLocalization
 from vars_gridview.lib.common.time import get_timestamp
 from vars_gridview.lib.config.constants import ICONS_DIR, get_settings
 from vars_gridview.lib.config.settings import AppSettings
@@ -269,7 +269,7 @@ class RectWidget(QtWidgets.QGraphicsWidget):
 
     def __init__(
         self,
-        associations: list[BoundingBoxAssociation],
+        associations: list[BoundingBoxLocalization],
         source_url: str,
         is_image: bool,
         ancillary_data: dict,
@@ -793,7 +793,7 @@ class RectWidget(QtWidgets.QGraphicsWidget):
         return self.association.is_training
 
     @property
-    def association(self) -> BoundingBoxAssociation:
+    def association(self) -> BoundingBoxLocalization:
         return self.associations[self.localization_index]
 
     @property
@@ -816,11 +816,8 @@ class RectWidget(QtWidgets.QGraphicsWidget):
         self._source_image_height = height
 
     def _cache_source_dimensions_from_metadata(self) -> None:
-        """Initialize source-frame dimensions from query metadata when available."""
-        width = self.video_data.get("video_width")
-        height = self.video_data.get("video_height")
-        if isinstance(width, int) and isinstance(height, int):
-            self.set_source_image_dimensions(width, height)
+        """Initialize source-frame dimensions from the media the boxes are bound to."""
+        self.set_source_image_dimensions(*self.association.frame)
 
     def annotation_datetime(self) -> datetime | None:
         video_start_datetime = self.video_data["video_start_timestamp"]

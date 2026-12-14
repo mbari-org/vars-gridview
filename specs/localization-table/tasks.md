@@ -60,10 +60,10 @@ The app may not run against VARS between tasks 5 and 15; each commit still passe
   Proof: `uv run pytest tests/test_other_frame_boxes.py -q`
 
 ## Media, editor and UI
-- [ ] 11. ROI loading and editor: crops from the bound pixel box (Skimmer and Beholder, proxy
+- [x] 11. ROI loading and editor: crops from the bound pixel box (Skimmer and Beholder, proxy
   scaling unchanged); rebind on decode in the detail view; editor calls `set_pixel_box`; Sharktopoda
   uses video-size pixels. Needs 6. (R2.3, R3.1, R4.4). Proof:
-  `uv run pytest tests/test_roi_loader.py tests/test_roi_service.py tests/test_embedding_validity.py tests/test_tile_render.py -q`
+  `uv run pytest tests/test_roi_loader.py tests/test_roi_service.py tests/test_embedding_validity.py tests/test_tile_render.py tests/test_other_frame_boxes.py tests/test_sharktopoda_pixels.py -q`
 - [ ] 12. Framegrab/video toggle in the detail view: widget spec carries the video alternate when a
   framegrab is shown; toggle rebinds the frame. Needs 11. (R2.6). Proof:
   `uv run pytest tests/test_roi_loader.py -q` plus a manual check (demo data, dark theme)

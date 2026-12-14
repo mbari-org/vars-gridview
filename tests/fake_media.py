@@ -91,3 +91,43 @@ def tsv_row(values: dict[str, str]) -> list[str]:
 
 def parsed_row(**overrides) -> LocalizationRow:
     return LocalizationRow.parse(list(PAGE_COLUMNS), tsv_row(row_values(**overrides)))
+
+
+def make_localization(
+    x: float = 0,
+    y: float = 0,
+    width: float = 10,
+    height: float = 10,
+    *,
+    concept: str = "Pyrosoma",
+    frame=(1000, 1000),
+    moment: UUID | None = None,
+    **fields,
+):
+    """A bounding-box model given in pixels of *frame* (default 1000x1000)."""
+    from vars_gridview.lib.annotation.coordinates import NormalizedBox
+    from vars_gridview.lib.annotation.localization import (
+        BoundingBoxLocalization,
+        FrameSize,
+        LocalizationRecord,
+    )
+    from vars_gridview.lib.annotation.observation import Observation
+
+    observation = Observation(
+        uuid=uuid4(),
+        concept=concept,
+        observer="t",
+        group="",
+        imaged_moment_uuid=moment or uuid4(),
+    )
+    box = NormalizedBox.from_pixels(x, y, width, height, *frame)
+    record = LocalizationRecord(
+        uuid=uuid4(),
+        observation_uuid=observation.uuid,
+        x=box.x,
+        y=box.y,
+        width=box.width,
+        height=box.height,
+        **fields,
+    )
+    return BoundingBoxLocalization(record, observation, FrameSize(*frame))

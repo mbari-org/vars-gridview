@@ -5,12 +5,11 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 import pyqtgraph as pg
+from fake_media import make_localization
 from PyQt6 import QtCore, QtWidgets
 
-from vars_gridview.lib.annotation.association import BoundingBoxAssociation
 from vars_gridview.lib.annotation.box_handler import BoxHandler
 from vars_gridview.lib.annotation.localization import FrameSize
-from vars_gridview.lib.annotation.observation import Observation
 from vars_gridview.lib.config.settings import AppSettings
 from vars_gridview.services.localization_loader import load_frame_boxes
 from vars_gridview.ui.coordinators.detail_pane_coordinator import DetailPaneCoordinator
@@ -22,13 +21,9 @@ IM = uuid4()
 IMG = uuid4()
 
 
-def _assoc(concept: str, x: int = 10, **extra) -> BoundingBoxAssociation:
-    obs = Observation(
-        uuid=uuid4(), concept=concept, observer="o", group="g", imaged_moment_uuid=IM
-    )
-    data = {"x": x, "y": 10, "width": 20, "height": 20, **extra}
-    return BoundingBoxAssociation(
-        uuid=uuid4(), data=data, observation=obs, to_concept="self"
+def _assoc(concept: str, x: int = 10, **fields):
+    return make_localization(
+        x, 10, 20, 20, concept=concept, frame=(100, 100), moment=IM, **fields
     )
 
 
@@ -163,7 +158,7 @@ def test_resized_other_box_is_saved_with_the_rest() -> None:
 
     assert handler.get_dirty_associations() == [other]
     assert (other.width, other.height) == (30, 25)
-    assert other._dirty_box
+    assert other.dirty_localization
 
 
 def test_other_box_relabel_from_its_menu() -> None:
@@ -349,3 +344,19 @@ def test_drag_on_a_locked_other_box_is_left_to_the_view() -> None:
     drag = _Drag()
     box.mouseDragEvent(drag)
     assert drag.accepted is True
+
+
+def test_boxes_rebind_to_the_decoded_frame_size() -> None:
+    from vars_gridview.ui.coordinators.detail_pane_coordinator import rebind_to_decoded
+
+    a, b = _assoc("Munida", x=10), _assoc("Farrea", x=50)  # bound to 100x100
+    refreshed = []
+    rect = SimpleNamespace(
+        associations=[a, b],
+        association=a,
+        request_roi_refresh=lambda: refreshed.append(True),
+    )
+    assert not rebind_to_decoded(rect, 100, 100)
+    assert rebind_to_decoded(rect, 200, 100)
+    assert a.frame == FrameSize(200, 100) and refreshed == [True]
+    assert a.box == (20, 10, 60, 30)  # same place on the frame, new pixels
