@@ -46,7 +46,7 @@ BREAKING CHANGE: requires Annosaurus with the localization endpoints.
 
 ## How it was tested
 
-- `uv run ruff check . && uv run pytest -q -x`: 400 tests pass. They cover:
+- `uv run ruff check . && uv run pytest -q -x`: 408 tests pass. They cover:
   - coordinate round trips and edge cases;
   - constraint rewriting;
   - the 200/404/409 save outcomes and the batched notice;
