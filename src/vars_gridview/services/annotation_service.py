@@ -9,6 +9,8 @@ functions directly.
 from __future__ import annotations
 
 import logging
+import threading
+from dataclasses import dataclass, field
 from enum import Enum
 from uuid import UUID
 
@@ -31,6 +33,39 @@ class SaveOutcome(Enum):
     UNCHANGED = "unchanged"  # nothing was dirty (or it was already deleted)
     RELOADED = "reloaded"  # someone else changed it first; the model holds theirs
     GONE = "gone"  # it or its observation no longer exists; marked deleted
+
+
+@dataclass
+class SaveReport:
+    """Localizations a group of saves reloaded or found gone (thread-safe)."""
+
+    reloaded: list[BoundingBoxLocalization] = field(default_factory=list)
+    gone: list[BoundingBoxLocalization] = field(default_factory=list)
+    _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
+
+    def add(self, loc: BoundingBoxLocalization, outcome: SaveOutcome) -> None:
+        with self._lock:
+            if outcome is SaveOutcome.RELOADED:
+                self.reloaded.append(loc)
+            elif outcome is SaveOutcome.GONE:
+                self.gone.append(loc)
+
+    def __bool__(self) -> bool:
+        return bool(self.reloaded or self.gone)
+
+
+def reload_notice(reloaded: int, gone: int) -> str | None:
+    """One line telling the user what changed under them, or ``None``."""
+    parts = []
+    if reloaded:
+        noun = "box was" if reloaded == 1 else "boxes were"
+        parts.append(f"{reloaded} {noun} changed by someone else and reloaded")
+    if gone:
+        noun = "box was" if gone == 1 else "boxes were"
+        parts.append(f"{gone} {noun} deleted by someone else")
+    if not parts:
+        return None
+    return "; ".join(parts) + ". Your edits to them were not saved."
 
 
 class AnnotationService:
@@ -162,4 +197,4 @@ class AnnotationService:
         return SaveOutcome.GONE
 
 
-__all__ = ["AnnotationService", "SaveOutcome"]
+__all__ = ["AnnotationService", "SaveOutcome", "SaveReport", "reload_notice"]

@@ -216,3 +216,20 @@ def test_observation_dependents():
     }
     client = _Client(get_observation=[_Response(200, body)])
     assert _service(client).observation_dependents(OBS) == ({UUID(int=7)}, {LOC})
+
+
+def test_save_report_and_notice():
+    from vars_gridview.services.annotation_service import SaveReport, reload_notice
+
+    report = SaveReport()
+    a, b = _loc(), _loc()
+    report.add(a, SaveOutcome.SAVED)
+    assert not report
+    report.add(a, SaveOutcome.RELOADED)
+    report.add(b, SaveOutcome.GONE)
+    assert report.reloaded == [a] and report.gone == [b]
+    assert reload_notice(0, 0) is None
+    assert reload_notice(3, 1) == (
+        "3 boxes were changed by someone else and reloaded; "
+        "1 box was deleted by someone else. Your edits to them were not saved."
+    )

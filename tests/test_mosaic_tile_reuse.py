@@ -210,3 +210,26 @@ def test_cancelled_reload_drops_held_tiles(mosaic, monkeypatch) -> None:
     _populate(mosaic.m, boxes[1:] + _boxes(1), reuse_tiles=True)
     assert mosaic.m.get_all_rect_widgets() == []
     assert _uuids(mosaic.disposed) == {b.association for b in boxes}
+
+
+def test_server_changes_redraw_reloaded_and_drop_gone_tiles(
+    mosaic, monkeypatch
+) -> None:
+    boxes = _boxes(3)
+    _populate(mosaic.m, boxes)
+    monkeypatch.setattr(mosaic.m, "render_mosaic", lambda: None)
+    tiles = {str(t.association_uuid): t for t in mosaic.m.get_all_rect_widgets()}
+    redrawn = []
+    for tile in tiles.values():
+        tile.request_roi_refresh = lambda t=tile: redrawn.append(t)
+        tile.update = lambda: None
+    reloaded = tiles[boxes[0].association]
+    gone = tiles[boxes[1].association]
+
+    mosaic.m.apply_server_changes([reloaded.association], [gone.association])
+
+    assert redrawn == [reloaded]
+    assert _uuids(mosaic.m.get_all_rect_widgets()) == {
+        boxes[0].association,
+        boxes[2].association,
+    }

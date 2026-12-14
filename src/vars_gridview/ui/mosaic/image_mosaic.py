@@ -1101,6 +1101,22 @@ class ImageMosaic(QtCore.QObject):
                 found = True
         return found
 
+    def apply_server_changes(self, reloaded: list, gone: list) -> None:
+        """Redraw tiles of *reloaded* localizations (they hold the server's
+        copy now) and remove tiles of *gone* ones."""
+        for loc in reloaded:
+            self.refresh_tiles_for_association(loc)
+        for rect_widget in self._rect_widgets:
+            if any(rect_widget.association is loc for loc in reloaded):
+                rect_widget.update()
+        self.remove_rect_widgets(
+            [
+                rw
+                for rw in self._rect_widgets
+                if any(rw.association is loc for loc in gone)
+            ]
+        )
+
     @QtCore.pyqtSlot(int)
     def _on_scrolled(self, _value: int) -> None:
         self._prioritize_timer.start()

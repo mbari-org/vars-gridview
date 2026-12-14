@@ -25,11 +25,15 @@ from uuid import UUID
 from PyQt6.QtCore import QObject, QThreadPool, pyqtSignal
 
 from vars_gridview.lib.runtime.runnables import Worker
-from vars_gridview.services.annotation_service import AnnotationService
+from vars_gridview.services.annotation_service import (
+    AnnotationService,
+    SaveOutcome,
+    SaveReport,
+)
 from vars_gridview.services.knowledge_base_service import KnowledgeBaseService
 
 if TYPE_CHECKING:
-    from vars_gridview.lib.annotation.association import BoundingBoxAssociation
+    from vars_gridview.lib.annotation.localization import BoundingBoxLocalization
 
 _LOG = logging.getLogger(__name__)
 
@@ -64,12 +68,17 @@ class AnnotationController(QObject):
             The argument is a human-readable error message.
         concept_remapped: Emitted when a concept name is aliased to its
             canonical form.  Arguments are ``(original, canonical)``.
+        localizations_reloaded: Emitted at most once per operation with
+            ``(reloaded, gone)``: localizations someone else changed (the
+            model now holds their copy) or deleted. Emitted from the worker
+            thread; Qt queues it to receivers on the GUI thread.
     """
 
     operation_started = pyqtSignal(str)
     operation_failed = pyqtSignal(str)
     operation_finished = pyqtSignal(str)
     concept_remapped = pyqtSignal(str, str)  # (original, canonical)
+    localizations_reloaded = pyqtSignal(list, list)  # (reloaded, gone)
 
     def __init__(
         self,
@@ -96,7 +105,7 @@ class AnnotationController(QObject):
 
     def label_selected(
         self,
-        associations: Sequence[BoundingBoxAssociation],
+        associations: Sequence[BoundingBoxLocalization],
         concept: str,
         part: str,
         observer: str | None = None,
@@ -140,7 +149,7 @@ class AnnotationController(QObject):
 
     def verify_selected(
         self,
-        associations: Sequence[BoundingBoxAssociation],
+        associations: Sequence[BoundingBoxLocalization],
         verified: bool,
         observer: str | None = None,
     ) -> None:
@@ -163,7 +172,7 @@ class AnnotationController(QObject):
 
     def mark_training_selected(
         self,
-        associations: Sequence[BoundingBoxAssociation],
+        associations: Sequence[BoundingBoxLocalization],
         for_training: bool,
         observer: str | None = None,
     ) -> None:
@@ -184,7 +193,7 @@ class AnnotationController(QObject):
 
     def verify_and_mark_training_selected(
         self,
-        associations: Sequence[BoundingBoxAssociation],
+        associations: Sequence[BoundingBoxLocalization],
         observer: str | None = None,
     ) -> None:
         """Verify *associations* and mark them for training, as one operation
@@ -196,11 +205,53 @@ class AnnotationController(QObject):
             desc, self._apply_verified_and_training, list(associations), observer
         )
 
+    # ── Bulk truncated / difficult ────────────────────────────────────────────
+
+    def set_truncated_selected(
+        self,
+        associations: Sequence[BoundingBoxLocalization],
+        truncated: bool,
+        observer: str | None = None,
+    ) -> None:
+        """Set or clear the truncated flag on *associations*."""
+        if not associations:
+            return
+        verb = "Marking" if truncated else "Unmarking"
+        desc = f"{verb} {len(associations)} localizations as truncated"
+        self._dispatch(
+            desc,
+            self._apply_flag,
+            list(associations),
+            lambda loc: loc.set_truncated(truncated),
+            "update the truncated flag for",
+            observer,
+        )
+
+    def set_difficult_selected(
+        self,
+        associations: Sequence[BoundingBoxLocalization],
+        difficult: bool,
+        observer: str | None = None,
+    ) -> None:
+        """Set or clear the difficult flag on *associations*."""
+        if not associations:
+            return
+        verb = "Marking" if difficult else "Unmarking"
+        desc = f"{verb} {len(associations)} localizations as difficult"
+        self._dispatch(
+            desc,
+            self._apply_flag,
+            list(associations),
+            lambda loc: loc.set_difficult(difficult),
+            "update the difficult flag for",
+            observer,
+        )
+
     # ── Bulk delete ────────────────────────────────────────────────────────────
 
     def delete_selected(
         self,
-        associations: Sequence[BoundingBoxAssociation],
+        associations: Sequence[BoundingBoxLocalization],
         *,
         delete_dangling_observations: bool = False,
         plan: DeletePlan | None = None,
@@ -230,7 +281,7 @@ class AnnotationController(QObject):
 
     def plan_delete(
         self,
-        associations: Sequence[BoundingBoxAssociation],
+        associations: Sequence[BoundingBoxLocalization],
     ) -> DeletePlan:
         """Compute dangling observations for a proposed association delete.
 
@@ -241,11 +292,11 @@ class AnnotationController(QObject):
 
         Returns:
             A :class:`DeletePlan` containing observation UUIDs that would end up
-            with no remaining associations of any kind. (Deleting an
-            observation deletes all its associations -- comments, sample IDs
+            with no associations and no other localizations. (Deleting an
+            observation deletes all of them -- comments, sample IDs, points
             -- so one that keeps any of those is not offered for deletion.)
         """
-        selected_assoc_uuids = {assoc.uuid for assoc in associations}
+        selected_localization_uuids = {assoc.uuid for assoc in associations}
         selected_observation_uuids = {assoc.observation.uuid for assoc in associations}
 
         dangling_observations: set[UUID] = set()
@@ -253,14 +304,14 @@ class AnnotationController(QObject):
 
         for observation_uuid in selected_observation_uuids:
             try:
-                existing = self._annotations.get_observation_association_uuids(
+                links, localizations = self._annotations.observation_dependents(
                     observation_uuid
                 )
             except Exception as exc:  # noqa: BLE001
                 failures.append(f"{observation_uuid}: {exc}")
                 continue
 
-            if len(existing - selected_assoc_uuids) == 0:
+            if not links and not localizations - selected_localization_uuids:
                 dangling_observations.add(observation_uuid)
 
         if failures:
@@ -289,18 +340,19 @@ class AnnotationController(QObject):
         worker.signals.error.connect(self._on_error)
         self._pool.start(worker)
 
-    @staticmethod
     def _run_each(
-        associations: list[BoundingBoxAssociation],
-        write: Callable[[BoundingBoxAssociation], None],
+        self,
+        associations: list[BoundingBoxLocalization],
+        write: Callable[[BoundingBoxLocalization], SaveOutcome],
     ) -> list[str]:
-        """Apply *write* to every association, WRITE_CONCURRENCY at a time;
-        return one failure line per association that raised."""
-        failures: list[str] = []
+        """Apply *write* to every localization, WRITE_CONCURRENCY at a time;
+        report reloaded and gone ones once, and return one failure line per
+        localization that raised."""
+        report = SaveReport()
 
-        def one(assoc: BoundingBoxAssociation) -> str | None:
+        def one(assoc: BoundingBoxLocalization) -> str | None:
             try:
-                write(assoc)
+                report.add(assoc, write(assoc))
             except Exception as exc:  # noqa: BLE001
                 return f"{assoc.uuid}: {exc}"
             return None
@@ -310,8 +362,12 @@ class AnnotationController(QObject):
         else:
             with ThreadPoolExecutor(max_workers=WRITE_CONCURRENCY) as pool:
                 results = list(pool.map(one, associations))
-        failures.extend(r for r in results if r is not None)
-        return failures
+        self._report(report)
+        return [r for r in results if r is not None]
+
+    def _report(self, report: SaveReport) -> None:
+        if report:
+            self.localizations_reloaded.emit(list(report.reloaded), list(report.gone))
 
     def _on_error(self, error: tuple) -> None:
         exc_type, exc_value, _tb = error
@@ -323,7 +379,7 @@ class AnnotationController(QObject):
 
     def label_selected_partial(
         self,
-        associations: Sequence[BoundingBoxAssociation],
+        associations: Sequence[BoundingBoxLocalization],
         concept: str | None,
         part: str | None,
         observer: str | None = None,
@@ -372,7 +428,7 @@ class AnnotationController(QObject):
 
     def _apply_labels(
         self,
-        associations: list[BoundingBoxAssociation],
+        associations: list[BoundingBoxLocalization],
         concept: str | None,
         part: str | None,
         observer: str | None,
@@ -387,9 +443,9 @@ class AnnotationController(QObject):
         """
         verifier = observer or self._annotations.observer
 
-        def write(assoc: BoundingBoxAssociation) -> None:
+        def write(assoc: BoundingBoxLocalization) -> SaveOutcome:
             assoc.set_verified_concept(concept, part, verifier)
-            self._annotations.push_changes(assoc, observer)
+            return self._annotations.push_changes(assoc, observer)
 
         failures = self._run_each(associations, write)
 
@@ -402,7 +458,7 @@ class AnnotationController(QObject):
 
     def _apply_verified(
         self,
-        associations: list[BoundingBoxAssociation],
+        associations: list[BoundingBoxLocalization],
         verified: bool,
         observer: str | None,
     ) -> None:
@@ -415,12 +471,12 @@ class AnnotationController(QObject):
         """
         verifier = observer or self._annotations.observer
 
-        def write(assoc: BoundingBoxAssociation) -> None:
+        def write(assoc: BoundingBoxLocalization) -> SaveOutcome:
             if verified:
                 assoc.verify(verifier)
             else:
                 assoc.unverify()
-            self._annotations.push_changes(assoc, observer)
+            return self._annotations.push_changes(assoc, observer)
 
         failures = self._run_each(associations, write)
 
@@ -433,15 +489,15 @@ class AnnotationController(QObject):
 
     def _apply_verified_and_training(
         self,
-        associations: list[BoundingBoxAssociation],
+        associations: list[BoundingBoxLocalization],
         observer: str | None,
     ) -> None:
         verifier = observer or self._annotations.observer
 
-        def write(assoc: BoundingBoxAssociation) -> None:
+        def write(assoc: BoundingBoxLocalization) -> SaveOutcome:
             assoc.verify(verifier)
             assoc.mark_for_training()
-            self._annotations.push_changes(assoc, observer)
+            return self._annotations.push_changes(assoc, observer)
 
         failures = self._run_each(associations, write)
 
@@ -454,7 +510,7 @@ class AnnotationController(QObject):
 
     def _apply_training(
         self,
-        associations: list[BoundingBoxAssociation],
+        associations: list[BoundingBoxLocalization],
         for_training: bool,
         observer: str | None,
     ) -> None:
@@ -466,12 +522,12 @@ class AnnotationController(QObject):
             observer: VARS user name.
         """
 
-        def write(assoc: BoundingBoxAssociation) -> None:
+        def write(assoc: BoundingBoxLocalization) -> SaveOutcome:
             if for_training:
                 assoc.mark_for_training()
             else:
                 assoc.unmark_for_training()
-            self._annotations.push_changes(assoc, observer)
+            return self._annotations.push_changes(assoc, observer)
 
         failures = self._run_each(associations, write)
 
@@ -482,12 +538,30 @@ class AnnotationController(QObject):
                 + "\n".join(failures)
             )
 
+    def _apply_flag(
+        self,
+        associations: list[BoundingBoxLocalization],
+        change: Callable[[BoundingBoxLocalization], None],
+        what: str,
+        observer: str | None,
+    ) -> None:
+        def write(assoc: BoundingBoxLocalization) -> SaveOutcome:
+            change(assoc)
+            return self._annotations.push_changes(assoc, observer)
+
+        failures = self._run_each(associations, write)
+        if failures:
+            raise RuntimeError(
+                f"Failed to {what} {len(failures)} of {len(associations)} localizations:\n"
+                + "\n".join(failures)
+            )
+
     def _apply_delete(
         self,
-        associations: list[BoundingBoxAssociation],
+        associations: list[BoundingBoxLocalization],
         dangling_observation_uuids: set[UUID] | None = None,
     ) -> None:
-        """Delete associations from VARS.
+        """Delete localizations from VARS.
 
         Args:
             associations: Localizations to delete.
@@ -506,7 +580,8 @@ class AnnotationController(QObject):
                         deleted_observations.add(observation_uuid)
                     assoc.deleted = True
                 else:
-                    self._annotations.delete_association(assoc)
+                    # Already gone (404) is what was asked for: no notice.
+                    self._annotations.delete_localization(assoc)
             except Exception as exc:  # noqa: BLE001
                 failures.append(f"{assoc.uuid}: {exc}")
 

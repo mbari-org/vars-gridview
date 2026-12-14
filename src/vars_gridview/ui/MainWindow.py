@@ -24,6 +24,7 @@ from vars_gridview.lib.config.settings import AppSettings
 from vars_gridview.lib.m3.query import QueryConstraint
 from vars_gridview.lib.runtime.log import LOGGER
 from vars_gridview.lib.runtime.runnables import Worker
+from vars_gridview.services.annotation_service import reload_notice
 from vars_gridview.services.localization_loader import load_frame_boxes
 from vars_gridview.ui.coordinators.annotation_action_coordinator import (
     AnnotationActionCoordinator,
@@ -159,6 +160,10 @@ class MainWindow(QtWidgets.QMainWindow):
             parent=self,
             annotation_service_getter=lambda: self._annotation_service,
         )
+        self._dirty_association_save.localizations_reloaded.connect(
+            self._on_localizations_reloaded
+        )
+        self._reload_notice: QtWidgets.QMessageBox | None = None
 
         # Image mosaic (holds the thumbnails as a grid of RectWidgets)
         self.image_mosaic = ImageMosaic(
@@ -505,6 +510,9 @@ class MainWindow(QtWidgets.QMainWindow):
             )
             self._annotation_controller.operation_finished.connect(
                 self._on_annotation_operation_finished
+            )
+            self._annotation_controller.localizations_reloaded.connect(
+                self._on_localizations_reloaded
             )
             self._annotation_controller.operation_failed.connect(
                 self._on_annotation_operation_failed
@@ -899,6 +907,25 @@ class MainWindow(QtWidgets.QMainWindow):
     def _on_annotation_operation_failed(self, message: str) -> None:
         self._annotation_presenter.on_failed(message)
         self._refresh_filter_labels()
+
+    @QtCore.pyqtSlot(list, list)
+    def _on_localizations_reloaded(self, reloaded: list, gone: list) -> None:
+        """Show boxes someone else changed or deleted, with one notice."""
+        self.image_mosaic.apply_server_changes(reloaded, gone)
+        self._detail_pane.refresh_display()
+        notice = reload_notice(len(reloaded), len(gone))
+        if notice is None:
+            return
+        LOGGER.warning(notice)
+        if self._reload_notice is None:
+            box = QtWidgets.QMessageBox(self)
+            box.setIcon(QtWidgets.QMessageBox.Icon.Information)
+            box.setWindowTitle("Boxes changed by someone else")
+            box.setModal(False)
+            box.finished.connect(lambda _r: setattr(self, "_reload_notice", None))
+            self._reload_notice = box
+        self._reload_notice.setText(notice)
+        self._reload_notice.show()
 
     @QtCore.pyqtSlot(dict)
     def _on_mosaic_stats_changed(self, stats: dict[str, str]) -> None:
