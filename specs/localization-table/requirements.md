@@ -29,14 +29,18 @@ ported afterwards from the shared `services/` and `lib/` code.
 
 ### R1 Querying boxes
 - R1.1 WHEN the user runs a query THE SYSTEM SHALL read boxes through
-  `/v1/localizations/query/{count,run,download}` restricted to `localization_type = 'bounding_box'`,
-  and SHALL NOT query `link_name = 'bounding box'` on the annotations view.
+  `/v1/localizations/query/{count,run}` (the `localized_annotations` view) restricted to
+  `localization_type = 'bounding_box'`, and SHALL NOT query `link_name = 'bounding box'`.
 - R1.2 WHEN results load THE SYSTEM SHALL produce exactly one tile per bounding-box localization
   (no longer one per box per image reference).
-- R1.3 WHEN the user filters by any constraint the query dialog offers today (concept, video
-  sequence name, observer, imaged moment, video reference, depth, observation group and the
-  rest) THE SYSTEM SHALL return the same set of boxes it would have returned before the cutover
-  for the same migrated data. The "image reference UUID" filter is removed.
+- R1.3 WHEN the user filters by any constraint the query dialog offers today THE SYSTEM SHALL
+  return the same set of boxes it would have returned before the cutover for the same migrated
+  data. Constraints on columns the view does not have are resolved first: video sequence name and
+  camera ID to video reference UUIDs (vampire-squid), image reference UUIDs to imaged moment UUIDs
+  (Annosaurus). "Association UUID" becomes "Localization UUID" (migrated rows keep the UUID).
+- R1.7 WHEN fetching a page THE SYSTEM SHALL request only the columns it uses, and SHALL fetch
+  video metadata (per distinct video reference, cached for the session) and image references (per
+  imaged moment on the page) in targeted calls, instead of one wide download joined to images.
 - R1.4 WHEN the user filters by verifier, generator, verified or not verified THE SYSTEM SHALL
   constrain the `verifier` / `generator` columns directly, not `LIKE` on JSON.
 - R1.5 WHEN results span more than one page, or a UUID/concept list long enough to be split
@@ -48,8 +52,9 @@ ported afterwards from the shared `services/` and `lib/` code.
 ### R2 Media and coordinates
 - R2.1 WHEN a box's imaged moment has one or more image references THE SYSTEM SHALL show the box
   on the moment's framegrab; otherwise on the video frame at the moment's elapsed time.
-- R2.2 WHEN a moment has more than one image reference THE SYSTEM SHALL choose one by a fixed,
-  documented rule, and SHALL show every box of that moment on the same image.
+- R2.2 WHEN a moment has more than one image reference THE SYSTEM SHALL prefer PNG over other
+  formats (JPEGs usually carry a rendered overlay), then the largest pixel area, then the lowest
+  UUID, and SHALL show every box of that moment on the same image.
 - R2.3 WHEN a box is displayed or cropped THE SYSTEM SHALL convert its normalized coordinates to
   the pixel size of the media actually shown (framegrab, source video or proxy video), so the box
   covers the same region at any resolution.
@@ -59,6 +64,9 @@ ported afterwards from the shared `services/` and `lib/` code.
 - R2.5 WHEN converting pixel geometry from the editor to normalized THE SYSTEM SHALL divide by the
   pixel size of the media it was drawn on, snap values within 1e-6 of 0 or 1, and produce
   `x, y >= 0`, `width, height > 0`, `x + width <= 1`, `y + height <= 1`.
+- R2.6 WHEN a box's moment has a framegrab THE SYSTEM SHALL let the user switch the detail view
+  between the framegrab and the video frame, because a framegrab may show a different instant
+  than the video frame a box was drawn on (see Risks).
 
 ### R3 Editing and saving
 - R3.1 WHEN the user moves or resizes a box THE SYSTEM SHALL save it with
@@ -72,7 +80,8 @@ ported afterwards from the shared `services/` and `lib/` code.
   "self"), not an association's `to_concept`.
 - R3.6 WHEN the user marks or unmarks a box for training THE SYSTEM SHALL set `training` true/false.
 - R3.7 WHEN the user verifies a box, or relabels it (which verifies), THE SYSTEM SHALL set
-  `verifier` to the user and `verification_timestamp` to the current UTC time.
+  `verifier` to the user and `verification_timestamp` to the current UTC time. Moving or resizing
+  a box leaves verification unchanged, as today.
 - R3.8 WHEN the user unverifies a box THE SYSTEM SHALL clear `verifier` and
   `verification_timestamp`.
 - R3.9 WHEN a save fails for a reason other than a conflict THE SYSTEM SHALL keep the change dirty
@@ -119,8 +128,9 @@ ported afterwards from the shared `services/` and `lib/` code.
 ### R9 Similarity
 - R9.1 WHEN fetching stored embeddings from Qdrant THE SYSTEM SHALL use the localization UUID as the
   point id (migrated localizations keep their association UUID).
-- R9.2 WHEN the stored payload box does not match the current box THE SYSTEM SHALL ignore the stored
-  vector and embed locally, as today.
+- R9.2 WHEN comparing the Qdrant payload box (source pixels) with the current box THE SYSTEM SHALL
+  convert the current box to source pixels first, and ignore the stored vector on a mismatch, as
+  today. Changes to Qdrant or its indexer are out of scope.
 
 ### R10 Cutover
 - R10.1 THE SYSTEM SHALL contain no read or write of `bounding box` associations after this change.
@@ -133,24 +143,17 @@ ported afterwards from the shared `services/` and `lib/` code.
 - Automatically setting `truncated` when a box is clamped at the frame edge (users set it).
 - Query-dialog filters on truncated, difficult or training (show/hide in the view covers R4.3).
 - The legacy association path or any dual-schema mode.
-- Surveying or fixing moments whose framegrab and video frame show different instants, or that mix
-  image-bound and video-bound legacy boxes (see open questions).
+- Surveying or fixing moments whose framegrab and video frame show different instants (see Risks).
 - Porting to `feat/web` (follows this work).
 - Updating the Qdrant indexer that writes `vars_annotations` payloads.
 
+## Risks
+- The migration drops the box-to-image link. A legacy box drawn on the video frame of a moment
+  that also has a framegrab, or a moment mixing image-bound and video-bound boxes, will be shown
+  on the framegrab by R2.1. If the framegrab and the video frame show different instants, the box
+  lands on the wrong content. How often, and by how much, is unknown; it needs a survey before
+  cutover (a separate task). R2.6 lets annotators check a suspect box against the video frame.
+
 ## Open questions
-- The `localized_annotations` view in PR #54 lacks `video_sequence_name`, `video_uri`,
-  `video_width`, `video_height`, `video_start_timestamp`, `video_container`, `image_url` and
-  `image_format`, which production's `annotations` view has (MBARI customizes it with
-  vampire-squid joins). Will MBARI's `DATABASE_QUERY_LOCALIZATION_VIEW` add the video columns?
-  Otherwise GridView resolves sequence names to video reference UUIDs and fetches video and image
-  metadata separately (slower). (owner: Brian Schlining / Kevin)
-- R2.2 rule for several image references on one moment: proposed largest pixel area, then PNG over
-  JPEG, then lowest UUID. (owner: Kevin)
-- Should moving or resizing an already verified box re-verify it (new `verification_timestamp`), clear
-  verification, or leave it (proposed: leave it, matching today; staleness stays detectable via
-  `verification_timestamp < last_updated_time`)? (owner: Kevin)
-- What box format will the Qdrant indexer write to payloads after cutover (normalized or pixels, and
-  at what size)? R9.2 compares against it. (owner: Kevin)
 - Where to test end to end before production: neither m3 nor gehenna serves `/v1/localizations` yet.
   (owner: Brian Schlining)
