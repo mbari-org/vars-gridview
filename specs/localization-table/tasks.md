@@ -12,7 +12,7 @@ The app may not run against VARS between tasks 6 and 15; each commit still passe
   clamp, validate), `to_pixels`, `crop_region` (floor/ceil edges, 1e-6 integer snap, clamp, 1 px
   minimum). Cases from the companion doc (15/22, 13/23, 31/39, flush edges, 10x10 corner box).
   (R2.4, R2.5). Proof: `uv run pytest tests/test_coordinates.py -q`
-- [ ] 2. [P] Clients: Annosaurus `get/put/delete_localization`, `localization_query_count/download`,
+- [x] 2. [P] Clients: Annosaurus `get/put/delete_localization`, `localization_query_count/download`,
   `fast_images_by_video_reference` (+ count, paging), `imaged_moment_by_image_reference`;
   vampire-squid `media_by_video_reference`, `media_by_video_sequence`, `video_sequences_by_camera`.
   JSON bodies; 409 body exposed to callers. (supports R1.1, R1.3, R1.7, R3.1, R6.1). Proof:
