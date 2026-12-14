@@ -24,7 +24,7 @@ The app may not run against VARS between tasks 6 and 15; each commit still passe
   `uv run pytest tests/test_localization_model.py -q`
 
 ## Reading
-- [ ] 4. `services/media_catalog.py`: cached video media and images per video reference;
+- [x] 4. `services/media_catalog.py`: cached video media and images per video reference;
   `choose_image` (PNG, area, UUID); sequence/camera -> video reference UUIDs; image reference ->
   imaged moment. Needs 2. (R1.3, R1.7, R2.1, R2.2). Proof: `uv run pytest tests/test_media_catalog.py -q`
 - [ ] 5. [P] `services/localization_query.py`: `LocalizationRow` (moved out of `ui/`), narrow
