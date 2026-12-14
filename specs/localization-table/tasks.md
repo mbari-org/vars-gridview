@@ -81,7 +81,7 @@ The app may not run against VARS between tasks 5 and 15; each commit still passe
   `uv run pytest tests/test_stored_embedding_fetch.py tests/test_global_similarity.py -q`
 
 ## Wrap-up
-- [ ] 15. Remove the legacy path: `association.py`, association box client methods, unused
+- [x] 15. Remove the legacy path: `association.py`, association box client methods, unused
   `query`/`create_*`, `get_observation_bounding_box_association_uuids`; source scan test for
   `"bounding box"`. Needs 7-14. (R10.1). Proof: `uv run pytest tests/test_no_legacy_boxes.py -q`
   and the full check

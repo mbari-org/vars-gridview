@@ -242,35 +242,9 @@ class M3Client:
 class AnnosaurusClient(M3Client):
     """Client for the Annosaurus annotation-database REST API (v1)."""
 
-    @reauth
-    @needs_auth
-    def create_association(self, data: dict) -> requests.Response:
-        """Create a new association."""
-        return self.post("/associations", data=data)
-
-    @reauth
-    @needs_auth
-    def update_association(
-        self, association_uuid: str, data: dict
-    ) -> requests.Response:
-        """Update an existing association by UUID."""
-        return self.put(f"/associations/{association_uuid}", data=data)
-
-    @reauth
-    @needs_auth
-    def delete_association(self, association_uuid: str) -> requests.Response:
-        """Delete an association by UUID."""
-        return self.delete(f"/associations/{association_uuid}")
-
     def get_observation(self, observation_uuid: str) -> requests.Response:
         """Fetch an observation by UUID."""
         return self.get(f"/observations/{observation_uuid}")
-
-    @reauth
-    @needs_auth
-    def create_observation(self, data: dict) -> requests.Response:
-        """Create a new annotation (imaged-moment + observation + associations)."""
-        return self.post("/annotations", data=data)
 
     @reauth
     @needs_auth
@@ -364,27 +338,6 @@ class AnnosaurusClient(M3Client):
     def get_image_reference(self, image_reference_uuid: str) -> requests.Response:
         """Fetch an image reference by UUID."""
         return self.get(f"/imagereferences/{image_reference_uuid}")
-
-    def query(self, query_request: QueryRequest) -> requests.Response:
-        """Run a TSV query against ``/query/run``."""
-        return self.post(
-            "/query/run", json=query_request.to_dict(), timeout=QUERY_TIMEOUT
-        )
-
-    def count(self, query_request: QueryRequest) -> requests.Response:
-        """Return the row count for a query via ``/query/count``."""
-        return self.post(
-            "/query/count", json=query_request.to_dict(), timeout=QUERY_TIMEOUT
-        )
-
-    def query_download(self, query_request: QueryRequest) -> requests.Response:
-        """Run a full-download query against ``/query/download``."""
-        return self.post(
-            "/query/download", json=query_request.to_dict(), timeout=QUERY_TIMEOUT
-        )
-
-    # Alias kept for callers that use query_count spelling.
-    query_count = count
 
 
 class VampireSquidClient(M3Client):

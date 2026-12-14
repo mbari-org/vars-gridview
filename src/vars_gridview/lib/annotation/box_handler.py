@@ -50,7 +50,7 @@ class BoxHandler:
             all_labels: Optional list of known concept labels used for
                 drop-downs inside individual boxes.
             push_changes_callback: Optional callable accepting a
-                ``BoundingBoxAssociation`` used to persist dirty box changes.
+                ``BoundingBoxLocalization`` used to persist dirty box changes.
             change_concept_callback: Optional callable invoked as
                 ``(rect_widget, current_concept) -> concept|None``.
             change_part_callback: Optional callable invoked as

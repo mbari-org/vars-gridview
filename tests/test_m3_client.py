@@ -46,7 +46,7 @@ def test_each_thread_has_its_own_session_and_all_share_the_token(monkeypatch) ->
 
     def put(_n) -> None:
         barrier.wait()  # all four threads alive at once
-        client.update_association("a", {})
+        client.update_observation("a", {})
 
     with ThreadPoolExecutor(4) as pool:
         list(pool.map(put, range(4)))
@@ -56,7 +56,7 @@ def test_each_thread_has_its_own_session_and_all_share_the_token(monkeypatch) ->
     assert isinstance(first, JWTAuth) and all(a is first for _i, _s, a in sent)
 
     client.reauthenticate()  # a new JWT replaces the old one for every thread
-    client.update_association("a", {})
+    client.update_observation("a", {})
     assert sent[-1][2] is not first and sent[-1][2]._token == "second"
 
 
