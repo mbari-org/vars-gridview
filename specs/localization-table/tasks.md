@@ -17,7 +17,7 @@ The app may not run against VARS between tasks 6 and 15; each commit still passe
   vampire-squid `media_by_video_reference`, `media_by_video_sequence`, `video_sequences_by_camera`.
   JSON bodies; 409 body exposed to callers. (supports R1.1, R1.3, R1.7, R3.1, R6.1). Proof:
   `uv run pytest tests/test_m3_client.py -q`
-- [ ] 3. `lib/annotation/localization.py`: `LocalizationRecord` (wire model, `to_payload`, UTC
+- [x] 3. `lib/annotation/localization.py`: `LocalizationRecord` (wire model, `to_payload`, UTC
   ISO-8601 timestamps) and `BoundingBoxLocalization` (frame binding and rebind, derived pixels, typed
   accessors, mutators with dirty flags, injected clock, `part` "self" -> None, `info()`, automatic
   truncation). Needs 1. (R2.3, R3.2, R3.5-R3.8, R4.4, R8.2). Proof:

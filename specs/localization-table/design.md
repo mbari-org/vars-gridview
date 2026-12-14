@@ -66,8 +66,9 @@ class BoundingBoxLocalization:
     #   mark/unmark_for_training, set_truncated, set_difficult, apply_server_record(record)
     # dirty: dirty_concept, dirty_localization
 ```
-- `part`: the KB part list still offers `self`; `set_concept(part="self")` stores `None`; `text_label`
-  treats `None` as the whole organism.
+- `part`: the KB part list still offers `self`; `set_concept(part="self")` stores `None`; the `part`
+  property returns `"self"` for `None` (the KB value the UI expects) and `text_label` shows the concept
+  alone.
 - `set_pixel_box` normalizes against `frame`, and is a no-op when the edge-quantized result equals the
   current `box`, so clicking a box without moving it never dirties it. It sets `truncated` when an edge
   that was inside the frame now lies on its boundary (R4.4): the editor's `maxBounds` is the clamp,
