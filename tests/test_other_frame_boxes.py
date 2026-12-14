@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 import pyqtgraph as pg
+import pytest
 from fake_media import make_localization
 from PyQt6 import QtCore, QtWidgets
 
@@ -357,10 +358,17 @@ def test_boxes_rebind_to_the_decoded_frame_size() -> None:
         request_roi_refresh=lambda: refreshed.append(True),
         set_tile_frame=lambda frame: setattr(rect, "tile_frame", frame),
     )
-    assert not rebind_to_decoded(rect, 100, 100)
-    assert rebind_to_decoded(rect, 200, 100)
-    assert a.frame == FrameSize(200, 100) and refreshed == [True]
-    assert rect.tile_frame == FrameSize(200, 100)
+    sibling = SimpleNamespace(
+        association=b,
+        request_roi_refresh=lambda: refreshed.append("sibling"),
+        set_tile_frame=lambda frame: setattr(sibling, "tile_frame", frame),
+    )
+    elsewhere = SimpleNamespace(association=_assoc("Munida"))  # another frame
+    tiles = [rect, sibling, elsewhere]
+    assert not rebind_to_decoded(rect, 100, 100, tiles)
+    assert rebind_to_decoded(rect, 200, 100, tiles)
+    assert a.frame == FrameSize(200, 100) and refreshed == [True, "sibling"]
+    assert rect.tile_frame == sibling.tile_frame == FrameSize(200, 100)
     assert a.box == (20, 10, 60, 30)  # same place on the frame, new pixels
 
 
@@ -383,3 +391,17 @@ def test_reload_moves_and_drops_detail_boxes_without_writing_back() -> None:
     assert box.get_box() == [50, 60, 20, 20]
     assert not box.dirty and not reloaded.dirty  # no edit recorded
     assert "truncated" in box.label
+
+
+def test_dragging_a_near_edge_box_does_not_mark_it_truncated() -> None:
+    # Right edge at 99.4 px of a 100 px frame: its crop reaches 100.
+    near = _assoc("Munida", x=79.4)
+    handler = _handler()
+    handler.add_annotation(0, _rect([near]))
+    (box,) = handler.boxes
+    assert box.get_box()[0] == pytest.approx(79.4)  # drawn exactly, not at the crop
+
+    x, y, _w, _h = box.get_box()
+    box.setPos([x, y + 20])  # moved down only (finish=True writes the model)
+
+    assert near.y == 30 and not near.truncated

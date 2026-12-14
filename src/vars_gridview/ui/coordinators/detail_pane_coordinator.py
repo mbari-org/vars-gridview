@@ -46,10 +46,11 @@ def display_rgb(
     return np.ascontiguousarray(cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB))
 
 
-def rebind_to_decoded(rect, width: int, height: int) -> bool:
+def rebind_to_decoded(rect, width: int, height: int, tiles=()) -> bool:
     """Bind the boxes of *rect*'s frame to the size the image actually decoded
     at (the catalog's size may be missing or wrong). Their geometry is kept;
-    tiles cropped at the old size are re-cropped. Returns whether any changed."""
+    *rect* and those of *tiles* showing a box of the frame are re-cropped.
+    Returns whether any changed."""
     frame = FrameSize(width, height)
     changed = [a for a in rect.associations if a.frame != frame]
     if not changed:
@@ -60,8 +61,11 @@ def rebind_to_decoded(rect, width: int, height: int) -> bool:
     )
     for association in changed:
         association.rebind_frame(frame)
-    rect.set_tile_frame(frame)
-    rect.request_roi_refresh()
+    ids = {id(a) for a in rect.associations}
+    affected = [rect, *(t for t in tiles if t is not rect and id(t.association) in ids)]
+    for tile in affected:
+        tile.set_tile_frame(frame)
+        tile.request_roi_refresh()
     return True
 
 
@@ -405,10 +409,14 @@ class DetailPaneCoordinator(QtCore.QObject):
                 for association in rect.associations:
                     association.rebind_frame(frame)
                 self._rebound_rect = rect
-            else:
-                rebind_to_decoded(rect, source_image_width, source_image_height)
 
         box_handler = self._box_handler_getter()
+        if not is_placeholder and not video:
+            # Other tiles of this frame share its boxes: re-crop them too.
+            mosaic = getattr(box_handler, "image_mosaic", None)
+            all_tiles = getattr(mosaic, "get_all_rect_widgets", None)
+            tiles = all_tiles() if all_tiles is not None else ()
+            rebind_to_decoded(rect, source_image_width, source_image_height, tiles)
         if box_handler is None:
             return
 

@@ -117,23 +117,38 @@ class MediaCatalog:
         wanted = set(video_reference_uuids)
         with self._lock:
             missing = [uuid for uuid in wanted if uuid not in self._media]
+        fetched: dict[UUID, VideoMedia | None] = {}
         if missing:
-            fetched = self._parallel(self._fetch_media, missing)
+            results = self._parallel(self._fetch_media, missing)
+            fetched = {
+                uuid: media for uuid, (media, ok) in zip(missing, results, strict=True)
+            }
             with self._lock:
-                self._media.update(zip(missing, fetched))
+                # Only answers are cached: a failed fetch is tried again next time.
+                self._media.update(
+                    (uuid, media)
+                    for uuid, (media, ok) in zip(missing, results, strict=True)
+                    if ok
+                )
         with self._lock:
-            return {uuid: self._media[uuid] for uuid in wanted}
+            return {uuid: self._media.get(uuid, fetched.get(uuid)) for uuid in wanted}
 
-    def _fetch_media(self, video_reference_uuid: UUID) -> VideoMedia | None:
+    def _fetch_media(
+        self, video_reference_uuid: UUID
+    ) -> tuple[VideoMedia | None, bool]:
+        """The media and whether that is the server's answer (a 404 is one)."""
         try:
             response = self._vampire_squid.get_media_by_video_reference(
                 str(video_reference_uuid)
             )
+            if response.status_code == 404:
+                _LOG.error(f"No media for video reference {video_reference_uuid}")
+                return None, True
             response.raise_for_status()
-            return VideoMedia.from_json(response.json())
+            return VideoMedia.from_json(response.json()), True
         except Exception as exc:  # noqa: BLE001
             _LOG.error(f"No media for video reference {video_reference_uuid}: {exc}")
-            return None
+            return None, False
 
     # ── Images ────────────────────────────────────────────────────────────────
 

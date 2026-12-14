@@ -254,3 +254,20 @@ def test_save_report_and_notice():
         "3 boxes were changed by someone else and reloaded; "
         "1 box was deleted by someone else. Your edits to them were not saved."
     )
+
+
+def test_response_without_its_key_still_applies():
+    """A PUT answer may omit the key it was addressed by."""
+
+    class _Sparse(_Client):
+        def put_localization(self, obs, kind, payload):
+            super().put_localization(obs, kind, payload)
+            body = {**payload, "uuid": str(LOC)}
+            body.pop("observation_uuid", None)
+            body.pop("localization_type", None)
+            return _Response(200, body)
+
+    loc = _loc()
+    loc.set_difficult(True)
+    assert _service(_Sparse()).push_changes(loc) is SaveOutcome.SAVED
+    assert not loc.dirty and loc.record.observation_uuid == OBS

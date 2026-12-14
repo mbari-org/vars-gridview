@@ -236,6 +236,13 @@ class BoundingBoxLocalization:
         return self.crop_region.y1
 
     @property
+    def pixel_corners(self) -> tuple[float, float, float, float]:
+        """Exact corners ``(x, y, xf, yf)`` in the bound frame, for editors: drawing
+        at the whole-pixel crop would put a near-edge box on the edge."""
+        p = self.pixels_for(*self._frame)
+        return p.x, p.y, p.x + p.width, p.y + p.height
+
+    @property
     def box(self) -> tuple[int, int, int, int]:
         """Whole-pixel corners ``(x, y, xf, yf)`` in the bound frame."""
         region = self.crop_region

@@ -129,8 +129,8 @@ class BoxHandler:
                 avg = int(sum(color) / len(color))
                 color = (avg, avg, avg)  # Grayscale equivalent of original color
 
-            # Grab the bounds (already in top-left-origin, y-down image pixel space)
-            xmin, ymin, xmax, ymax = association.box
+            # Exact bounds (top-left origin, y-down image pixels)
+            xmin, ymin, xmax, ymax = association.pixel_corners
             if xmax - xmin <= 0 or ymax - ymin <= 0:  # Bad box bounds check
                 LOGGER.warning("Bad box bounds, not adding to the view")
             else:
@@ -183,7 +183,7 @@ class BoxHandler:
         for association in associations:
             if str(association.uuid) in shown:
                 continue
-            xmin, ymin, xmax, ymax = association.box
+            xmin, ymin, xmax, ymax = association.pixel_corners
             if xmax - xmin <= 0 or ymax - ymin <= 0:
                 continue
             bb = BoundingBox(
@@ -319,7 +319,7 @@ class BoxHandler:
                 box.remove()
                 continue
             if id(loc) in changed:
-                x0, y0, x1, y1 = loc.box
+                x0, y0, x1, y1 = loc.pixel_corners
                 # finish=False: no sigRegionChangeFinished, so no write back.
                 box.setPos([x0, y0], update=False, finish=False)
                 box.setSize([x1 - x0, y1 - y0], update=True, finish=False)

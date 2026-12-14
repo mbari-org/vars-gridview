@@ -352,7 +352,8 @@ class BoundingBox(pg.RectROI):
         if h < 0:
             y = y + h
 
-        return [round(x), round(y), round(np.abs(w)), round(np.abs(h))]
+        # Exact: the model quantizes, so an edge not dragged keeps its place.
+        return [float(x), float(y), float(np.abs(w)), float(np.abs(h))]
 
     @QtCore.pyqtSlot()
     def draw_name(self) -> None:

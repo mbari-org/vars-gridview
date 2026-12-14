@@ -120,6 +120,8 @@ def test_media_and_images_cached_per_video_reference():
     assert media[VR2] is None
     catalog.video_media([VR1])
     assert vam.calls.count(("media", str(VR1))) == 1
+    catalog.video_media([VR2])  # a failed fetch is not cached
+    assert vam.calls.count(("media", str(VR2))) == 2
 
     catalog.load_images([VR1])
     catalog.load_images([VR1])

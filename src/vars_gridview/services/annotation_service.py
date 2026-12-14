@@ -123,12 +123,12 @@ class AnnotationService:
                 current = (response.json() or {}).get("current")
                 if not current:
                     return self._gone(loc)
-                loc.apply_server_record(LocalizationRecord.model_validate(current))
+                loc.apply_server_record(self._server_record(loc, current))
                 loc.discard_concept_edit()
                 _log.info(f"Localization {loc.uuid} changed elsewhere; reloaded")
                 return SaveOutcome.RELOADED
             response.raise_for_status()
-            loc.apply_server_record(LocalizationRecord.model_validate(response.json()))
+            loc.apply_server_record(self._server_record(loc, response.json()))
 
         if loc.dirty_concept:
             response = self._client.update_observation(
@@ -189,6 +189,17 @@ class AnnotationService:
             UUID(str(lo["uuid"])) for lo in observation.get("localizations", [])
         }
         return associations, localizations
+
+    @staticmethod
+    def _server_record(loc: BoundingBoxLocalization, body: dict) -> LocalizationRecord:
+        """The server's row; the key it was addressed by fills in what it omits."""
+        return LocalizationRecord.model_validate(
+            {
+                "observation_uuid": str(loc.observation.uuid),
+                "localization_type": BOUNDING_BOX,
+                **body,
+            }
+        )
 
     @staticmethod
     def _gone(loc: BoundingBoxLocalization) -> SaveOutcome:
