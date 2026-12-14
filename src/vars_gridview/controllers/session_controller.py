@@ -22,6 +22,7 @@ from vars_gridview.lib.m3 import M3Context
 from vars_gridview.lib.runtime.runnables import Worker
 from vars_gridview.services.annotation_service import AnnotationService
 from vars_gridview.services.knowledge_base_service import KnowledgeBaseService
+from vars_gridview.services.media_catalog import MediaCatalog
 from vars_gridview.services.roi_service import RoiService
 
 _LOG = logging.getLogger(__name__)
@@ -55,6 +56,7 @@ class SessionController(QObject):
         self._knowledge_base: KnowledgeBaseService | None = None
         self._annotations: AnnotationService | None = None
         self._roi: RoiService | None = None
+        self._media: MediaCatalog | None = None
 
     # ── Public API ─────────────────────────────────────────────────────────────
 
@@ -77,6 +79,11 @@ class SessionController(QObject):
     def roi(self) -> RoiService | None:
         """The active :class:`~vars_gridview.services.RoiService`."""
         return self._roi
+
+    @property
+    def media(self) -> MediaCatalog | None:
+        """The session's :class:`~vars_gridview.services.media_catalog.MediaCatalog`."""
+        return self._media
 
     @property
     def is_logged_in(self) -> bool:
@@ -150,6 +157,7 @@ class SessionController(QObject):
             skimmer=context.skimmer,
             beholder=context.beholder,
         )
+        self._media = MediaCatalog(context.annosaurus, context.vampire_squid)
         _LOG.info("Authenticated — context ready")
         self.logged_in.emit(context)
 

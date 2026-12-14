@@ -1,78 +1,116 @@
-from datetime import datetime, timezone
+"""LocalizationStore: rows plus media become models grouped by the media shown."""
+
 from uuid import UUID
 
-from vars_gridview.services.localization_store import LocalizationStore
-from vars_gridview.ui.mosaic.image_mosaic import Row
+import pytest
+from fake_media import VIDEO_REFERENCE, FakeCatalog, image, parsed_row, video
+
+from vars_gridview.lib.annotation.localization import FrameSize
+from vars_gridview.services.localization_store import LocalizationStore, enrich_rows
+
+MOMENT = UUID("22222222-2222-2222-2222-222222222222")
 
 
-def _make_row(association_uuid: str, link_name: str = "bounding box") -> Row:
-    return Row(
-        video_reference_uuid=UUID("11111111-1111-1111-1111-111111111111"),
-        imaged_moment_uuid=UUID("22222222-2222-2222-2222-222222222222"),
-        observation_uuid=UUID("33333333-3333-3333-3333-333333333333"),
-        association_uuid=UUID(association_uuid),
-        image_reference_uuid=None,
-        video_sequence_name="seq-a",
-        chief_scientist=None,
-        camera_platform="Ventana",
-        dive_number="2916",
-        video_start_timestamp=datetime(2024, 1, 2, 3, 4, 5, tzinfo=timezone.utc),
-        video_container="video/mp4",
-        video_uri="https://example/video.mp4",
-        video_width=1920,
-        video_height=1080,
-        index_elapsed_time_millis=1234,
-        index_recorded_timestamp=None,
-        index_timecode="00:00:01:00",
-        image_url="https://example/image.jpg",
-        image_format="image/jpeg",
-        observer="observer-a",
-        concept="Some concept",
-        observation_group="group-a",
-        link_name=link_name,
-        to_concept="self",
-        link_value='{"x":1,"y":2,"width":3,"height":4}',
-        depth_meters=1000.1,
-        latitude=36.7,
-        longitude=-122.0,
-        oxygen_ml_per_l=2.1,
-        pressure_dbar=100.5,
-        salinity=34.2,
-        temperature_celsius=7.8,
-        light_transmission=0.4,
-    )
-
-
-def test_localization_store_maps_metadata_and_extracts_bounding_boxes():
+def _store(rows, catalog):
+    enriched = enrich_rows(rows, catalog)
     store = LocalizationStore()
+    store.map_metadata(enriched)
+    store.extract_localizations(enriched)
+    return enriched, store
 
-    # One valid bounding-box association and one non-bounding association.
+
+def test_framegrab_moment_binds_boxes_to_the_chosen_png():
+    png = image(MOMENT, width=4000, height=3000)
+    jpeg = image(
+        MOMENT,
+        format="image/jpeg",
+        url="https://example.org/x.jpg",
+        width=8000,
+        height=6000,
+    )
+    catalog = FakeCatalog([video()], [jpeg, png])
     rows = [
-        _make_row("44444444-4444-4444-4444-444444444444", "bounding box"),
-        _make_row("55555555-5555-5555-5555-555555555555", "comment"),
+        parsed_row(imaged_moment_uuid=MOMENT),
+        parsed_row(imaged_moment_uuid=MOMENT),
     ]
 
-    store.map_metadata(rows)
-    store.extract_associations(rows)
+    enriched, store = _store(rows, catalog)
 
+    assert catalog.loaded == [{VIDEO_REFERENCE}]
+    assert {r.image_reference_uuid for r in enriched} == {png.uuid}  # PNG wins (R2.2)
+    ((key, group),) = store.association_groups.items()
+    assert key == (MOMENT, png.uuid) and len(group) == 2
+    box = group[0]
+    assert box.frame == FrameSize(4000, 3000)
+    assert (box.x, box.y, box.width, box.height) == (400, 600, 200, 300)
+    assert store.image_reference_urls[png.uuid] == png.url
+
+
+def test_moment_without_framegrab_binds_to_the_video_frame():
+    catalog = FakeCatalog([video()])
+    _rows, store = _store([parsed_row(imaged_moment_uuid=MOMENT)], catalog)
+    ((key, group),) = store.association_groups.items()
+    assert key == (MOMENT, None)
+    assert group[0].frame == FrameSize(1920, 1080)
+    video_data = store.moment_video_data[MOMENT]
+    assert video_data["video_uri"] == "https://example.org/video.mp4"
+    assert video_data["video_sequence_name"] == "Coral Observatory 202309"
+
+
+def test_framegrab_without_size_uses_the_video_size():
+    catalog = FakeCatalog([video()], [image(MOMENT, width=None, height=None)])
+    _rows, store = _store([parsed_row(imaged_moment_uuid=MOMENT)], catalog)
+    (group,) = store.association_groups.values()
+    assert group[0].frame == FrameSize(1920, 1080)
+
+
+@pytest.mark.parametrize(
+    "media",
+    [
+        None,  # video reference not found
+        video(start_timestamp=None),
+        video(video_sequence_name=None),
+        video(width=None, height=None),  # no frame size and no framegrab
+    ],
+)
+def test_rows_without_usable_media_are_skipped(media):
+    catalog = FakeCatalog([media] if media else [])
+    _rows, store = _store([parsed_row(imaged_moment_uuid=MOMENT)], catalog)
+    assert store.association_groups == {}
+
+
+def test_duplicate_rows_make_one_model_and_observations_are_shared():
+    row = parsed_row(imaged_moment_uuid=MOMENT)
+    other = parsed_row(imaged_moment_uuid=MOMENT, observation_uuid=row.observation_uuid)
+    _rows, store = _store([row, row, other], FakeCatalog([video()]))
+    (group,) = store.association_groups.values()
+    assert len(group) == 2
+    assert group[0].observation is group[1].observation
     assert len(store.observations) == 1
-    assert len(store.moment_video_data) == 1
-    assert len(store.moment_ancillary_data) == 1
-    assert len(store.association_groups) == 1
-
-    group = next(iter(store.association_groups.values()))
-    assert len(group) == 1
-    assert str(group[0].uuid) == "44444444-4444-4444-4444-444444444444"
 
 
-def test_observation_with_no_group_keeps_its_box() -> None:
+def test_observation_with_no_group_keeps_its_box():
     # VARS leaves the group null on many observations; their boxes still show.
-    row = _make_row("44444444-4444-4444-4444-444444444444").model_copy(
-        update={"observation_group": None}
-    )
-    store = LocalizationStore()
-    store.map_metadata([row])
-    store.extract_associations([row])
-    observation = store.observations[row.observation_uuid]
-    assert observation.group == ""
+    row = parsed_row(imaged_moment_uuid=MOMENT, observation_group="null")
+    _rows, store = _store([row], FakeCatalog([video()]))
+    assert store.observations[row.observation_uuid].group == ""
     assert sum(len(g) for g in store.association_groups.values()) == 1
+
+
+def test_ancillary_data_drops_missing_values():
+    row = parsed_row(imaged_moment_uuid=MOMENT, depth_meters="1000.5")
+    _rows, store = _store([row], FakeCatalog([video()]))
+    assert store.moment_ancillary_data[MOMENT] == {
+        "video_sequence_name": "Coral Observatory 202309",
+        "depth_meters": 1000.5,
+    }
+
+
+def test_reset_for_query_keeps_cached_media():
+    _rows, store = _store(
+        [parsed_row(imaged_moment_uuid=MOMENT)], FakeCatalog([video()])
+    )
+    store.video_sequences_by_name["s"] = {"id": 1}
+    store.reset_for_query()
+    assert store.association_groups == {} and store.observations == {}
+    assert store.video_sequences_by_name == {"s": {"id": 1}}

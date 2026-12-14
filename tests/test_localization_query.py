@@ -153,3 +153,49 @@ def test_row_parses_view_values_and_builds_record():
 def test_row_length_mismatch():
     with pytest.raises(ValueError):
         LocalizationRow.parse(["a", "b"], ["1"])
+
+
+def _row_values(**overrides):
+    values = {
+        "localization_uuid": str(UUID(int=5)),
+        "observation_uuid": str(UUID(int=6)),
+        "imaged_moment_uuid": IM1,
+        "video_reference_uuid": VR1,
+        "x": "0.1",
+        "y": "0.2",
+        "width": "0.3",
+        "height": "0.4",
+    }
+    values.update(overrides)
+    headers = list(PAGE_COLUMNS)
+    return headers, [values.get(h, "") for h in headers]
+
+
+def test_row_null_tokens_and_whitespace_are_missing():
+    headers, row = _row_values(
+        chief_scientist="null", comment="  ", concept=" Pyrosoma ", depth_meters="NULL"
+    )
+    parsed = LocalizationRow.parse(headers, row)
+    assert parsed.chief_scientist is None and parsed.comment is None
+    assert parsed.depth_meters is None and parsed.concept == "Pyrosoma"
+    assert parsed.index_recorded_timestamp is None
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"localization_uuid": "not-a-uuid"},
+        {"x": ""},  # coordinates are required
+        {"depth_meters": "not-a-number"},
+    ],
+)
+def test_row_invalid_values_raise(overrides):
+    headers, row = _row_values(**overrides)
+    with pytest.raises(ValueError):
+        LocalizationRow.parse(headers, row)
+
+
+def test_row_invalid_timestamp_names_the_column():
+    headers, row = _row_values(verification_timestamp="yesterday")
+    with pytest.raises(ValueError, match="Invalid verification_timestamp"):
+        LocalizationRow.parse(headers, row)

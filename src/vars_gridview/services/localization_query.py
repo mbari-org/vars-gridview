@@ -268,7 +268,10 @@ class LocalizationRow(BaseModel):
         ):
             raw = data.get(key)
             if isinstance(raw, str):
-                data[key] = parse_date(raw.replace(" ", "T"))
+                try:
+                    data[key] = parse_date(raw.replace(" ", "T"))
+                except ValueError as exc:
+                    raise ValueError(f"Invalid {key}: {raw!r}") from exc
         return cls(**data)
 
     def record(self) -> LocalizationRecord:

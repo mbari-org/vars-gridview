@@ -1,17 +1,95 @@
 """Pure data store for localization query results.
 
 `LocalizationStore` owns the non-Qt state needed to build the mosaic:
-metadata maps, association groups, and proxy-related lookup tables.
+metadata maps, localization groups, and proxy-related lookup tables.
+
+Rows from the localization query view carry no video or image columns;
+:func:`enrich_rows` adds them from the :class:`MediaCatalog`, including the
+framegrab (if any) every box of a moment is shown on.
 """
 
 from __future__ import annotations
 
-from json import loads
+from collections.abc import Iterable
+from datetime import datetime
 from uuid import UUID
 
-from vars_gridview.lib.annotation.association import BoundingBoxAssociation
+from vars_gridview.lib.annotation.coordinates import CoordinateError
+from vars_gridview.lib.annotation.localization import (
+    BoundingBoxLocalization,
+    FrameSize,
+)
 from vars_gridview.lib.annotation.observation import Observation
 from vars_gridview.lib.runtime.log import LOGGER
+from vars_gridview.services.localization_query import LocalizationRow
+from vars_gridview.services.media_catalog import MediaCatalog
+
+
+class MosaicRow(LocalizationRow):
+    """A localization row with its video media and chosen framegrab."""
+
+    video_sequence_name: str | None = None
+    video_start_timestamp: datetime | None = None
+    video_container: str | None = None
+    video_uri: str | None = None
+    video_width: int | None = None
+    video_height: int | None = None
+    image_reference_uuid: UUID | None = None
+    image_url: str | None = None
+    image_format: str | None = None
+    image_width: int | None = None
+    image_height: int | None = None
+
+    @property
+    def frame(self) -> FrameSize | None:
+        """Pixel size of the media the box is shown on, if known.
+
+        A framegrab without a recorded size falls back to the video's size:
+        images and video of a moment share field of view and aspect ratio.
+        """
+        if (
+            self.image_reference_uuid is not None
+            and self.image_width
+            and self.image_height
+        ):
+            return FrameSize(self.image_width, self.image_height)
+        if self.video_width and self.video_height:
+            return FrameSize(self.video_width, self.video_height)
+        return None
+
+
+def enrich_rows(
+    rows: Iterable[LocalizationRow], catalog: MediaCatalog
+) -> list[MosaicRow]:
+    """Add video media and each moment's chosen framegrab to *rows*."""
+    rows = list(rows)
+    video_refs = {row.video_reference_uuid for row in rows}
+    media = catalog.video_media(video_refs)
+    catalog.load_images(video_refs)
+    enriched = []
+    for row in rows:
+        video = media.get(row.video_reference_uuid)
+        image = catalog.framegrab_for(row.imaged_moment_uuid)
+        extra: dict = {}
+        if video is not None:
+            extra.update(
+                video_sequence_name=video.video_sequence_name,
+                video_start_timestamp=video.start_timestamp,
+                video_container=video.container,
+                video_uri=video.uri,
+                video_width=video.width,
+                video_height=video.height,
+            )
+        if image is not None:
+            extra.update(
+                image_reference_uuid=image.uuid,
+                image_url=image.url,
+                image_format=image.format,
+                image_width=image.width,
+                image_height=image.height,
+            )
+        enriched.append(MosaicRow(**row.model_dump(), **extra))
+    return enriched
 
 
 class LocalizationStore:
@@ -19,8 +97,9 @@ class LocalizationStore:
 
     def __init__(self) -> None:
         self.image_reference_urls: dict[UUID | None, str | None] = {}
+        # Keyed by (imaged moment, framegrab shown or None for the video frame).
         self.association_groups: dict[
-            tuple[UUID, UUID | None], list[BoundingBoxAssociation]
+            tuple[UUID, UUID | None], list[BoundingBoxLocalization]
         ] = {}
         self.observations: dict[UUID, Observation] = {}
         self.moment_video_data: dict[UUID, dict] = {}
@@ -38,38 +117,32 @@ class LocalizationStore:
         self.moment_timestamps.clear()
         self.moment_ancillary_data.clear()
 
-    def map_metadata(self, rows: list[object]) -> None:
-        """Populate lookup tables from parsed query rows."""
+    def map_metadata(self, rows: list[MosaicRow]) -> None:
+        """Populate lookup tables from enriched rows."""
         for row in rows:
-            image_reference_uuid = row.image_reference_uuid
-            image_url = row.image_url
-            observation_uuid = row.observation_uuid
-            concept = row.concept
-            observer = row.observer
-            observation_group = row.observation_group
-            imaged_moment_uuid = row.imaged_moment_uuid
-            video_uri = row.video_uri
+            moment = row.imaged_moment_uuid
+            if row.image_reference_uuid is not None:
+                self.image_reference_urls.setdefault(
+                    row.image_reference_uuid, row.image_url
+                )
 
-            if image_reference_uuid not in self.image_reference_urls:
-                self.image_reference_urls[image_reference_uuid] = image_url
-
-            if observation_uuid not in self.observations:
+            if row.observation_uuid not in self.observations:
                 try:
-                    observation = Observation(
-                        uuid=observation_uuid,
-                        concept=concept,
-                        observer=observer,
-                        group=observation_group,
-                        imaged_moment_uuid=imaged_moment_uuid,
+                    self.observations[row.observation_uuid] = Observation(
+                        uuid=row.observation_uuid,
+                        concept=row.concept,
+                        observer=row.observer,
+                        group=row.observation_group,
+                        imaged_moment_uuid=moment,
                     )
                 except Exception as exc:  # noqa: BLE001
                     LOGGER.error(
-                        f"Error creating observation {observation_uuid} due to missing/invalid field: {exc}"
+                        f"Error creating observation {row.observation_uuid} "
+                        f"due to missing/invalid field: {exc}"
                     )
                     continue
-                self.observations[observation_uuid] = observation
 
-            if imaged_moment_uuid not in self.moment_ancillary_data:
+            if moment not in self.moment_ancillary_data:
                 ancillary = {
                     "camera_platform": row.camera_platform,
                     "video_sequence_name": row.video_sequence_name,
@@ -82,105 +155,65 @@ class LocalizationStore:
                     "temperature_celsius": row.temperature_celsius,
                     "light_transmission": row.light_transmission,
                 }
-                self.moment_ancillary_data[imaged_moment_uuid] = {
+                self.moment_ancillary_data[moment] = {
                     k: v for k, v in ancillary.items() if v is not None
                 }
 
-            if (
-                video_uri is not None
-                and imaged_moment_uuid not in self.moment_video_data
-            ):
+            if row.video_uri is not None and moment not in self.moment_video_data:
                 video_data = {
                     "index_elapsed_time_millis": row.index_elapsed_time_millis,
                     "index_timecode": row.index_timecode,
                     "index_recorded_timestamp": row.index_recorded_timestamp,
                     "video_start_timestamp": row.video_start_timestamp,
-                    "video_uri": video_uri,
+                    "video_uri": row.video_uri,
                     "video_container": row.video_container,
                     "video_reference_uuid": row.video_reference_uuid,
                     "video_sequence_name": row.video_sequence_name,
                     "video_width": row.video_width,
                     "video_height": row.video_height,
                 }
-                self.moment_video_data[imaged_moment_uuid] = {
+                self.moment_video_data[moment] = {
                     k: v for k, v in video_data.items() if v is not None
                 }
 
-    def extract_associations(self, rows: list[object]) -> None:
-        """Build association groups keyed by `(imaged_moment_uuid, image_reference_uuid)`."""
-        seen_associations: set[UUID] = set()
+    def extract_localizations(self, rows: list[MosaicRow]) -> None:
+        """Build one model per localization, grouped by moment and media shown."""
+        seen: set[UUID] = set()
         for row in rows:
-            if row.link_name != "bounding box":
+            uuid = row.localization_uuid
+            if uuid in seen:
                 continue
+            seen.add(uuid)
+            moment = row.imaged_moment_uuid
 
-            association_uuid = row.association_uuid
-            if association_uuid in seen_associations:
-                continue
-            seen_associations.add(association_uuid)
-
-            imaged_moment_uuid = row.imaged_moment_uuid
-            video_start_timestamp = row.video_start_timestamp
-            video_sequence_name = row.video_sequence_name
-            observation_uuid = row.observation_uuid
-            to_concept = row.to_concept
-            link_value = row.link_value
-
-            if video_start_timestamp is None:
+            if row.video_start_timestamp is None:
                 LOGGER.warning(
-                    f"Imaged moment {imaged_moment_uuid} has no video start timestamp, skipping"
+                    f"Imaged moment {moment} has no video start timestamp, skipping"
                 )
                 continue
-
-            if video_sequence_name is None:
+            if row.video_sequence_name is None:
                 LOGGER.warning(
-                    f"Imaged moment {imaged_moment_uuid} has no video sequence name, skipping"
+                    f"Imaged moment {moment} has no video sequence name, skipping"
                 )
                 continue
-
-            observation = self.observations.get(observation_uuid)
+            observation = self.observations.get(row.observation_uuid)
             if observation is None:
                 LOGGER.warning(
-                    f"Association {association_uuid} has invalid observation {observation_uuid}, skipping"
+                    f"Localization {uuid} has invalid observation {row.observation_uuid}, skipping"
                 )
                 continue
-
+            frame = row.frame
+            if frame is None:
+                LOGGER.error(f"Localization {uuid}: no image or video size, skipping")
+                continue
             try:
-                box_data = loads(link_value)
-                association = BoundingBoxAssociation(
-                    association_uuid,
-                    box_data,
-                    observation,
-                    to_concept,
-                )
-            except (KeyError, ValueError) as exc:
-                LOGGER.error(
-                    f"Invalid bounding box for association {association_uuid}: {exc}"
-                )
-                continue
-            except Exception as exc:  # noqa: BLE001
-                LOGGER.error(
-                    f"Unexpected error while creating bounding box association {association_uuid}: {exc}",
-                    exc_info=True,
-                )
+                localization = BoundingBoxLocalization(row.record(), observation, frame)
+            except (CoordinateError, ValueError) as exc:
+                LOGGER.error(f"Invalid bounding box localization {uuid}: {exc}")
                 continue
 
-            # link_value JSON carries the image reference UUID as a string;
-            # image_reference_urls is keyed by the query rows' UUID objects.
-            image_reference_uuid = association.image_reference_uuid
-            if image_reference_uuid is not None and not isinstance(
-                image_reference_uuid, UUID
-            ):
-                try:
-                    image_reference_uuid = UUID(str(image_reference_uuid))
-                except ValueError:
-                    LOGGER.warning(
-                        f"Association {association_uuid} has a malformed "
-                        f"image_reference_uuid {image_reference_uuid!r}"
-                    )
-            group_key = (imaged_moment_uuid, image_reference_uuid)
-            if group_key not in self.association_groups:
-                self.association_groups[group_key] = []
-            self.association_groups[group_key].append(association)
+            key = (moment, row.image_reference_uuid)
+            self.association_groups.setdefault(key, []).append(localization)
 
 
-__all__ = ["LocalizationStore"]
+__all__ = ["LocalizationStore", "MosaicRow", "enrich_rows"]

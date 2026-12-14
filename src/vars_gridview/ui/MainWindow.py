@@ -485,10 +485,15 @@ class MainWindow(QtWidgets.QMainWindow):
             self._annosaurus_client = context.annosaurus
             if self._session_controller.roi is None:
                 raise RuntimeError("Session initialized without ROI service")
+            media = self._session_controller.media
+            if media is None:
+                raise RuntimeError("Session initialized without media catalog")
+            self._query_controller.set_resolver(media)
             self.image_mosaic.configure_services(
                 annosaurus_client=context.annosaurus,
                 vampire_squid_client=context.vampire_squid,
                 roi_service=self._session_controller.roi,
+                media_catalog=media,
             )
             self._annotation_controller = AnnotationController(
                 annotation_service=self._annotation_service,
