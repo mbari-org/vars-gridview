@@ -60,6 +60,7 @@ def rebind_to_decoded(rect, width: int, height: int) -> bool:
     )
     for association in changed:
         association.rebind_frame(frame)
+    rect.set_tile_frame(frame)
     rect.request_roi_refresh()
     return True
 
@@ -77,8 +78,15 @@ class DetailPaneCoordinator(QtCore.QObject):
         thread_pool_getter: Callable[[], QtCore.QThreadPool | None] | None = None,
         frame_boxes_loader: Callable[[RectWidget], list] | None = None,
         show_other_boxes_getter: Callable[[], bool] | None = None,
+        video_alternate_callback: Callable[[bool], None] | None = None,
     ) -> None:
         super().__init__()
+        # Told whether the selected tile's video frame can be shown instead
+        # of its framegrab (to enable the toggle).
+        self._video_alternate_callback = video_alternate_callback
+        self._video_frame_mode = False
+        # The tile whose boxes are bound to its video frame while shown.
+        self._rebound_rect: RectWidget | None = None
         # Fetches every box on a tile's frame (network; run on a worker), so
         # the frame's boxes the query didn't return can be shown too.
         self._frame_boxes_loader = frame_boxes_loader
@@ -100,6 +108,37 @@ class DetailPaneCoordinator(QtCore.QObject):
         # adjustments change.
         self._raw_detail_image: np.ndarray | None = None
         self._raw_detail_rect: RectWidget | None = None
+        self._raw_detail_key: object = None
+
+    # -- framegrab / video frame (R2.6) --
+
+    @property
+    def video_frame_mode(self) -> bool:
+        return self._video_frame_mode
+
+    def set_video_frame_mode(self, on: bool) -> None:
+        """Show framegrab tiles' video frames in the image view instead (a
+        framegrab may show another instant than the video frame)."""
+        if on == self._video_frame_mode:
+            return
+        self._video_frame_mode = on
+        selected = self._selected_rect_getter()
+        if selected is not None and selected.has_video_alternate:
+            self.show_rect_in_detail_async(selected, needs_autorange=True)
+
+    def _shows_video(self, rect: RectWidget) -> bool:
+        return self._video_frame_mode and rect.has_video_alternate
+
+    def _detail_key(self, rect: RectWidget) -> object:
+        return rect.video_frame_key if self._shows_video(rect) else rect.frame_key
+
+    def _restore_binding(self) -> None:
+        """Bind the boxes shown on a video frame back to their tile's media."""
+        rect, self._rebound_rect = self._rebound_rect, None
+        if rect is None:
+            return
+        for association in rect.associations:
+            association.rebind_frame(rect.tile_frame)
 
     def _display_settings(self) -> tuple[DisplayAdjustment | None, object]:
         """The current adjustment and colour corrector, read on the GUI
@@ -137,7 +176,7 @@ class DetailPaneCoordinator(QtCore.QObject):
         # Another tile from the same frame reuses the loaded image.
         if selected is None or self._raw_detail_rect is None:
             return
-        if selected.frame_key != self._raw_detail_rect.frame_key:
+        if self._detail_key(selected) != self._raw_detail_key:
             return
         self._display_generation += 1
         adjustment, corrector = self._display_settings()
@@ -148,7 +187,7 @@ class DetailPaneCoordinator(QtCore.QObject):
             raw,
             adjustment,
             corrector,
-            self._raw_detail_rect.frame_key,
+            self._raw_detail_key,
         )
         worker.signals.result.connect(self._on_display_worker_result)
         worker.signals.error.connect(
@@ -194,6 +233,13 @@ class DetailPaneCoordinator(QtCore.QObject):
         """Load and display the detail image for *rect* off the UI thread."""
         self._detail_request_generation += 1
         generation = self._detail_request_generation
+        if self._video_alternate_callback is not None:
+            self._video_alternate_callback(rect.has_video_alternate)
+        video = self._shows_video(rect)
+        if self._rebound_rect is not None and not (
+            video and self._rebound_rect.video_frame_key == rect.video_frame_key
+        ):
+            self._restore_binding()
 
         def should_cancel() -> bool:
             return generation != self._detail_request_generation
@@ -210,7 +256,8 @@ class DetailPaneCoordinator(QtCore.QObject):
             should_cancel,
             adjustment,
             corrector,
-            rect.frame_key,
+            self._detail_key(rect),
+            video,
         )
         worker.signals.result.connect(self._on_detail_worker_result)
         worker.signals.error.connect(
@@ -240,13 +287,18 @@ class DetailPaneCoordinator(QtCore.QObject):
         adjustment: DisplayAdjustment | None = None,
         corrector: ColourCorrector | None = None,
         frame_key: object = None,
+        video: bool = False,
     ):
         """Load the frame and prepare it for display, all off the GUI thread.
 
         Returns ``(generation, needs_autorange, raw_bgr, display_rgb,
-        is_placeholder, frame_params, adjustment)``; *frame_params* is the
-        frame's colour measurement when it hadn't been measured before."""
-        image = rect.get_image(should_cancel=should_cancel)
+        is_placeholder, frame_params, adjustment, video)``; *frame_params* is
+        the frame's colour measurement when it hadn't been measured before,
+        and *video* whether it is the video frame shown for a framegrab."""
+        if video:
+            image = rect.get_video_image(should_cancel=should_cancel)
+        else:
+            image = rect.get_image(should_cancel=should_cancel)
         if image is None:
             if should_cancel():
                 LOGGER.debug(
@@ -263,6 +315,7 @@ class DetailPaneCoordinator(QtCore.QObject):
                 True,
                 None,
                 adjustment,
+                video,
             )
 
         # RectWidget.get_image has already scaled a proxy frame up to the
@@ -275,7 +328,7 @@ class DetailPaneCoordinator(QtCore.QObject):
             except Exception as exc:  # noqa: BLE001
                 LOGGER.error(f"Could not measure frame color: {exc}")
         rgb = display_rgb(image, adjustment, corrector, frame_key, params)
-        return generation, needs_autorange, image, rgb, False, params, adjustment
+        return generation, needs_autorange, image, rgb, False, params, adjustment, video
 
     @staticmethod
     def _placeholder_image() -> np.ndarray:
@@ -303,7 +356,9 @@ class DetailPaneCoordinator(QtCore.QObject):
             is_placeholder,
             params,
             adjustment,
+            *rest,
         ) = payload
+        video = bool(rest and rest[0])
         rect = self._selected_rect_getter()
         if rect is None:
             return
@@ -316,6 +371,7 @@ class DetailPaneCoordinator(QtCore.QObject):
             rgb=rgb,
             frame_params=params,
             adjustment=adjustment,
+            video=video,
         )
 
     def _on_rect_detail_ready(
@@ -329,6 +385,7 @@ class DetailPaneCoordinator(QtCore.QObject):
         rgb: np.ndarray | None = None,
         frame_params: np.ndarray | None = None,
         adjustment: DisplayAdjustment | None = None,
+        video: bool = False,
     ) -> None:
         """Apply async detail-image result to the ROI detail view if still current."""
         if generation != self._detail_request_generation:
@@ -341,7 +398,15 @@ class DetailPaneCoordinator(QtCore.QObject):
             # become the box bounds, and dragging a box on a 4K frame would
             # clamp it and save wrong coordinates.
             rect.set_source_image_dimensions(source_image_width, source_image_height)
-            rebind_to_decoded(rect, source_image_width, source_image_height)
+            if video:
+                # Edit on the video frame: bound to it until another image
+                # is shown (tiles keep cropping their framegrab).
+                frame = FrameSize(source_image_width, source_image_height)
+                for association in rect.associations:
+                    association.rebind_frame(frame)
+                self._rebound_rect = rect
+            else:
+                rebind_to_decoded(rect, source_image_width, source_image_height)
 
         box_handler = self._box_handler_getter()
         if box_handler is None:
@@ -353,7 +418,7 @@ class DetailPaneCoordinator(QtCore.QObject):
                 rect_full_image,
                 None if is_placeholder else current,
                 corrector,
-                rect.frame_key,
+                rect.video_frame_key if video else rect.frame_key,
             )
             adjustment = current
         # Any refresh_display in flight was for the previous image.
@@ -361,11 +426,18 @@ class DetailPaneCoordinator(QtCore.QObject):
         if is_placeholder:
             self._raw_detail_image = None
             self._raw_detail_rect = None
+            self._raw_detail_key = None
             self._set_detail_image(box_handler, rgb)
         else:
             self._raw_detail_image = rect_full_image
             self._raw_detail_rect = rect
-            if self._frame_loaded_callback is not None and frame_params is not None:
+            self._raw_detail_key = rect.video_frame_key if video else rect.frame_key
+            # A video frame's color is not the tiles' (they show the framegrab).
+            if (
+                self._frame_loaded_callback is not None
+                and frame_params is not None
+                and not video
+            ):
                 try:
                     self._frame_loaded_callback(rect, frame_params)
                 except Exception as exc:  # noqa: BLE001

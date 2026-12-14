@@ -207,3 +207,33 @@ def test_create_widget_specs_for_image_ignores_missing_proxy_video_dimensions() 
     assert spec.is_image is True
     assert spec.scale_x == 1.0
     assert spec.scale_y == 1.0
+
+
+def test_spec_carries_video_alternate_for_framegrab() -> None:
+    """R2.6: a framegrab tile knows its video frame, to show it instead."""
+    loader = RoiLoader()
+    moment_uuid = UUID("12121212-1212-1212-1212-121212121212")
+    image_reference_uuid = UUID("34343434-3434-3434-3434-343434343434")
+    now = datetime.now(timezone.utc)
+    result = loader.create_widget_specs(
+        annosaurus_client=_FakeAnnosaurusClient(),
+        association_groups={
+            (moment_uuid, image_reference_uuid): [
+                SimpleNamespace(uuid=UUID(int=1), text_label="A")
+            ]
+        },
+        moment_video_data={
+            moment_uuid: {
+                "video_uri": "https://example/original.mp4",
+                "video_start_timestamp": now - timedelta(seconds=12),
+            }
+        },
+        moment_proxy_data={moment_uuid: None},
+        moment_timestamps={moment_uuid: now},
+        image_reference_urls={image_reference_uuid: "https://example/image.png"},
+        moment_ancillary_data={moment_uuid: {}},
+    )
+    (spec,) = result.widget_specs
+    assert spec.is_image and spec.source_url == "https://example/image.png"
+    assert spec.video_url == "https://example/original.mp4"
+    assert spec.elapsed_time_millis == 12_000

@@ -355,8 +355,10 @@ def test_boxes_rebind_to_the_decoded_frame_size() -> None:
         associations=[a, b],
         association=a,
         request_roi_refresh=lambda: refreshed.append(True),
+        set_tile_frame=lambda frame: setattr(rect, "tile_frame", frame),
     )
     assert not rebind_to_decoded(rect, 100, 100)
     assert rebind_to_decoded(rect, 200, 100)
     assert a.frame == FrameSize(200, 100) and refreshed == [True]
+    assert rect.tile_frame == FrameSize(200, 100)
     assert a.box == (20, 10, 60, 30)  # same place on the frame, new pixels

@@ -130,6 +130,7 @@ class RoiService:
         *,
         scale_x: float = 1.0,
         scale_y: float = 1.0,
+        box: tuple[int, int, int, int] | None = None,
     ) -> np.ndarray | None:
         """Fetch the cropped ROI for *assoc*.
 
@@ -143,11 +144,13 @@ class RoiService:
                 size (> 1 when frames come from a lower-resolution proxy).
                 Boxes are in source coordinates, so they're divided by this
                 before cropping a proxy frame.
+            box: Crop corners ``(x0, y0, x1, y1)`` in the source media;
+                by default the box in the media *assoc* is bound to.
 
         Returns:
             BGR uint8 NumPy array ``(H, W, 3)``, or ``None`` on error.
         """
-        x, y, xf, yf = assoc.box
+        x, y, xf, yf = box if box is not None else assoc.box
         try:
             if elapsed_time_millis is not None:
                 full_image = self._video_frame(

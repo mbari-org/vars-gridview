@@ -193,3 +193,56 @@ def test_settings_changed_while_loading_triggers_a_redraw() -> None:
 
     assert pool.started == 1  # the redraw with the new settings
     assert box_handler.roi_detail.images[-1].mean() > frame.mean()
+
+
+class _FramegrabRect(_Rect):
+    """A framegrab tile (60x40) whose video frame (120x80) can be shown."""
+
+    def __init__(self) -> None:
+        from fake_media import make_localization
+
+        super().__init__(np.zeros((40, 60, 3), np.uint8))
+        self.associations = [make_localization(6, 4, 12, 8, frame=(60, 40))]
+        self.association = self.associations[0]
+        self.tile_frame = self.association.frame
+        self.has_video_alternate = True
+        self.video_frame_key = ("http://video", 1000)
+        self.video_loads = 0
+
+    def get_video_image(self, should_cancel=None) -> np.ndarray:
+        self.video_loads += 1
+        return np.zeros((80, 120, 3), np.uint8)
+
+    def set_tile_frame(self, frame) -> None:
+        self.tile_frame = frame
+
+
+def test_video_frame_mode_binds_boxes_to_the_video_frame_until_left() -> None:
+    from vars_gridview.lib.annotation.localization import FrameSize
+
+    rect = _FramegrabRect()
+    box_handler = _DetailBoxHandler()
+    enabled = []
+    remembered = []
+    coordinator = DetailPaneCoordinator(
+        box_handler_getter=lambda: box_handler,
+        selected_rect_getter=lambda: rect,
+        frame_loaded_callback=lambda r, params: remembered.append(params),
+        thread_pool_getter=lambda: _InlinePool(),
+        video_alternate_callback=enabled.append,
+    )
+    box = rect.association
+
+    coordinator.show_rect_in_detail_async(rect, needs_autorange=False)
+    assert enabled == [True] and rect.video_loads == 0
+    assert box.frame == FrameSize(60, 40)
+
+    coordinator.set_video_frame_mode(True)  # reloads with the video frame
+    assert rect.video_loads == 1
+    assert box.frame == FrameSize(120, 80) and box.box == (12, 8, 36, 24)
+    assert rect.tile_frame == FrameSize(60, 40)  # the tile still crops its framegrab
+    assert coordinator._raw_detail_key == rect.video_frame_key
+
+    coordinator.set_video_frame_mode(False)  # back to the framegrab
+    assert box.frame == FrameSize(60, 40) and box.box == (6, 4, 18, 12)
+    assert coordinator._raw_detail_key == rect.frame_key

@@ -322,6 +322,10 @@ class RectWidget(QtWidgets.QGraphicsWidget):
         self._roi_service = roi_service
         self._source_image_width: int | None = None
         self._source_image_height: int | None = None
+        # The size of the media this tile crops from. Tiles crop against it,
+        # not the boxes' current binding: the detail view may bind them to the
+        # video frame for a while (framegrab/video toggle).
+        self._tile_frame = self.association.frame
         self._cache_source_dimensions_from_metadata()
 
         self.roi = None
@@ -549,11 +553,58 @@ class RectWidget(QtWidgets.QGraphicsWidget):
         self._embedding_box = tuple(box) if box is not None else self._current_box()
         self._embedding_space = space
 
-    def _current_box(self) -> tuple | None:
+    @property
+    def tile_frame(self):
+        """Size of the media this tile crops from."""
+        return self._tile_frame
+
+    def set_tile_frame(self, frame) -> None:
+        self._tile_frame = frame
+
+    @property
+    def has_video_alternate(self) -> bool:
+        """True for a framegrab tile whose video frame can be shown instead."""
+        return (
+            self.is_image
+            and self.video_url is not None
+            and self.elapsed_time_millis is not None
+        )
+
+    @property
+    def video_frame_key(self) -> tuple:
+        return (self.video_url, self.elapsed_time_millis)
+
+    def get_video_image(
+        self, should_cancel: Callable[[], bool] | None = None
+    ) -> np.ndarray | None:
+        """The video frame at this framegrab's moment, at source-video size
+        (a proxy frame is scaled up), or ``None``."""
+        if self._roi_service is None or not self.has_video_alternate:
+            return None
         try:
-            return tuple(self.association.box)
+            image = self._roi_service.fetch_full_image(
+                self.video_url, self.elapsed_time_millis, should_cancel=should_cancel
+            )
+        except Exception as e:  # noqa: BLE001
+            LOGGER.error(f"Failed to load video frame from {self.video_url}: {e}")
+            return None
+        if image is not None and (self._scale_x != 1.0 or self._scale_y != 1.0):
+            image = cv2.resize(
+                image,
+                None,
+                fx=self._scale_x,
+                fy=self._scale_y,
+                interpolation=cv2.INTER_CUBIC,
+            )
+        return image
+
+    def _current_box(self) -> tuple | None:
+        """Corners ``(x0, y0, x1, y1)`` of the crop in this tile's media."""
+        try:
+            region = self.association.normalized.crop_region(*self._tile_frame)
         except Exception:  # noqa: BLE001
             return None
+        return region.x0, region.y0, region.x1, region.y1
 
     def _invalidate_embedding_if_box_changed(self) -> None:
         """A newly loaded image only makes the embedding stale if the box
@@ -611,6 +662,7 @@ class RectWidget(QtWidgets.QGraphicsWidget):
             None if self.is_image else self.elapsed_time_millis,
             scale_x=1.0 if self.is_image else self._scale_x,
             scale_y=1.0 if self.is_image else self._scale_y,
+            box=self._current_box(),
         )
         if image is None:
             raise RuntimeError("Failed to fetch ROI image")

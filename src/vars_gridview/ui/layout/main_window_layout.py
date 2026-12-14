@@ -214,6 +214,19 @@ class MainWindowLayout:
         self.openVideo.setShortcut("Ctrl+V")
         self.horizontalLayout.addWidget(self.openVideo)
 
+        self.videoFrameToggle = QtWidgets.QPushButton(self.centralwidget)
+        self.videoFrameToggle.setObjectName("videoFrameToggle")
+        self.videoFrameToggle.setFont(controls_font)
+        self.videoFrameToggle.setCheckable(True)
+        self.videoFrameToggle.setEnabled(False)
+        self.videoFrameToggle.setToolTip(
+            "Show the video frame instead of the framegrab in the image view; "
+            "a framegrab may show a different instant (Ctrl+F)"
+        )
+        self.videoFrameToggle.setText("VIDEO FRAME")
+        self.videoFrameToggle.setShortcut("Ctrl+F")
+        self.horizontalLayout.addWidget(self.videoFrameToggle)
+
         self.verificationButtonsLayout = QtWidgets.QVBoxLayout()
         self.verificationButtonsLayout.setObjectName("verificationButtonsLayout")
         self.verifySelectedButton = QtWidgets.QPushButton(self.centralwidget)

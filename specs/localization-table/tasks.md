@@ -64,9 +64,11 @@ The app may not run against VARS between tasks 5 and 15; each commit still passe
   scaling unchanged); rebind on decode in the detail view; editor calls `set_pixel_box`; Sharktopoda
   uses video-size pixels. Needs 6. (R2.3, R3.1, R4.4). Proof:
   `uv run pytest tests/test_roi_loader.py tests/test_roi_service.py tests/test_embedding_validity.py tests/test_tile_render.py tests/test_other_frame_boxes.py tests/test_sharktopoda_pixels.py -q`
-- [ ] 12. Framegrab/video toggle in the detail view: widget spec carries the video alternate when a
+- [x] 12. Framegrab/video toggle in the detail view: widget spec carries the video alternate when a
   framegrab is shown; toggle rebinds the frame. Needs 11. (R2.6). Proof:
-  `uv run pytest tests/test_roi_loader.py -q` plus a manual check (demo data, dark theme)
+  `uv run pytest tests/test_roi_loader.py tests/test_detail_pane_coordinator.py -q` plus a manual check (demo data, dark theme)
+  (manual check still to do: needs the app against localization data). Tiles crop against their
+  own media so the boxes can be bound to the video frame while it is shown.
 - [ ] 13. [P] UI fields: truncated/difficult badges and menu items, hide toggles, typed info panel,
   sorts on typed fields and bound pixels, confidence 0-1 without the percent heuristic. Needs 3.
   (R4.1, R4.3, R8.1-R8.3). Proof:

@@ -211,6 +211,7 @@ class MainWindow(QtWidgets.QMainWindow):
             show_other_boxes_getter=lambda: bool(
                 self._settings.show_other_frame_boxes.value
             ),
+            video_alternate_callback=self.ui.videoFrameToggle.setEnabled,
         )
         self._rect_interaction = RectInteractionCoordinator(
             parent=self,
@@ -351,6 +352,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.ui.hideTraining.stateChanged.connect(self.update_layout)
         self.ui.hideNontraining.stateChanged.connect(self.update_layout)
         self.ui.openVideo.clicked.connect(self.open_video)
+        self.ui.videoFrameToggle.toggled.connect(self._detail_pane.set_video_frame_mode)
         self.ui.sortButton.clicked.connect(self._sort_widgets)
 
     def _connect_settings_watchers(self) -> None:
