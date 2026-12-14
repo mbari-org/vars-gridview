@@ -16,6 +16,7 @@ from uuid import UUID
 
 from vars_gridview.lib.annotation.coordinates import CoordinateError
 from vars_gridview.lib.annotation.localization import (
+    BOUNDING_BOX,
     BoundingBoxLocalization,
     FrameSize,
 )
@@ -218,6 +219,9 @@ class LocalizationStore:
                 continue
             seen.add(uuid)
             moment = row.imaged_moment_uuid
+
+            if row.localization_type not in (None, BOUNDING_BOX):
+                continue  # points, lines, polygons, masks: not shown (R1.6)
 
             if row.video_start_timestamp is None:
                 LOGGER.warning(

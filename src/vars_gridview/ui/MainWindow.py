@@ -922,6 +922,8 @@ class MainWindow(QtWidgets.QMainWindow):
     def _on_localizations_reloaded(self, reloaded: list, gone: list) -> None:
         """Show boxes someone else changed or deleted, with one notice."""
         self.image_mosaic.apply_server_changes(reloaded, gone)
+        if self.box_handler is not None:
+            self.box_handler.sync_from_models(reloaded, gone)
         self._detail_pane.refresh_display()
         notice = reload_notice(len(reloaded), len(gone))
         if notice is None:

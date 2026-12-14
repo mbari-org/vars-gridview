@@ -307,6 +307,27 @@ class BoxHandler:
         pt = self.view_box.mapFromViewToItem(self.roi_detail, pt)
         return pt
 
+    def sync_from_models(self, reloaded: list, gone: list) -> None:
+        """Show the server's copy of *reloaded* boxes and drop *gone* ones,
+        so a later drag can't save the refused geometry again (R5.1)."""
+        changed = {id(loc) for loc in reloaded}
+        removed = {id(loc) for loc in gone}
+        kept: list[BoundingBox] = []
+        for box in self.boxes:
+            loc = box.association
+            if id(loc) in removed:
+                box.remove()
+                continue
+            if id(loc) in changed:
+                x0, y0, x1, y1 = loc.box
+                # finish=False: no sigRegionChangeFinished, so no write back.
+                box.setPos([x0, y0], update=False, finish=False)
+                box.setSize([x1 - x0, y1 - y0], update=True, finish=False)
+                box.dirty = False
+                box.update_label()
+            kept.append(box)
+        self.boxes = kept
+
     def clear(self) -> None:
         """
         Clear all bounding boxes from the view.

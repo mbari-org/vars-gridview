@@ -240,7 +240,10 @@ def test_truncated_and_difficult_bulk_actions():
     service = _FakeAnnotationService()
     ctrl = _controller(service)
     a = _FakeAssoc("1")
-    ctrl._apply_flag([a], lambda loc: loc.set_truncated(True), "x", "observer")
-    ctrl._apply_flag([a], lambda loc: loc.set_difficult(False), "x", "observer")
+    # Run the dispatched work inline: the public setters choose the flag.
+    ctrl._dispatch = lambda _desc, fn, *args: fn(*args)
+    ctrl.set_truncated_selected([a], True, "observer")
+    ctrl.set_difficult_selected([a], False, "observer")
+    ctrl.set_truncated_selected([], False, "observer")  # nothing selected: no-op
     assert a.flags == {"truncated": True, "difficult": False}
     assert len(service.pushed) == 2

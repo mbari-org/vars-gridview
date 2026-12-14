@@ -101,9 +101,10 @@ class AnnotationService:
     ) -> SaveOutcome:
         """Write the dirty state of *loc* to Annosaurus.
 
-        The concept goes to the observation; everything else is one PUT of
-        the whole localization with its stale-write token. On a conflict the
-        model takes the server's copy (the user's edit is dropped, R5.1).
+        Everything but the concept is one PUT of the whole localization with
+        its stale-write token; the concept then goes to the observation. On a
+        conflict the model takes the server's copy and the concept edit is
+        dropped too, so nothing of the edit is half saved (R5.1).
 
         Raises:
             requests.HTTPError: On any other error; the model stays dirty so
@@ -111,6 +112,23 @@ class AnnotationService:
         """
         if loc.deleted or not loc.dirty:
             return SaveOutcome.UNCHANGED
+
+        if loc.dirty_localization:
+            response = self._client.put_localization(
+                str(loc.observation.uuid), BOUNDING_BOX, loc.record.to_payload()
+            )
+            if response.status_code == 404:
+                return self._gone(loc)
+            if response.status_code == 409:
+                current = (response.json() or {}).get("current")
+                if not current:
+                    return self._gone(loc)
+                loc.apply_server_record(LocalizationRecord.model_validate(current))
+                loc.discard_concept_edit()
+                _log.info(f"Localization {loc.uuid} changed elsewhere; reloaded")
+                return SaveOutcome.RELOADED
+            response.raise_for_status()
+            loc.apply_server_record(LocalizationRecord.model_validate(response.json()))
 
         if loc.dirty_concept:
             response = self._client.update_observation(
@@ -121,24 +139,6 @@ class AnnotationService:
                 return self._gone(loc)
             response.raise_for_status()
             loc.clear_dirty_concept()
-
-        if not loc.dirty_localization:
-            return SaveOutcome.SAVED
-
-        response = self._client.put_localization(
-            str(loc.observation.uuid), BOUNDING_BOX, loc.record.to_payload()
-        )
-        if response.status_code == 404:
-            return self._gone(loc)
-        if response.status_code == 409:
-            current = (response.json() or {}).get("current")
-            if not current:
-                return self._gone(loc)
-            loc.apply_server_record(LocalizationRecord.model_validate(current))
-            _log.info(f"Localization {loc.uuid} changed elsewhere; reloaded")
-            return SaveOutcome.RELOADED
-        response.raise_for_status()
-        loc.apply_server_record(LocalizationRecord.model_validate(response.json()))
         return SaveOutcome.SAVED
 
     def delete_localization(self, loc: BoundingBoxLocalization) -> SaveOutcome:

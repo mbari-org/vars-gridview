@@ -140,13 +140,13 @@ def test_concept_goes_to_the_observation_only():
     assert not loc.dirty
 
 
-def test_verified_relabel_writes_observation_then_localization():
+def test_verified_relabel_writes_localization_then_observation():
     client = _Client()
     loc = _loc()
     loc.set_verified_concept("Salpida", "self", "brian")
     _service(client).push_changes(loc)
-    assert [c[0] for c in client.calls] == ["update_observation", "put_localization"]
-    payload = client.calls[1][3]
+    assert [c[0] for c in client.calls] == ["put_localization", "update_observation"]
+    payload = client.calls[0][3]
     assert payload["verifier"] == "brian"
     assert payload["verification_timestamp"] == "2026-12-14T12:00:00.000Z"
     assert "part" not in payload  # "self" is stored as null
@@ -172,6 +172,26 @@ def test_409_reloads_current():
     assert loc.verifier == "someone" and loc.box == (500, 500, 600, 600)
 
 
+def test_409_drops_the_concept_edit_too():
+    current = {
+        "uuid": str(LOC),
+        "observation_uuid": str(OBS),
+        "localization_type": "bounding_box",
+        "x": 0.5,
+        "y": 0.5,
+        "width": 0.1,
+        "height": 0.1,
+        "last_updated_time": "2026-12-14T11:59:00Z",
+    }
+    client = _Client(put_localization=[_Response(409, {"current": current})])
+    loc = _loc()
+    before = loc.concept
+    loc.set_verified_concept("Salpida", None, "brian")
+    assert _service(client).push_changes(loc) is SaveOutcome.RELOADED
+    assert [c[0] for c in client.calls] == ["put_localization"]  # nothing half saved
+    assert loc.concept == before and not loc.dirty and loc.verifier is None
+
+
 @pytest.mark.parametrize("call", ["update_observation", "put_localization"])
 def test_404_marks_gone(call):
     client = _Client(**{call: [_Response(404)]})
@@ -190,7 +210,8 @@ def test_failed_write_raises_and_stays_dirty():
     loc.set_difficult(True)
     with pytest.raises(requests.HTTPError):
         _service(client).push_changes(loc)
-    assert loc.dirty_localization and not loc.dirty_concept  # concept was saved
+    assert loc.dirty_localization and loc.dirty_concept  # both retried next save
+    assert [c[0] for c in client.calls] == ["put_localization"]
 
 
 def test_delete_localization():

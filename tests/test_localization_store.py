@@ -114,3 +114,17 @@ def test_reset_for_query_keeps_cached_media():
     store.reset_for_query()
     assert store.association_groups == {} and store.observations == {}
     assert store.video_sequences_by_name == {"s": {"id": 1}}
+
+
+def test_non_bounding_box_rows_skipped():
+    rows = [
+        parsed_row(imaged_moment_uuid=MOMENT, localization_type="bounding_box"),
+        parsed_row(imaged_moment_uuid=MOMENT, localization_type="point"),
+        parsed_row(imaged_moment_uuid=MOMENT),  # type not selected: a box
+    ]
+    _rows, store = _store(rows, FakeCatalog([video()]))
+    (group,) = store.association_groups.values()
+    assert [b.uuid for b in group] == [
+        rows[0].localization_uuid,
+        rows[2].localization_uuid,
+    ]

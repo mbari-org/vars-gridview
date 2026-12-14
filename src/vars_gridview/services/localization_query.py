@@ -34,6 +34,7 @@ TYPE_CONSTRAINT = QueryConstraint("localization_type", equals=BOUNDING_BOX)
 # Only what GridView uses; video and image metadata come from MediaCatalog.
 PAGE_COLUMNS = [
     LOCALIZATION,
+    "localization_type",
     "observation_uuid",
     "imaged_moment_uuid",
     "video_reference_uuid",
@@ -207,6 +208,7 @@ class LocalizationRow(BaseModel):
     """One row of the localization query view, as GridView selects it."""
 
     localization_uuid: UUID
+    localization_type: str | None = None
     observation_uuid: UUID
     imaged_moment_uuid: UUID
     video_reference_uuid: UUID

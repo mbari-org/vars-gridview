@@ -137,6 +137,7 @@ class BoundingBoxLocalization:
         self._dirty_concept = False
         self._dirty_localization = False
         self._deleted = False
+        self._saved_concept = observation.concept
 
     # ── Identity and record ───────────────────────────────────────────────────
 
@@ -173,6 +174,13 @@ class BoundingBoxLocalization:
         return self._dirty_concept or self._dirty_localization
 
     def clear_dirty_concept(self) -> None:
+        """The concept was saved."""
+        self._saved_concept = self._observation.concept
+        self._dirty_concept = False
+
+    def discard_concept_edit(self) -> None:
+        """Go back to the last saved concept (its save was refused)."""
+        self._observation.concept = self._saved_concept
         self._dirty_concept = False
 
     def apply_server_record(self, record: LocalizationRecord) -> None:
@@ -285,9 +293,9 @@ class BoundingBoxLocalization:
         self, concept: str | None, part: str | None, verifier: str
     ) -> None:
         """Relabel and verify: any change records the verifier and time."""
-        before = (self._dirty_concept, self._dirty_localization)
+        before = (self.concept, self._record.part)
         self.set_concept(concept, part)
-        changed = (self._dirty_concept, self._dirty_localization) != before
+        changed = (self.concept, self._record.part) != before
         if changed or self._record.verifier != verifier:
             self._update(verifier=verifier, verification_timestamp=self._clock())
 

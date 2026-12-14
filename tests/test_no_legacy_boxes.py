@@ -8,11 +8,13 @@ SOURCES = sorted((Path(__file__).parents[1] / "src" / "vars_gridview").rglob("*.
 
 LEGACY = [
     '"bounding box"',  # the association link name
+    "'bounding box'",
     "link_value",
     "to_concept",
     "BoundingBoxAssociation",
     "/associations",
     '"/query/',  # the annotation query view (not /localizations/query/)
+    "'/query/",
 ]
 
 

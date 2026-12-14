@@ -362,3 +362,24 @@ def test_boxes_rebind_to_the_decoded_frame_size() -> None:
     assert a.frame == FrameSize(200, 100) and refreshed == [True]
     assert rect.tile_frame == FrameSize(200, 100)
     assert a.box == (20, 10, 60, 30)  # same place on the frame, new pixels
+
+
+def test_reload_moves_and_drops_detail_boxes_without_writing_back() -> None:
+    from vars_gridview.lib.annotation.localization import LocalizationRecord
+
+    kept, reloaded, gone = _assoc("Munida"), _assoc("Munida", x=40), _assoc("Farrea")
+    handler = _handler()
+    handler.add_annotation(0, _rect([kept, reloaded, gone]))
+    reloaded.apply_server_record(
+        LocalizationRecord.model_validate(
+            {**reloaded.record.model_dump(), "x": 0.5, "y": 0.6, "truncated": True}
+        )
+    )
+
+    handler.sync_from_models([reloaded], [gone])
+
+    assert [b.association for b in handler.boxes] == [kept, reloaded]
+    box = handler.boxes[1]
+    assert box.get_box() == [50, 60, 20, 20]
+    assert not box.dirty and not reloaded.dirty  # no edit recorded
+    assert "truncated" in box.label

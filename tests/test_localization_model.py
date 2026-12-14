@@ -210,3 +210,20 @@ def test_flags_and_flagged_label():
     box.set_difficult(True)
     assert box.flags == ["truncated", "difficult"]
     assert box.flagged_label == "Pyrosoma (truncated, difficult)"
+
+
+def test_relabel_of_a_dirty_box_refreshes_the_verification():
+    clock = iter(
+        [
+            datetime(2026, 12, 14, 12, 0, tzinfo=timezone.utc),
+            datetime(2026, 12, 14, 12, 5, tzinfo=timezone.utc),
+        ]
+    )
+    loc = _box()
+    loc._clock = lambda: next(clock)
+    loc.set_verified_concept("Salpida", None, "brian")
+    first = loc.verification_timestamp
+    loc.set_verified_concept("Munida", None, "brian")  # still dirty, same verifier
+    assert loc.verification_timestamp > first
+    loc.set_verified_concept("Munida", None, "brian")  # no change: kept
+    assert loc.verification_timestamp > first
