@@ -40,10 +40,10 @@ The app may not run against VARS between tasks 5 and 15; each commit still passe
   its parse tests are replaced by `LocalizationRow`. Needs 3, 4, 5.
   (R1.2, R1.6, R2.1-R2.3). Proof:
   `uv run pytest tests/test_localization_store.py tests/test_mosaic_pipeline.py -q`
-- [ ] 7. Query dialog and wiring: attach `MediaCatalog` as the controller's resolver at sign-in;
+- [x] 7. Query dialog and wiring: attach `MediaCatalog` as the controller's resolver at sign-in;
   show the named 404 error; filters on typed columns; "Localization UUID"; image reference filter
   via the catalog. Needs 6. (R1.1, R1.3, R1.4, R10.2). Proof:
-  `uv run pytest tests/test_query_controller.py tests/test_query_constraints.py tests/test_localization_query.py -q`
+  `uv run pytest tests/test_query_controller.py tests/test_query_filters.py tests/test_localization_query.py -q`
 
 ## Writing
 - [ ] 8. [P] `AnnotationService`: `SaveOutcome`; observation PUT for concept; localization PUT
