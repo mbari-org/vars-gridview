@@ -85,7 +85,7 @@ The app may not run against VARS between tasks 5 and 15; each commit still passe
   `query`/`create_*`, `get_observation_bounding_box_association_uuids`; source scan test for
   `"bounding box"`. Needs 7-14. (R10.1). Proof: `uv run pytest tests/test_no_legacy_boxes.py -q`
   and the full check
-- [ ] 16. Docs: README/user docs (localizations, truncated/difficult, media toggle, conflict
+- [x] 16. Docs: README/user docs (localizations, truncated/difficult, media toggle, conflict
   notice), AGENTS.md gotchas (normalized model, framegrab rule, token), CHANGELOG via the
   `feat!`/`BREAKING CHANGE` footer on the last commit; manual end-to-end checklist in `pr.md`.
   Proof: full check; docs build if configured

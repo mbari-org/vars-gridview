@@ -36,6 +36,13 @@ mbari-kg id: `vars-gridview`.
   macOS); do not loosen the pins without testing on macOS.
 - Annotators use the dark theme; judge UI changes against it.
 - Use American English in code, UI and docs.
+- Boxes are localizations (vars-feedback#338): stored normalized [0,1], top-left
+  origin, keyed by (observation, type). Convert to pixels only against the media a
+  box is shown on (`FrameSize`); the media rule is framegrab first (PNG, largest,
+  lowest UUID), else the video. `lib/annotation/coordinates.py` owns the rounding.
+- Localization PUTs send `last_updated_timestamp` as a stale-write token; a 409
+  carries the current row. Apply it and tell the user, never retry the write.
+- Annosaurus does not set `verification_timestamp`; GridView sets it on verify.
 
 ## Workflow
 Work follows the mbari-claude pathways: `/feature`, `/bugfix`, `/support`, each
