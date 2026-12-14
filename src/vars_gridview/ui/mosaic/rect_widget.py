@@ -602,6 +602,11 @@ class RectWidget(QtWidgets.QGraphicsWidget):
             )
         return image
 
+    @property
+    def crop_box(self) -> tuple | None:
+        """Corners ``(x0, y0, x1, y1)`` of the box's crop in this tile's media."""
+        return self._current_box()
+
     def _current_box(self) -> tuple | None:
         """Corners ``(x0, y0, x1, y1)`` of the crop in this tile's media."""
         try:

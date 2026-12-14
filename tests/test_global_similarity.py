@@ -4,12 +4,12 @@ screen: the whole result is ranked and paged in that order."""
 from __future__ import annotations
 
 import itertools
-import json
 import threading
 import uuid
 
 import numpy as np
 import pytest
+from fake_media import VIDEO_REFERENCE, FakeCatalog, video
 from PyQt6 import QtWidgets
 from PyQt6.QtCore import QThreadPool
 from test_long_query_lists import _FakeAnnosaurus, _rows
@@ -18,6 +18,7 @@ from vars_gridview.controllers.query_controller import QueryController
 from vars_gridview.lib.m3 import split_query
 from vars_gridview.lib.m3.query import QueryConstraint, QueryRequest
 from vars_gridview.ui.coordinators.global_similarity_coordinator import (
+    COLUMNS,
     GlobalSimilarityCoordinator,
     rank_rows,
 )
@@ -31,7 +32,11 @@ class _Server(_FakeAnnosaurus):
         for row in self.rows:
             n = row["_n"]
             row["concept"] = labels[n] if labels else "Pyrosoma"
-            row["link_value"] = json.dumps({"x": n, "y": 0, "width": 10, "height": 10})
+            # One moment per box, on a 1920x1080 video with no framegrab.
+            row["imaged_moment_uuid"] = str(uuid.UUID(int=n + 1))
+            row["video_reference_uuid"] = str(VIDEO_REFERENCE)
+            row["x"], row["y"] = repr((n % 1000) / 1920), "0"
+            row["width"], row["height"] = repr(10 / 1920), repr(10 / 1080)
 
 
 class _Store:
@@ -69,6 +74,7 @@ class _Store:
 
 
 _APP = None
+_CATALOG = FakeCatalog([video()])
 
 
 @pytest.fixture
@@ -141,10 +147,11 @@ def test_fetch_all_returns_every_row_with_box_and_label() -> None:
         limit=10,
         offset=20,
     )
-    columns, rows = split_query.fetch_all(server, request, ["concept", "link_value"])
+    columns, rows = split_query.fetch_all(server, request, COLUMNS)
     k = columns.index("localization_uuid")
     assert [r[k] for r in rows] == _all_keys(server)
-    assert all(json.loads(r[columns.index("link_value")])["width"] == 10 for r in rows)
+    w = columns.index("width")
+    assert all(float(r[w]) * 1920 == pytest.approx(10) for r in rows)
     with pytest.raises(ValueError, match="to rank at once"):
         split_query.fetch_all(server, request, ["concept"], max_rows=100)
 
@@ -185,6 +192,7 @@ def test_find_similar_ranks_every_page(inline) -> None:
         parent=None,
         query_controller=ctrl,
         vector_source_getter=lambda: (store, "dinov3"),
+        media_catalog_getter=lambda: _CATALOG,
         show_ranked=ctrl.show_ranked,
         status_callback=lambda _t: None,
         failed_callback=failed.append,
@@ -225,6 +233,7 @@ def test_find_similar_doesnt_recount_and_reuses_rows(inline) -> None:
         parent=None,
         query_controller=ctrl,
         vector_source_getter=lambda: (store, "dinov3"),
+        media_catalog_getter=lambda: _CATALOG,
         show_ranked=ctrl.show_ranked,
         status_callback=lambda _t: None,
         failed_callback=pytest.fail,
@@ -267,6 +276,7 @@ def test_one_page_or_no_vector_database_ranks_the_page(inline) -> None:
         parent=None,
         query_controller=ctrl,
         vector_source_getter=lambda: (_Store({}), "dinov3"),
+        media_catalog_getter=lambda: _CATALOG,
         show_ranked=ctrl.show_ranked,
         status_callback=lambda _t: None,
         failed_callback=pytest.fail,
@@ -285,6 +295,7 @@ def _coordinator(ctrl, store, **kwargs):
         parent=None,
         query_controller=ctrl,
         vector_source_getter=lambda: (store, "dinov3"),
+        media_catalog_getter=lambda: _CATALOG,
         show_ranked=ctrl.show_ranked,
         status_callback=lambda _t: None,
         failed_callback=kwargs.get("failed", pytest.fail),
@@ -393,3 +404,45 @@ def test_quitting_stops_waiting_for_the_rows(inline, monkeypatch) -> None:
     assert not failed and not ctrl.is_ranked
     assert QtWidgets.QApplication.overrideCursor() is None
     assert coord.try_start(np.array([1.0, 0.0]), "Pyrosoma", False, {}) is False
+
+
+def test_box_queries_use_the_shown_media_pixels() -> None:
+    from vars_gridview.lib.annotation.localization import FrameSize
+    from vars_gridview.ui.coordinators.global_similarity_coordinator import (
+        _box_queries,
+    )
+
+    columns = [split_query.LOCALIZATION, *COLUMNS]
+    grab_moment, video_moment, unknown = (uuid.UUID(int=k) for k in (1, 2, 3))
+
+    def row(moment, loc):
+        values = {
+            split_query.LOCALIZATION: loc,
+            "concept": "Pyrosoma",
+            "imaged_moment_uuid": str(moment),
+            "video_reference_uuid": str(VIDEO_REFERENCE),
+            "x": "0.25",
+            "y": "0.5",
+            "width": "0.1",
+            "height": "0.2",
+        }
+        return [values[c] for c in columns]
+
+    locs = [str(uuid.UUID(int=k)) for k in (11, 12, 13, 14)]
+    rows = [
+        row(grab_moment, locs[0]),
+        row(video_moment, locs[1]),
+        row(unknown, locs[2]),  # no media size: not asked
+        row(grab_moment, locs[3]),  # on screen: skipped
+    ]
+    frames = {grab_moment: FrameSize(4000, 3000), video_moment: FrameSize(1920, 1080)}
+    queries = {
+        str(q.association_uuid): q
+        for q in _box_queries(columns, rows, frames, {locs[3]})
+    }
+    assert set(queries) == {locs[0], locs[1]}
+    grab = queries[locs[0]]
+    assert (grab.x, grab.y, grab.width, grab.height) == pytest.approx(
+        (1000, 1500, 400, 600)
+    )
+    assert queries[locs[1]].x == pytest.approx(480)

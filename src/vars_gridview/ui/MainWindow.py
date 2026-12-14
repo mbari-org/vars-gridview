@@ -288,6 +288,7 @@ class MainWindow(QtWidgets.QMainWindow):
             parent=self,
             query_controller=self._query_controller,
             vector_source_getter=self.image_mosaic.stored_vector_source,
+            media_catalog_getter=lambda: self._session_controller.media,
             show_ranked=self._show_ranked_pages,
             status_callback=lambda text: self._update_status_info({"Status": text}),
             failed_callback=self._on_global_similarity_failed,

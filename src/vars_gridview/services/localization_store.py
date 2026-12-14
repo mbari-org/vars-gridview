@@ -25,6 +25,41 @@ from vars_gridview.services.localization_query import LocalizationRow
 from vars_gridview.services.media_catalog import MediaCatalog
 
 
+def frame_size(
+    image_width: int | None,
+    image_height: int | None,
+    video_width: int | None,
+    video_height: int | None,
+) -> FrameSize | None:
+    """Size of the media a box is shown on: the framegrab's if known, else
+    the video's (images and video of a moment share field of view)."""
+    if image_width and image_height:
+        return FrameSize(image_width, image_height)
+    if video_width and video_height:
+        return FrameSize(video_width, video_height)
+    return None
+
+
+def frames_by_moment(
+    moments: dict[UUID, UUID], catalog: MediaCatalog
+) -> dict[UUID, FrameSize | None]:
+    """Shown-media size per imaged moment, given each moment's video reference."""
+    video_refs = set(moments.values())
+    media = catalog.video_media(video_refs)
+    catalog.load_images(video_refs)
+    frames: dict[UUID, FrameSize | None] = {}
+    for moment, video_ref in moments.items():
+        video = media.get(video_ref)
+        image = catalog.framegrab_for(moment)
+        frames[moment] = frame_size(
+            image.width if image else None,
+            image.height if image else None,
+            video.width if video else None,
+            video.height if video else None,
+        )
+    return frames
+
+
 class MosaicRow(LocalizationRow):
     """A localization row with its video media and chosen framegrab."""
 
@@ -47,15 +82,13 @@ class MosaicRow(LocalizationRow):
         A framegrab without a recorded size falls back to the video's size:
         images and video of a moment share field of view and aspect ratio.
         """
-        if (
-            self.image_reference_uuid is not None
-            and self.image_width
-            and self.image_height
-        ):
-            return FrameSize(self.image_width, self.image_height)
-        if self.video_width and self.video_height:
-            return FrameSize(self.video_width, self.video_height)
-        return None
+        has_image = self.image_reference_uuid is not None
+        return frame_size(
+            self.image_width if has_image else None,
+            self.image_height if has_image else None,
+            self.video_width,
+            self.video_height,
+        )
 
 
 def enrich_rows(
@@ -216,4 +249,10 @@ class LocalizationStore:
             self.association_groups.setdefault(key, []).append(localization)
 
 
-__all__ = ["LocalizationStore", "MosaicRow", "enrich_rows"]
+__all__ = [
+    "LocalizationStore",
+    "MosaicRow",
+    "enrich_rows",
+    "frame_size",
+    "frames_by_moment",
+]

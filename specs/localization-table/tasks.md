@@ -76,7 +76,7 @@ The app may not run against VARS between tasks 5 and 15; each commit still passe
   plus a manual check (dark theme; still to do). Tile badges are T and D at the right of the
   label; the detail view label reads e.g. "Pyrosoma (truncated)"; the tile menu toggles both
   flags on the selection.
-- [ ] 14. [P] Similarity: `BoxQuery` and global-similarity `fetch_all` from localization rows and
+- [x] 14. [P] Similarity: `BoxQuery` and global-similarity `fetch_all` from localization rows and
   bound pixels; Qdrant untouched. Needs 5, 6. (R9.1, R9.2). Proof:
   `uv run pytest tests/test_stored_embedding_fetch.py tests/test_global_similarity.py -q`
 

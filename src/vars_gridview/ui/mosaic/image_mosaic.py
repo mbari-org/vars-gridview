@@ -802,15 +802,17 @@ class ImageMosaic(QtCore.QObject):
         for rect_widget in self._rect_widgets:
             if rect_widget.has_cached_embedding:
                 continue
-            association = rect_widget.association
-            boxes[rect_widget.association_uuid] = tuple(association.box)
+            # The box in pixels of the tile's media, as the database stores
+            # it; the point id is the localization UUID.
+            pixels = rect_widget.association.pixels_for(*rect_widget.tile_frame)
+            boxes[rect_widget.association_uuid] = rect_widget.crop_box
             queries.append(
                 BoxQuery(
                     rect_widget.association_uuid,
-                    association.x,
-                    association.y,
-                    association.width,
-                    association.height,
+                    pixels.x,
+                    pixels.y,
+                    pixels.width,
+                    pixels.height,
                 )
             )
         if not queries:
