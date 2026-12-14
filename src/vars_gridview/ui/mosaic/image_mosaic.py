@@ -83,6 +83,8 @@ class ImageMosaic(QtCore.QObject):
     # shown, total, {label: tiles hidden by the confidence range}
     filter_status_changed = QtCore.pyqtSignal(int, int, dict)
     tile_delete_requested = QtCore.pyqtSignal(object)  # RectWidget (right-click)
+    # (RectWidget, "truncated" | "difficult", value), from a tile's menu
+    tile_flag_requested = QtCore.pyqtSignal(object, str, bool)
     tile_verify_and_mark_training_requested = QtCore.pyqtSignal(object)  # RectWidget
 
     def __init__(
@@ -137,6 +139,8 @@ class ImageMosaic(QtCore.QObject):
         self.hide_unlabeled = False
         self.hide_training = False
         self.hide_nontraining = False
+        self.hide_truncated = False
+        self.hide_difficult = False
         # Filter bar: show only this label (None = all) / confidence range.
         self.label_filter: str | None = None
         self.min_confidence = 0.0
@@ -607,6 +611,7 @@ class ImageMosaic(QtCore.QObject):
                 )
                 rw.set_display_context(self._display_context)
                 rw.deleteRequested.connect(self.tile_delete_requested)
+                rw.flagRequested.connect(self.tile_flag_requested)
                 rw.roiRefreshed.connect(self._on_tile_image_refreshed)
                 rw.verifyAndMarkTrainingRequested.connect(
                     self.tile_verify_and_mark_training_requested
@@ -995,6 +1000,8 @@ class ImageMosaic(QtCore.QObject):
                 hide_unlabeled=self.hide_unlabeled,
                 hide_training=self.hide_training,
                 hide_nontraining=self.hide_nontraining,
+                hide_truncated=self.hide_truncated,
+                hide_difficult=self.hide_difficult,
                 label=self.label_filter,
                 min_confidence=self.min_confidence,
                 max_confidence=self.max_confidence,

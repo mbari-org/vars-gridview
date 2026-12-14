@@ -72,3 +72,30 @@ def test_delete_from_tile_does_nothing_when_not_confirmed(monkeypatch):
     coordinator.delete_from_tile("a")
 
     assert dispatched == []
+
+
+@pytest.mark.parametrize(
+    ("selected", "clicked", "expected"),
+    [(["a", "b"], "b", ["a", "b"]), (["a"], "z", ["z"])],
+)
+@pytest.mark.parametrize("flag", ["truncated", "difficult"])
+def test_flag_from_tile_targets(monkeypatch, selected, clicked, expected, flag):
+    calls = []
+    controller = SimpleNamespace(
+        set_truncated_selected=lambda a, v, o: calls.append(("truncated", a, v, o)),
+        set_difficult_selected=lambda a, v, o: calls.append(("difficult", a, v, o)),
+    )
+    coordinator = AnnotationActionCoordinator(
+        parent=None,
+        image_mosaic=_FakeMosaic(selected),
+        annotation_controller_getter=lambda: controller,
+        kb_service_getter=lambda: None,
+        settings=SimpleNamespace(username=SimpleNamespace(value="tester")),
+    )
+    monkeypatch.setattr(coordinator, "_ensure_annotation_ready", lambda: True)
+    tiles = {name: SimpleNamespace(association=name) for name in {*selected, clicked}}
+    coordinator._image_mosaic.selected = [tiles[n] for n in selected]
+
+    coordinator.set_flag_from_tile(tiles[clicked], flag, True)
+
+    assert calls == [(flag, expected, True, "tester")]

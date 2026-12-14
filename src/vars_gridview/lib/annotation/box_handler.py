@@ -134,7 +134,7 @@ class BoxHandler:
             if xmax - xmin <= 0 or ymax - ymin <= 0:  # Bad box bounds check
                 LOGGER.warning("Bad box bounds, not adding to the view")
             else:
-                label = association.text_label
+                label = association.flagged_label
 
                 # Create the bounding box
                 bb = BoundingBox(
@@ -194,7 +194,7 @@ class BoxHandler:
                 association,
                 self.image_mosaic,
                 max_bounds=max_bounds,
-                label=association.text_label,
+                label=association.flagged_label,
                 other=True,
                 change_other_concept_callback=self._change_other_concept_callback,
                 activated_callback=self._on_other_box_activated,

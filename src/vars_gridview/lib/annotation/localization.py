@@ -346,6 +346,24 @@ class BoundingBoxLocalization:
 
     # ── Display ───────────────────────────────────────────────────────────────
 
+    @property
+    def flags(self) -> list[str]:
+        """Names of the flags set on the box, for badges and labels."""
+        return [
+            name
+            for name, on in (
+                ("truncated", self._record.truncated),
+                ("difficult", self._record.difficult),
+            )
+            if on
+        ]
+
+    @property
+    def flagged_label(self) -> str:
+        """The label with its flags, e.g. ``"Pyrosoma (truncated)"``."""
+        flags = self.flags
+        return f"{self.text_label} ({', '.join(flags)})" if flags else self.text_label
+
     def info(self) -> dict[str, str]:
         """Ordered, human-readable fields for the info panel."""
         r = self._record

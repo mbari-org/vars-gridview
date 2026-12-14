@@ -44,9 +44,9 @@ class SortDialog(QDialog):
 
         self.methods = [
             sm.RecordedTimestampSort,
-            sm.AssociationUUIDSort,
+            sm.LocalizationUUIDSort,
             sm.ObservationUUIDSort,
-            sm.ImageReferenceUUIDSort,
+            sm.MediaSort,
             sm.LabelSort,
             sm.WidthSort,
             sm.HeightSort,

@@ -267,6 +267,9 @@ class MainWindow(QtWidgets.QMainWindow):
         self.image_mosaic.tile_delete_requested.connect(
             self._annotation_actions.delete_from_tile
         )
+        self.image_mosaic.tile_flag_requested.connect(
+            self._annotation_actions.set_flag_from_tile
+        )
         self.image_mosaic.tile_verify_and_mark_training_requested.connect(
             self._annotation_actions.verify_and_mark_training_from_tile
         )
@@ -351,6 +354,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self.ui.hideUnlabeled.stateChanged.connect(self.update_layout)
         self.ui.hideTraining.stateChanged.connect(self.update_layout)
         self.ui.hideNontraining.stateChanged.connect(self.update_layout)
+        self.ui.hideTruncated.stateChanged.connect(self.update_layout)
+        self.ui.hideDifficult.stateChanged.connect(self.update_layout)
         self.ui.openVideo.clicked.connect(self.open_video)
         self.ui.videoFrameToggle.toggled.connect(self._detail_pane.set_video_frame_mode)
         self.ui.sortButton.clicked.connect(self._sort_widgets)
@@ -760,6 +765,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self.image_mosaic.hide_unlabeled = self.ui.hideUnlabeled.isChecked()
         self.image_mosaic.hide_training = self.ui.hideTraining.isChecked()
         self.image_mosaic.hide_nontraining = self.ui.hideNontraining.isChecked()
+        self.image_mosaic.hide_truncated = self.ui.hideTruncated.isChecked()
+        self.image_mosaic.hide_difficult = self.ui.hideDifficult.isChecked()
 
     @QtCore.pyqtSlot()
     def _on_query_started(self) -> None:
@@ -811,6 +818,7 @@ class MainWindow(QtWidgets.QMainWindow):
         total_pages: int,
         total_rows: int,
     ) -> None:
+        self._sync_display_flags()
         self.box_handler = self._query_results.apply_query_results(
             query_headers=query_headers,
             query_rows=query_rows,
@@ -1202,11 +1210,7 @@ class MainWindow(QtWidgets.QMainWindow):
         if not self.loaded:
             return
 
-        self.image_mosaic.hide_labeled = self.ui.hideLabeled.isChecked()
-        self.image_mosaic.hide_unlabeled = self.ui.hideUnlabeled.isChecked()
-        self.image_mosaic.hide_training = self.ui.hideTraining.isChecked()
-        self.image_mosaic.hide_nontraining = self.ui.hideNontraining.isChecked()
-
+        self._sync_display_flags()
         self.image_mosaic.render_mosaic()
 
     @QtCore.pyqtSlot(int)

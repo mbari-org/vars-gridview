@@ -199,3 +199,14 @@ def test_info_fields():
     assert info["Part"] == "arm"
     assert info["Training"] == "no"
     assert "Verifier" in info and "Last updated" in info
+
+
+def test_flags_and_flagged_label():
+    from fake_media import make_localization
+
+    box = make_localization(concept="Pyrosoma")
+    assert box.flags == [] and box.flagged_label == "Pyrosoma"
+    box.set_truncated(True)
+    box.set_difficult(True)
+    assert box.flags == ["truncated", "difficult"]
+    assert box.flagged_label == "Pyrosoma (truncated, difficult)"

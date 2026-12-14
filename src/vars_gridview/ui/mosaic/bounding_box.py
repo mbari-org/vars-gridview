@@ -321,7 +321,7 @@ class BoundingBox(pg.RectROI):
         """
         Update the label of the bounding box.
         """
-        self.label = self.association.text_label
+        self.label = self.association.flagged_label
         self.draw_name()
 
     def remove(self) -> None:

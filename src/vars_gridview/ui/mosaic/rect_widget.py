@@ -134,6 +134,9 @@ def _blank_pixmap(width: int, height: int) -> QtGui.QPixmap:
     return pixmap
 
 
+FLAG_BADGES = {"truncated": "T", "difficult": "D"}
+
+
 def _checkmark_pixmap(width: int, height: int) -> QtGui.QPixmap:
     """The training checkmark, loaded and scaled once per size rather than on
     every paint of every training tile."""
@@ -265,6 +268,7 @@ class RectWidget(QtWidgets.QGraphicsWidget):
     verify = QtCore.pyqtSignal(object)  # self
     markForTraining = QtCore.pyqtSignal(object)  # self
     deleteRequested = QtCore.pyqtSignal(object)  # self
+    flagRequested = QtCore.pyqtSignal(object, str, bool)  # self, flag, value
     verifyAndMarkTrainingRequested = QtCore.pyqtSignal(object)  # self
 
     def __init__(
@@ -1216,6 +1220,29 @@ class RectWidget(QtWidgets.QGraphicsWidget):
             self.label_rect, QtCore.Qt.AlignmentFlag.AlignCenter, self.text_label
         )
 
+        self._paint_flag_badges(painter)
+
+    def _paint_flag_badges(self, painter) -> None:
+        """Truncated / difficult as small letters at the right of the label."""
+        flags = self.association.flags
+        if not flags:
+            return
+        label_rect = self.label_rect
+        size = max(int(label_rect.height()) - 4, 6)
+        right = int(label_rect.right()) - 2
+        top = int(label_rect.y()) + 2
+        badge_font = painter.font()
+        badge_font.setPointSizeF(max(size * 0.45, 5.0))
+        painter.setFont(badge_font)
+        for flag in reversed(flags):
+            rect = QtCore.QRect(right - size, top, size, size)
+            painter.fillRect(rect, QtGui.QColor(20, 20, 20, 200))
+            painter.setPen(QtGui.QColor(235, 235, 235))
+            painter.drawText(
+                rect, QtCore.Qt.AlignmentFlag.AlignCenter, FLAG_BADGES[flag]
+            )
+            right -= size + 2
+
     def mousePressEvent(self, event):
         if event.button() == QtCore.Qt.MouseButton.LeftButton:
             self.clicked.emit(self, event)
@@ -1241,6 +1268,16 @@ class RectWidget(QtWidgets.QGraphicsWidget):
         verify_and_mark_action.triggered.connect(
             lambda: self.verifyAndMarkTrainingRequested.emit(self)
         )
+
+        # Flags: on the whole selection if this tile is part of it.
+        menu.addSeparator()
+        for flag, title in (("truncated", "Truncated"), ("difficult", "Difficult")):
+            action = menu.addAction(title)
+            action.setCheckable(True)
+            action.setChecked(flag in self.association.flags)
+            action.toggled.connect(
+                lambda checked, f=flag: self.flagRequested.emit(self, f, checked)
+            )
 
         # Add separator
         menu.addSeparator()

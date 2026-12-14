@@ -69,10 +69,13 @@ The app may not run against VARS between tasks 5 and 15; each commit still passe
   `uv run pytest tests/test_roi_loader.py tests/test_detail_pane_coordinator.py -q` plus a manual check (demo data, dark theme)
   (manual check still to do: needs the app against localization data). Tiles crop against their
   own media so the boxes can be bound to the video frame while it is shown.
-- [ ] 13. [P] UI fields: truncated/difficult badges and menu items, hide toggles, typed info panel,
+- [x] 13. [P] UI fields: truncated/difficult badges and menu items, hide toggles, typed info panel,
   sorts on typed fields and bound pixels, confidence 0-1 without the percent heuristic. Needs 3.
   (R4.1, R4.3, R8.1-R8.3). Proof:
-  `uv run pytest tests/test_confidence_filter.py tests/test_sort_methods.py -q` plus a manual check (dark theme)
+  `uv run pytest tests/test_confidence_filter.py tests/test_sort_methods.py tests/test_tile_delete_action.py -q`
+  plus a manual check (dark theme; still to do). Tile badges are T and D at the right of the
+  label; the detail view label reads e.g. "Pyrosoma (truncated)"; the tile menu toggles both
+  flags on the selection.
 - [ ] 14. [P] Similarity: `BoxQuery` and global-similarity `fetch_all` from localization rows and
   bound pixels; Qdrant untouched. Needs 5, 6. (R9.1, R9.2). Proof:
   `uv run pytest tests/test_stored_embedding_fetch.py tests/test_global_similarity.py -q`
