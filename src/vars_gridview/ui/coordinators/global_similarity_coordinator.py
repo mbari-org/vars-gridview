@@ -54,16 +54,15 @@ def rank_rows(
     scores: dict[str, float],
     query_label: str,
     same_class_only: bool,
-) -> tuple[list[tuple[str, str]], int, int]:
-    """Row keys ``(association, image reference)`` from most to least similar.
+) -> tuple[list[str], int, int]:
+    """Row keys (localization UUIDs) from most to least similar.
 
-    *scores* maps lower-case association UUIDs to cosine similarity. Rows of
+    *scores* maps lower-case localization UUIDs to cosine similarity. Rows of
     another label (with *same_class_only*) come after the ranked ones, rows
     with no score last; both keep their time order. Returns ``(keys,
     missing, ranked)``: *missing* rows had no score, *ranked* is how many
     were ranked."""
-    a = columns.index(split_query.ASSOCIATION)
-    i = columns.index(split_query.IMAGE_REFERENCE)
+    a = columns.index(split_query.LOCALIZATION)
     c = columns.index("concept")
 
     def key(k: int) -> tuple[int, float]:
@@ -77,13 +76,13 @@ def rank_rows(
     order = sorted(range(len(rows)), key=key)  # stable: ties keep time order
     groups = [key(k)[0] for k in range(len(rows))]
     missing, ranked = groups.count(2), groups.count(0)
-    return [(rows[k][a], rows[k][i]) for k in order], missing, ranked
+    return [rows[k][a] for k in order], missing, ranked
 
 
 def _box_queries(columns: list[str], rows: list[list[str]], skip: set[str]):
     from vars_gridview.lib.vision.vector_store import BoxQuery
 
-    a, v = columns.index(split_query.ASSOCIATION), columns.index("link_value")
+    a, v = columns.index(split_query.LOCALIZATION), columns.index("link_value")
     queries: dict[str, BoxQuery] = {}
     for row in rows:
         uuid = row[a].lower()

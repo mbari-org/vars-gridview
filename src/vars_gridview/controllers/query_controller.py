@@ -30,8 +30,27 @@ from vars_gridview.lib.m3.query import (
 )
 from vars_gridview.lib.m3.split_query import SplitPlan
 from vars_gridview.lib.runtime.runnables import Worker
+from vars_gridview.services.localization_query import (
+    PAGE_COLUMNS,
+    LocalizationQueryClient,
+    NothingMatches,
+    Resolver,
+    build_request,
+    rewrite_constraints,
+)
 
 _LOG = logging.getLogger(__name__)
+
+
+class _NoResolver:
+    """Stands in until a media catalog is attached (after sign-in)."""
+
+    def _fail(self, *_args):
+        raise RuntimeError("Media catalog unavailable: sign in to VARS first")
+
+    video_references_for_sequences = _fail
+    video_references_for_cameras = _fail
+    imaged_moments_for_images = _fail
 
 
 class QueryController(QObject):
@@ -64,6 +83,7 @@ class QueryController(QObject):
         self._total_rows: int = 0
         self._request_generation: int = 0
         self._annosaurus_client: AnnosaurusClient | None = None
+        self._resolver: Resolver = _NoResolver()
         self._cancel_event: threading.Event = threading.Event()
         # Reused by the pages of a split query; see _fetch_count.
         self._split_plan: SplitPlan | None = None
@@ -110,9 +130,9 @@ class QueryController(QObject):
             return False
         return pending[2]
 
-    def show_ranked(self, keys: list[tuple[str, str]]) -> None:
+    def show_ranked(self, keys: list[str]) -> None:
         """Page through the last query's rows in the order of *keys*
-        (``(association UUID, image reference UUID)``), from page 1, e.g. the
+        (localization UUIDs), from page 1, e.g. the
         whole result ranked by similarity. A new query ends it."""
         last = self._last_request
         if last is None or not keys:
@@ -141,6 +161,10 @@ class QueryController(QObject):
     def set_annosaurus_client(self, client: AnnosaurusClient) -> None:
         """Attach the authenticated Annosaurus client for future queries."""
         self._annosaurus_client = client
+
+    def set_resolver(self, resolver: Resolver) -> None:
+        """Attach what resolves sequence, camera and image filters (MediaCatalog)."""
+        self._resolver = resolver
 
     # ── Queries ────────────────────────────────────────────────────────────────
 
@@ -187,54 +211,11 @@ class QueryController(QObject):
         """
         self._query_id += 1
         merged = merge_constraints(list(constraints))
-        request = QueryRequest(
-            select=[
-                "video_reference_uuid",
-                "imaged_moment_uuid",
-                "observation_uuid",
-                "association_uuid",
-                "image_reference_uuid",
-                "video_sequence_name",
-                "chief_scientist",
-                "camera_platform",
-                "dive_number",
-                "video_start_timestamp",
-                "video_container",
-                "video_uri",
-                "video_width",
-                "video_height",
-                "index_elapsed_time_millis",
-                "index_recorded_timestamp",
-                "index_timecode",
-                "image_url",
-                "image_format",
-                "observer",
-                "concept",
-                "link_name",
-                "to_concept",
-                "link_value",
-                "depth_meters",
-                "latitude",
-                "longitude",
-                "oxygen_ml_per_l",
-                "pressure_dbar",
-                "salinity",
-                "temperature_celsius",
-                "light_transmission",
-                "observation_group",
-            ],
-            where=[QueryConstraint("link_name", equals="bounding box"), *merged],
-            # Tie-breakers: many rows share a timestamp, and OFFSET/FETCH paging
-            # over a non-unique order can repeat or skip rows between pages.
-            order_by=[
-                "index_recorded_timestamp",
-                "association_uuid",
-                "image_reference_uuid",
-            ],
-            limit=limit,
-            offset=offset,
-        )
-        self._dispatch(request, None, ranked=False)  # a new query is counted afresh
+        # Constraints the view lacks are rewritten in the count worker (they
+        # need network lookups); the rewritten request is the one paged.
+        request = build_request(merged, limit=limit, offset=offset)
+        # A new query is counted afresh.
+        self._dispatch(request, None, ranked=False, rewrite=True)
 
     def has_next_page(self) -> bool:
         """True when a later page of the last query exists."""
@@ -289,7 +270,12 @@ class QueryController(QObject):
     _KEEP = object()  # _dispatch: page the query on screen as it is
 
     def _dispatch(
-        self, request: QueryRequest, plan=_KEEP, *, ranked: bool | None = None
+        self,
+        request: QueryRequest,
+        plan=_KEEP,
+        *,
+        ranked: bool | None = None,
+        rewrite: bool = False,
     ) -> None:
         """Dispatch *request* to a thread-pool worker.
 
@@ -299,6 +285,8 @@ class QueryController(QObject):
                 pages on screen (paging).
             ranked: Whether its pages are in a ranked order; by default as
                 the pages on screen.
+            rewrite: Rewrite the constraints for the localization view first
+                (a new query).
         """
         if self._annosaurus_client is None:
             self.query_failed.emit("Query service is unavailable: no Annosaurus client")
@@ -320,10 +308,11 @@ class QueryController(QObject):
 
         worker = Worker(
             self._fetch_count,
-            self._annosaurus_client,
+            LocalizationQueryClient(self._annosaurus_client),
             request,
             generation,
             plan,
+            self._resolver if rewrite else None,
         )
         worker.signals.result.connect(self._on_count_result)
         worker.signals.error.connect(
@@ -333,10 +322,11 @@ class QueryController(QObject):
 
     @staticmethod
     def _fetch_count(
-        client: AnnosaurusClient,
+        client: split_query.QueryClient,
         request: QueryRequest,
         generation: int,
         cached: SplitPlan | None = None,
+        resolver: Resolver | None = None,
     ) -> tuple[QueryRequest, int, int, SplitPlan | None]:
         """Count matching rows in a worker thread.
 
@@ -348,6 +338,7 @@ class QueryController(QObject):
             request: Query parameters.
             generation: Request generation token.
             cached: The plan of the last split query, if any.
+            resolver: Rewrites the constraints first when given (a new query).
 
         Returns:
             A tuple ``(request, total_rows, generation, plan)``; *plan* is
@@ -356,6 +347,13 @@ class QueryController(QObject):
         Raises:
             Exception: Any network error.
         """
+        if resolver is not None:
+            where = [c for c in request.where or [] if c.column != "localization_type"]
+            try:
+                where = rewrite_constraints(where, resolver)
+            except NothingMatches:
+                return request, 0, generation, None
+            request = build_request(where, limit=request.limit, offset=request.offset)
         if cached is not None and cached.where == request.where:
             return request, cached.total, generation, cached
         split = split_query.plan(client, request)
@@ -367,7 +365,7 @@ class QueryController(QObject):
 
     @staticmethod
     def _fetch_download(
-        client: AnnosaurusClient,
+        client: split_query.QueryClient,
         request: QueryRequest,
         total_rows: int,
         generation: int,
@@ -387,7 +385,9 @@ class QueryController(QObject):
         Raises:
             Exception: Any network error.
         """
-        if split is not None:
+        if total_rows == 0:
+            raw = "\t".join(request.select or PAGE_COLUMNS) + "\n"
+        elif split is not None:
             raw = split_query.fetch_page(client, request, split)
         else:
             response = client.query_download(request)
@@ -437,7 +437,7 @@ class QueryController(QObject):
             return
         worker = Worker(
             self._fetch_download,
-            self._annosaurus_client,
+            LocalizationQueryClient(self._annosaurus_client),
             request,
             total_rows,
             generation,

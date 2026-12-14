@@ -7,8 +7,8 @@ pieces are counted once, when the query is first run, and a
 :class:`SplitPlan` records how to page through the combined result:
 
 * Usually the matching rows' keys are fetched once and sorted, so the whole
-  result is in one order (time, then UUIDs) and a page is fetched by the
-  association UUIDs of its rows.
+  result is in one order (time, then localization UUID) and a page is fetched
+  by the localization UUIDs of its rows.
 * When the result is too large to hold every key, the pieces are paged as
   if their results were concatenated, each in time order.
 """
@@ -38,14 +38,12 @@ PARALLEL_REQUESTS = 4
 # 200,000 keys are about 20 MB of TSV.
 MAX_RESOLVED_ROWS = 200_000
 
-# A row of the annotations view is one box on one image: an imaged moment
-# with two image references gives each of its boxes two rows.
-ASSOCIATION = "association_uuid"
-IMAGE_REFERENCE = "image_reference_uuid"
+# A row of the localization view is one localization.
+LOCALIZATION = "localization_uuid"
 TIMESTAMP = "index_recorded_timestamp"
-KEY_COLUMNS = [TIMESTAMP, ASSOCIATION, IMAGE_REFERENCE]
+KEY_COLUMNS = [TIMESTAMP, LOCALIZATION]
 
-RowKey = tuple[str, str]  # (association UUID, image reference UUID)
+RowKey = str  # localization UUID
 T = TypeVar("T")
 R = TypeVar("R")
 
@@ -144,7 +142,7 @@ def plan(
         lambda p: _download(client, piece(p[0], select=KEY_COLUMNS, limit=p[1])),
         pieces,
     )
-    rows: list[tuple[str, str, str]] = []
+    rows: list[tuple[str, str]] = []
     for text in texts:
         header, body = parse_tsv(text)
         col = [header.index(name) for name in KEY_COLUMNS]
@@ -153,8 +151,8 @@ def plan(
             for row in body
             if len(row) >= len(header)
         )
-    rows.sort()  # time, then association, then image reference
-    keys = list(dict.fromkeys((a, i) for _t, a, i in rows))
+    rows.sort()  # time, then localization
+    keys = list(dict.fromkeys(key for _t, key in rows))
     return SplitPlan(where=where, total=len(keys), others=others, keys=keys)
 
 
@@ -187,9 +185,8 @@ def fetch_page(client: QueryClient, request: QueryRequest, split: SplitPlan) -> 
     page = split.keys[offset : offset + limit]
     if not page:
         return empty
-    associations = list(dict.fromkeys(a for a, _i in page))
     wheres = split_where(
-        [*split.others, QueryConstraint(ASSOCIATION, in_=associations)]
+        [*split.others, QueryConstraint(LOCALIZATION, in_=list(dict.fromkeys(page)))]
     )
     texts = _parallel(
         lambda w: _download(
@@ -215,7 +212,7 @@ def fetch_all(
     known_total: int | None = None,
 ) -> tuple[list[str], list[list[str]]]:
     """Every row of *request*'s result (its limit and offset are ignored), with
-    the row key columns plus *select*, in result order (time, then UUIDs).
+    the row key columns plus *select*, in result order (time, then UUID).
 
     Used to rank the whole result of a query, not only the page on screen.
     Long ``in`` lists are split as for :func:`plan`. With *known_total* (the
@@ -255,7 +252,7 @@ def fetch_all(
         ),
         [(w, n) for w, n in zip(wheres, counts, strict=True) if n],
     )
-    a, i = columns.index(ASSOCIATION), columns.index(IMAGE_REFERENCE)
+    k = columns.index(LOCALIZATION)
     rows: list[list[str]] = []
     seen: set[RowKey] = set()
     for text in texts:
@@ -264,12 +261,12 @@ def fetch_all(
         for row in body:
             if len(row) < len(header):
                 continue
-            values = [row[k] for k in col]
-            if (values[a], values[i]) not in seen:
-                seen.add((values[a], values[i]))
+            values = [row[c] for c in col]
+            if values[k] not in seen:
+                seen.add(values[k])
                 rows.append(values)
     t = columns.index(TIMESTAMP)
-    rows.sort(key=lambda r: (r[t], r[a], r[i]))
+    rows.sort(key=lambda r: (r[t], r[k]))
     return columns, rows
 
 
@@ -277,7 +274,7 @@ def ranked_plan(where: list[QueryConstraint], keys: list[RowKey]) -> SplitPlan:
     """A plan that pages through the rows *keys* in the given order -- e.g.
     the whole result of a query ranked by similarity -- under the query's
     *where*, so paging the same query reuses it (see :func:`fetch_page`).
-    Rows are fetched by their association UUIDs, so the query's long ``in``
+    Rows are fetched by their localization UUIDs, so the query's long ``in``
     lists aren't needed for that; its other constraints are kept."""
     others = [c for c in where if c.in_ is None]
     return SplitPlan(where=list(where), total=len(keys), others=others, keys=list(keys))
@@ -287,13 +284,13 @@ def _in_key_order(texts: list[str], page: list[RowKey], empty: str) -> str:
     """Join the pieces' rows in *page* order, dropping rows not on the page."""
     header = texts[0].split("\n", 1)[0]
     names = header.split("\t")
-    a, i = names.index(ASSOCIATION), names.index(IMAGE_REFERENCE)
+    k = names.index(LOCALIZATION)
     by_key: dict[RowKey, str] = {}
     for text in texts:
         for line in text.split("\n")[1:]:
             fields = line.split("\t")
             if len(fields) == len(names):
-                by_key[(fields[a], fields[i])] = line
+                by_key[fields[k]] = line
     lines = [by_key[key] for key in page if key in by_key]  # gone: deleted since
     return "\n".join([header, *lines]) + "\n" if lines else empty
 

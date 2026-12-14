@@ -5,7 +5,7 @@ Design: [design.md](design.md)
 Each task: the criteria it satisfies and the command that proves it. Every task also ends with the
 repo check passing (`uv run ruff check . && uv run pytest -q -x`) and one conventional commit.
 `[P]` marks tasks independent of the ones before them (safe for a parallel worktree).
-The app may not run against VARS between tasks 6 and 15; each commit still passes the check.
+The app may not run against VARS between tasks 5 and 15; each commit still passes the check.
 
 ## Foundation (Qt-free)
 - [x] 1. `lib/annotation/coordinates.py`: `NormalizedBox`, `PixelBox`, `from_pixels` (edge snap,
@@ -27,17 +27,20 @@ The app may not run against VARS between tasks 6 and 15; each commit still passe
 - [x] 4. `services/media_catalog.py`: cached video media and images per video reference;
   `choose_image` (PNG, area, UUID); sequence/camera -> video reference UUIDs; image reference ->
   imaged moment. Needs 2. (R1.3, R1.7, R2.1, R2.2). Proof: `uv run pytest tests/test_media_catalog.py -q`
-- [ ] 5. [P] `services/localization_query.py`: `LocalizationRow` (moved out of `ui/`), narrow
+- [x] 5. [P] `services/localization_query.py`: `LocalizationRow` (moved out of `ui/`), narrow
   select, `bounding_box` constraint, `rewrite_constraints`, `LocalizationQueryClient` adapter;
-  `split_query` keyed on `localization_uuid`. Needs 2. (R1.1, R1.3, R1.4, R1.5, R1.7). Proof:
+  `split_query` keyed on `localization_uuid`. Needs 2. The controller's query path (request,
+  rewrite in the count worker, adapter, empty result when nothing can match) moved here from task
+  7, because the split keys and the controller's columns change together. (R1.1, R1.3, R1.4,
+  R1.5, R1.7, R10.2). Proof:
   `uv run pytest tests/test_localization_query.py tests/test_long_query_lists.py -q`
 - [ ] 6. `LocalizationStore`: models from rows + catalog, groups per (moment, chosen image or None),
   frame binding, non-bounding-box rows skipped; `mosaic_pipeline` updated. Needs 3, 4, 5.
   (R1.2, R1.6, R2.1-R2.3). Proof:
   `uv run pytest tests/test_localization_store.py tests/test_mosaic_pipeline.py -q`
-- [ ] 7. `QueryController` and query dialog: run through `localization_query` + `MediaCatalog`;
-  named error on a 404 from the localization endpoints; filters on typed columns; "Localization
-  UUID"; image reference filter via the catalog. Needs 6. (R1.1, R1.3, R1.4, R10.2). Proof:
+- [ ] 7. Query dialog and wiring: attach `MediaCatalog` as the controller's resolver at sign-in;
+  show the named 404 error; filters on typed columns; "Localization UUID"; image reference filter
+  via the catalog. Needs 6. (R1.1, R1.3, R1.4, R10.2). Proof:
   `uv run pytest tests/test_query_controller.py tests/test_query_constraints.py tests/test_image_mosaic_row_parse.py -q`
 
 ## Writing
