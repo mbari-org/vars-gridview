@@ -27,18 +27,59 @@ def test_execute_builds_query_request_with_required_fields():
     req = captured["request"]
     assert req.limit == 25
     assert req.offset == 50
-    assert req.order_by == [
-        "index_recorded_timestamp",
-        "association_uuid",
-        "image_reference_uuid",
-    ]
+    assert req.order_by == ["index_recorded_timestamp", "localization_uuid"]
     assert req.select is not None
-    assert "association_uuid" in req.select
+    assert "localization_uuid" in req.select
+    assert "link_value" not in req.select and "image_url" not in req.select
     assert req.where is not None
     assert any(
-        c.column == "link_name" and c.equals == "bounding box" for c in req.where
+        c.column == "localization_type" and c.equals == "bounding_box"
+        for c in req.where
     )
     assert any(c.column == "concept" and c.equals == "A" for c in req.where)
+
+
+def test_count_rewrites_constraints_and_nothing_matching_is_empty():
+    class _Resolver:
+        def video_references_for_sequences(self, names):
+            return set()
+
+    class _Client:
+        def query_count(self, request):
+            raise AssertionError("not called when nothing can match")
+
+    ctrl = QueryController()
+    captured = {}
+    ctrl._dispatch = lambda request, *_a, **_k: captured.update(r=request)
+    ctrl.execute([QueryConstraint("video_sequence_name", equals="x")], limit=5)
+    request, total, _gen, plan = QueryController._fetch_count(
+        _Client(), captured["r"], 1, None, _Resolver()
+    )
+    assert total == 0 and plan is None
+    _req, _total, _gen, raw = QueryController._fetch_download(
+        _Client(), request, 0, 1, None
+    )
+    assert raw.startswith("localization_uuid\t")
+
+
+def test_missing_localization_endpoint_error():
+    import pytest
+
+    from vars_gridview.lib.m3.query import QueryRequest
+    from vars_gridview.services.localization_query import (
+        LocalizationEndpointMissing,
+        LocalizationQueryClient,
+    )
+
+    class _NotFound:
+        status_code = 404
+
+    class _Old:
+        def localization_query_count(self, request):
+            return _NotFound()
+
+    with pytest.raises(LocalizationEndpointMissing, match="localizations/query/count"):
+        LocalizationQueryClient(_Old()).query_count(QueryRequest())
 
 
 def test_paging_carries_previous_constraints():

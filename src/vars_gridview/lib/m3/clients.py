@@ -12,6 +12,7 @@ import threading
 from collections.abc import Callable
 from functools import wraps
 from typing import Any, TypeVar
+from urllib.parse import quote
 
 import requests
 import requests.auth
@@ -241,35 +242,9 @@ class M3Client:
 class AnnosaurusClient(M3Client):
     """Client for the Annosaurus annotation-database REST API (v1)."""
 
-    @reauth
-    @needs_auth
-    def create_association(self, data: dict) -> requests.Response:
-        """Create a new association."""
-        return self.post("/associations", data=data)
-
-    @reauth
-    @needs_auth
-    def update_association(
-        self, association_uuid: str, data: dict
-    ) -> requests.Response:
-        """Update an existing association by UUID."""
-        return self.put(f"/associations/{association_uuid}", data=data)
-
-    @reauth
-    @needs_auth
-    def delete_association(self, association_uuid: str) -> requests.Response:
-        """Delete an association by UUID."""
-        return self.delete(f"/associations/{association_uuid}")
-
     def get_observation(self, observation_uuid: str) -> requests.Response:
         """Fetch an observation by UUID."""
         return self.get(f"/observations/{observation_uuid}")
-
-    @reauth
-    @needs_auth
-    def create_observation(self, data: dict) -> requests.Response:
-        """Create a new annotation (imaged-moment + observation + associations)."""
-        return self.post("/annotations", data=data)
 
     @reauth
     @needs_auth
@@ -289,30 +264,80 @@ class AnnosaurusClient(M3Client):
         """Fetch an imaged moment by UUID."""
         return self.get(f"/imagedmoments/{imaged_moment_uuid}")
 
+    def get_imaged_moment_by_image_reference(
+        self, image_reference_uuid: str
+    ) -> requests.Response:
+        """Fetch the imaged moment that owns an image reference."""
+        return self.get(f"/imagedmoments/imagereference/{image_reference_uuid}")
+
+    # ── Localizations (vars-feedback#338) ─────────────────────────────────────
+
+    def get_localization(self, localization_uuid: str) -> requests.Response:
+        """Fetch one localization by UUID."""
+        return self.get(f"/localizations/{localization_uuid}")
+
+    @reauth
+    @needs_auth
+    def put_localization(
+        self, observation_uuid: str, localization_type: str, payload: dict
+    ) -> requests.Response:
+        """Create or replace an observation's localization of one type.
+
+        The server clears every field the payload omits. A stale
+        ``last_updated_timestamp`` gives 409 with the stored row in ``current``.
+        """
+        return self.put(
+            f"/localizations/{observation_uuid}/{localization_type}", json=payload
+        )
+
+    @reauth
+    @needs_auth
+    def delete_localization(
+        self, observation_uuid: str, localization_type: str
+    ) -> requests.Response:
+        """Delete an observation's localization of one type (404 if none)."""
+        return self.delete(f"/localizations/{observation_uuid}/{localization_type}")
+
+    def localization_query_count(
+        self, query_request: QueryRequest
+    ) -> requests.Response:
+        """Count rows of the localization query view."""
+        return self.post(
+            "/localizations/query/count",
+            json=query_request.to_dict(),
+            timeout=QUERY_TIMEOUT,
+        )
+
+    def localization_query_download(
+        self, query_request: QueryRequest
+    ) -> requests.Response:
+        """Run a TSV query against the localization query view."""
+        return self.post(
+            "/localizations/query/download",
+            json=query_request.to_dict(),
+            timeout=QUERY_TIMEOUT,
+        )
+
+    # ── Images ────────────────────────────────────────────────────────────────
+
+    def count_images_by_video_reference(
+        self, video_reference_uuid: str
+    ) -> requests.Response:
+        """Count the image references of a video reference."""
+        return self.get(f"/fast/images/count/videoreference/{video_reference_uuid}")
+
+    def get_images_by_video_reference(
+        self, video_reference_uuid: str, limit: int, offset: int = 0
+    ) -> requests.Response:
+        """Page through the image references of a video reference."""
+        return self.get(
+            f"/fast/images/videoreference/{video_reference_uuid}",
+            params={"limit": limit, "offset": offset},
+        )
+
     def get_image_reference(self, image_reference_uuid: str) -> requests.Response:
         """Fetch an image reference by UUID."""
         return self.get(f"/imagereferences/{image_reference_uuid}")
-
-    def query(self, query_request: QueryRequest) -> requests.Response:
-        """Run a TSV query against ``/query/run``."""
-        return self.post(
-            "/query/run", json=query_request.to_dict(), timeout=QUERY_TIMEOUT
-        )
-
-    def count(self, query_request: QueryRequest) -> requests.Response:
-        """Return the row count for a query via ``/query/count``."""
-        return self.post(
-            "/query/count", json=query_request.to_dict(), timeout=QUERY_TIMEOUT
-        )
-
-    def query_download(self, query_request: QueryRequest) -> requests.Response:
-        """Run a full-download query against ``/query/download``."""
-        return self.post(
-            "/query/download", json=query_request.to_dict(), timeout=QUERY_TIMEOUT
-        )
-
-    # Alias kept for callers that use query_count spelling.
-    query_count = count
 
 
 class VampireSquidClient(M3Client):
@@ -335,6 +360,20 @@ class VampireSquidClient(M3Client):
     def get_video_sequence_by_name(self, name: str) -> requests.Response:
         """Fetch a video sequence by its name."""
         return self.get(f"/videosequences/name/{name}")
+
+    def get_media_by_video_reference(
+        self, video_reference_uuid: str
+    ) -> requests.Response:
+        """Media (uri, size, start, sequence, camera) of one video reference."""
+        return self.get(f"/media/videoreference/{video_reference_uuid}")
+
+    def get_media_by_video_sequence(self, name: str) -> requests.Response:
+        """Media of every video reference in a video sequence."""
+        return self.get(f"/media/videosequence/{quote(name, safe='')}")
+
+    def get_video_sequences_by_camera(self, camera_id: str) -> requests.Response:
+        """Video sequences recorded by a camera."""
+        return self.get(f"/videosequences/camera/{quote(camera_id, safe='')}")
 
 
 class VARSUserServerClient(M3Client):

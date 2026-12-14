@@ -42,6 +42,23 @@ You will first be prompted to log in. Enter your VARS username and password.
 
 *Note: If you are not using MBARI production VARS, change the "Config server" field to point to your instance of Raziel. This setting is persisted.*
 
+### Localizations
+
+GridView reads and writes VARS localizations (one bounding box per observation),
+which need an Annosaurus with the `/v1/localizations` endpoints
+([vars-feedback#338](https://github.com/mbari-org/vars-feedback/issues/338)).
+With an older Annosaurus, queries fail with an error naming the missing endpoint.
+
+- Each box is shown on the moment's framegrab when there is one (PNG preferred),
+  otherwise on the video frame. **Video frame** (Ctrl+F) in the detail view
+  switches a framegrab box to the video frame and back.
+- Truncated and difficult boxes are marked **T** and **D** on their tiles. Toggle
+  them from the tile menu; **Hide truncated** and **Hide difficult** filter them
+  out of the grid.
+- If someone else changed or deleted a box since it was loaded, saving reloads it
+  (or drops it from the grid) and a notice lists what was affected; nothing is
+  overwritten.
+
 ## Credits
 
 Icons courtesy of [Font Awesome](https://fontawesome.com/).

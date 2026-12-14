@@ -24,6 +24,7 @@ from vars_gridview.lib.config.settings import AppSettings
 from vars_gridview.lib.m3.query import QueryConstraint
 from vars_gridview.lib.runtime.log import LOGGER
 from vars_gridview.lib.runtime.runnables import Worker
+from vars_gridview.services.annotation_service import reload_notice
 from vars_gridview.services.localization_loader import load_frame_boxes
 from vars_gridview.ui.coordinators.annotation_action_coordinator import (
     AnnotationActionCoordinator,
@@ -159,6 +160,10 @@ class MainWindow(QtWidgets.QMainWindow):
             parent=self,
             annotation_service_getter=lambda: self._annotation_service,
         )
+        self._dirty_association_save.localizations_reloaded.connect(
+            self._on_localizations_reloaded
+        )
+        self._reload_notice: QtWidgets.QMessageBox | None = None
 
         # Image mosaic (holds the thumbnails as a grid of RectWidgets)
         self.image_mosaic = ImageMosaic(
@@ -206,6 +211,7 @@ class MainWindow(QtWidgets.QMainWindow):
             show_other_boxes_getter=lambda: bool(
                 self._settings.show_other_frame_boxes.value
             ),
+            video_alternate_callback=self.ui.videoFrameToggle.setEnabled,
         )
         self._rect_interaction = RectInteractionCoordinator(
             parent=self,
@@ -261,6 +267,9 @@ class MainWindow(QtWidgets.QMainWindow):
         self.image_mosaic.tile_delete_requested.connect(
             self._annotation_actions.delete_from_tile
         )
+        self.image_mosaic.tile_flag_requested.connect(
+            self._annotation_actions.set_flag_from_tile
+        )
         self.image_mosaic.tile_verify_and_mark_training_requested.connect(
             self._annotation_actions.verify_and_mark_training_from_tile
         )
@@ -279,6 +288,7 @@ class MainWindow(QtWidgets.QMainWindow):
             parent=self,
             query_controller=self._query_controller,
             vector_source_getter=self.image_mosaic.stored_vector_source,
+            media_catalog_getter=lambda: self._session_controller.media,
             show_ranked=self._show_ranked_pages,
             status_callback=lambda text: self._update_status_info({"Status": text}),
             failed_callback=self._on_global_similarity_failed,
@@ -345,7 +355,10 @@ class MainWindow(QtWidgets.QMainWindow):
         self.ui.hideUnlabeled.stateChanged.connect(self.update_layout)
         self.ui.hideTraining.stateChanged.connect(self.update_layout)
         self.ui.hideNontraining.stateChanged.connect(self.update_layout)
+        self.ui.hideTruncated.stateChanged.connect(self.update_layout)
+        self.ui.hideDifficult.stateChanged.connect(self.update_layout)
         self.ui.openVideo.clicked.connect(self.open_video)
+        self.ui.videoFrameToggle.toggled.connect(self._detail_pane.set_video_frame_mode)
         self.ui.sortButton.clicked.connect(self._sort_widgets)
 
     def _connect_settings_watchers(self) -> None:
@@ -485,10 +498,15 @@ class MainWindow(QtWidgets.QMainWindow):
             self._annosaurus_client = context.annosaurus
             if self._session_controller.roi is None:
                 raise RuntimeError("Session initialized without ROI service")
+            media = self._session_controller.media
+            if media is None:
+                raise RuntimeError("Session initialized without media catalog")
+            self._query_controller.set_resolver(media)
             self.image_mosaic.configure_services(
                 annosaurus_client=context.annosaurus,
                 vampire_squid_client=context.vampire_squid,
                 roi_service=self._session_controller.roi,
+                media_catalog=media,
             )
             self._annotation_controller = AnnotationController(
                 annotation_service=self._annotation_service,
@@ -500,6 +518,9 @@ class MainWindow(QtWidgets.QMainWindow):
             )
             self._annotation_controller.operation_finished.connect(
                 self._on_annotation_operation_finished
+            )
+            self._annotation_controller.localizations_reloaded.connect(
+                self._on_localizations_reloaded
             )
             self._annotation_controller.operation_failed.connect(
                 self._on_annotation_operation_failed
@@ -745,6 +766,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self.image_mosaic.hide_unlabeled = self.ui.hideUnlabeled.isChecked()
         self.image_mosaic.hide_training = self.ui.hideTraining.isChecked()
         self.image_mosaic.hide_nontraining = self.ui.hideNontraining.isChecked()
+        self.image_mosaic.hide_truncated = self.ui.hideTruncated.isChecked()
+        self.image_mosaic.hide_difficult = self.ui.hideDifficult.isChecked()
 
     @QtCore.pyqtSlot()
     def _on_query_started(self) -> None:
@@ -796,6 +819,7 @@ class MainWindow(QtWidgets.QMainWindow):
         total_pages: int,
         total_rows: int,
     ) -> None:
+        self._sync_display_flags()
         self.box_handler = self._query_results.apply_query_results(
             query_headers=query_headers,
             query_rows=query_rows,
@@ -858,10 +882,9 @@ class MainWindow(QtWidgets.QMainWindow):
         client = self._annosaurus_client
         if client is None:
             return []
+        association = rect_widget.association
         return load_frame_boxes(
-            client,
-            rect_widget.association.observation.imaged_moment_uuid,
-            rect_widget.association.image_reference_uuid,
+            client, association.observation.imaged_moment_uuid, association.frame
         )
 
     def _delete_from_box(self, rect_widget: RectWidget) -> None:
@@ -894,6 +917,27 @@ class MainWindow(QtWidgets.QMainWindow):
     def _on_annotation_operation_failed(self, message: str) -> None:
         self._annotation_presenter.on_failed(message)
         self._refresh_filter_labels()
+
+    @QtCore.pyqtSlot(list, list)
+    def _on_localizations_reloaded(self, reloaded: list, gone: list) -> None:
+        """Show boxes someone else changed or deleted, with one notice."""
+        self.image_mosaic.apply_server_changes(reloaded, gone)
+        if self.box_handler is not None:
+            self.box_handler.sync_from_models(reloaded, gone)
+        self._detail_pane.refresh_display()
+        notice = reload_notice(len(reloaded), len(gone))
+        if notice is None:
+            return
+        LOGGER.warning(notice)
+        if self._reload_notice is None:
+            box = QtWidgets.QMessageBox(self)
+            box.setIcon(QtWidgets.QMessageBox.Icon.Information)
+            box.setWindowTitle("Boxes changed by someone else")
+            box.setModal(False)
+            box.finished.connect(lambda _r: setattr(self, "_reload_notice", None))
+            self._reload_notice = box
+        self._reload_notice.setText(notice)
+        self._reload_notice.show()
 
     @QtCore.pyqtSlot(dict)
     def _on_mosaic_stats_changed(self, stats: dict[str, str]) -> None:
@@ -1169,11 +1213,7 @@ class MainWindow(QtWidgets.QMainWindow):
         if not self.loaded:
             return
 
-        self.image_mosaic.hide_labeled = self.ui.hideLabeled.isChecked()
-        self.image_mosaic.hide_unlabeled = self.ui.hideUnlabeled.isChecked()
-        self.image_mosaic.hide_training = self.ui.hideTraining.isChecked()
-        self.image_mosaic.hide_nontraining = self.ui.hideNontraining.isChecked()
-
+        self._sync_display_flags()
         self.image_mosaic.render_mosaic()
 
     @QtCore.pyqtSlot(int)

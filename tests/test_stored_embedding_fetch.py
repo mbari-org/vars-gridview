@@ -3,10 +3,10 @@ them so the service isn't asked for vectors the database is about to give."""
 
 from __future__ import annotations
 
-import uuid
 from types import SimpleNamespace
 
 import pytest
+from fake_media import make_localization
 from PyQt6 import QtCore, QtWidgets
 
 import vars_gridview.lib.annotation  # noqa: F401  (import order)
@@ -40,15 +40,19 @@ class _Store:
 
     def fetch(self, queries, name):
         self.calls += 1
+        self.queries = list(queries)
         if self.fail:
             raise ConnectionError("down")
         return {q.association_uuid: [1.0, 0.0] for q in queries}, 0
 
 
 def _tile() -> SimpleNamespace:
+    association = make_localization(10.5, 20, 30, 40, frame=(1000, 500))
     tile = SimpleNamespace(
-        association_uuid=uuid.uuid4(),
-        association=SimpleNamespace(box=(0, 0, 5, 5), x=0, y=0, width=5, height=5),
+        association_uuid=association.uuid,
+        association=association,
+        tile_frame=association.frame,
+        crop_box=association.box,
         has_cached_embedding=False,
     )
 
@@ -153,3 +157,17 @@ def test_superseded_fetch_result_is_ignored(mosaic) -> None:
     assert not any(t.has_cached_embedding for t in mosaic.m._rect_widgets)
     mosaic.pool.run_all()
     assert len(mosaic.precomputes) == 1
+
+
+def test_queries_use_localization_uuid_and_tile_pixels(mosaic) -> None:
+    m, store, pool = mosaic.m, mosaic.store, mosaic.pool
+    m.fetch_stored_embeddings()
+    _fire(m)
+    pool.run_all()
+    tile = m._rect_widgets[0]
+    query = next(
+        q for q in store.queries if q.association_uuid == tile.association_uuid
+    )
+    assert (query.x, query.y, query.width, query.height) == pytest.approx(
+        (10.5, 20, 30, 40)
+    )

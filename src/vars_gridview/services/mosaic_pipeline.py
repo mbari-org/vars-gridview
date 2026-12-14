@@ -10,7 +10,8 @@ from threading import Event
 from uuid import UUID
 
 from vars_gridview.lib.runtime.log import LOGGER
-from vars_gridview.services.localization_store import LocalizationStore
+from vars_gridview.services.localization_store import LocalizationStore, enrich_rows
+from vars_gridview.services.media_catalog import MediaCatalog
 from vars_gridview.services.roi_loader import RoiLoader
 
 
@@ -22,13 +23,14 @@ class MosaicPipeline:
         *,
         query_rows: list[list[str]],
         row_parser: Callable[[list[str]], object],
+        media_catalog: MediaCatalog,
         cached_image_reference_urls: dict[UUID | None, str | None],
         cached_video_sequences_by_name: dict[str, dict | None],
         cancel_event: Event,
         progress_callback: Callable[[int, int], None],
         cancelled_message: str,
     ) -> tuple[list[object], LocalizationStore]:
-        """Parse query rows and produce a fresh LocalizationStore snapshot."""
+        """Parse query rows, add their media, and produce a fresh LocalizationStore."""
         rows: list[object] = []
         total = len(query_rows)
         if total == 0:
@@ -49,12 +51,16 @@ class MosaicPipeline:
             if idx == total or idx % 250 == 0:
                 progress_callback(idx, total)
 
+        if cancel_event.is_set():
+            raise RuntimeError(cancelled_message)
+        rows = enrich_rows(rows, media_catalog)
+
         store = LocalizationStore()
         store.image_reference_urls = cached_image_reference_urls
         store.video_sequences_by_name = cached_video_sequences_by_name
         store.reset_for_query()
         store.map_metadata(rows)
-        store.extract_associations(rows)
+        store.extract_localizations(rows)
         return rows, store
 
     def build_proxy_mapping(

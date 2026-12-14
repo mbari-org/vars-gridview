@@ -144,78 +144,51 @@ class UUIDInConstraintResult(InConstraintResult):
         return f"{self.label}: ({len(self.values):,} items)"
 
 
-class LikeConstraintResult(BaseResult):
-    """
-    A constraint result that creates a LIKE constraint for a given key and a pattern.
-    """
+class VerifierConstraintResult(BaseResult):
+    """Boxes verified by one user."""
 
-    def __init__(self, label: str, column: str, pattern: str):
-        self.label = label
-        self.column = column
-        self.pattern = pattern
+    def __init__(self, verifier: str):
+        self.verifier = verifier
 
     @property
     def constraints(self) -> Iterable[QueryConstraint]:
-        yield QueryConstraint(
-            column=self.column,
-            like=self.pattern,
-        )
-
-    def __str__(self) -> str:
-        return f"{self.label} like {self.pattern}"
-
-
-class VerifierConstraintResult(LikeConstraintResult):
-    """
-    A constraint result that creates a LIKE constraint for the verifier field.
-    """
-
-    def __init__(self, verifier: str):
-        super().__init__(
-            "Verifier", "link_value", f'%"verifier":%{verifier}%'
-        )  # hacky way to check for verifier in JSON
-        self.verifier = verifier
+        yield QueryConstraint(column="verifier", equals=self.verifier)
 
     def __str__(self) -> str:
         return f"Verifier: {self.verifier}"
 
 
-class GeneratorConstraintResult(LikeConstraintResult):
-    """
-    A constraint result that creates a LIKE constraint for the generator field.
-    """
+class GeneratorConstraintResult(BaseResult):
+    """Boxes made by one generator (a person's tool or a model)."""
 
     def __init__(self, generator: str):
-        super().__init__(
-            "Generator", "link_value", f'%"generator":%{generator}%'
-        )  # hacky way to check for generator in JSON
         self.generator = generator
+
+    @property
+    def constraints(self) -> Iterable[QueryConstraint]:
+        yield QueryConstraint(column="generator", equals=self.generator)
 
     def __str__(self) -> str:
         return f"Generator: {self.generator}"
 
 
 class VerifiedConstraintResult(BaseResult):
-    """
-    A constraint result that creates a constraint to check if the verifier field is present (i.e., verified).
-    """
+    """Boxes with a verifier."""
 
     @property
     def constraints(self) -> Iterable[QueryConstraint]:
-        yield QueryConstraint(column="link_value", like='%"verifier":%')
+        yield QueryConstraint(column="verifier", isnull=False)
 
     def __str__(self) -> str:
         return "Verified"
 
 
 class NotVerifiedConstraintResult(BaseResult):
-    """
-    A constraint result that creates a constraint to check if the verifier field is NOT present (i.e., not verified).
-    """
+    """Boxes without a verifier."""
 
     @property
     def constraints(self) -> Iterable[QueryConstraint]:
-        yield QueryConstraint(column="link_value", notlike='%"verifier":%')
+        yield QueryConstraint(column="verifier", isnull=True)
 
     def __str__(self) -> str:
         return "Not Verified"
@@ -1131,7 +1104,10 @@ class QueryDialog(QDialog):
                 self, "Observation UUID", "observation_uuid", title="Observation UUIDs"
             ),
             UUIDListFilter(
-                self, "Association UUID", "association_uuid", title="Association UUIDs"
+                self,
+                "Localization UUID",
+                "localization_uuid",
+                title="Localization UUIDs",
             ),
             UUIDListFilter(
                 self,

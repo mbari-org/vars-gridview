@@ -107,6 +107,8 @@ def test_page_slices_skip_empty_pieces() -> None:
 
 
 class _Response:
+    status_code = 200
+
     def __init__(self, *, json=None, text="") -> None:
         self._json = json
         self.text = text
@@ -119,23 +121,22 @@ class _Response:
 
 
 class _FakeAnnosaurus:
-    """Box rows (one per box per image), refusing what SQL Server would."""
+    """Localization rows (one per box), refusing what SQL Server would."""
 
     def __init__(self, uuids: list[str], seed: int = 0) -> None:
         rng = random.Random(seed)
         self.rows = []
-        for n, association in enumerate(uuids):
+        for n, localization in enumerate(uuids):
             stamp = f"2020-01-01T{rng.randrange(24):02}:{rng.randrange(60):02}:00Z"
-            images = 2 if n % 50 == 0 else 1  # some moments have two images
-            for k in range(images):
-                self.rows.append(
-                    {
-                        "association_uuid": association,
-                        "image_reference_uuid": f"img-{n}-{k}",
-                        "index_recorded_timestamp": stamp,
-                        "concept": "Pyrosoma",
-                    }
-                )
+            self.rows.append(
+                {
+                    "localization_uuid": localization,
+                    "index_recorded_timestamp": stamp,
+                    "concept": "Pyrosoma",
+                    "localization_type": "bounding_box",
+                    "_n": n,
+                }
+            )
         self.counts = 0
         self.downloads = 0
 
@@ -144,8 +145,6 @@ class _FakeAnnosaurus:
             raise RuntimeError("The incoming request has too many parameters.")
         rows = self.rows
         for c in request.where:
-            if c.column == "link_name":
-                continue
             wanted = set(c.in_) if c.in_ is not None else {c.equals}
             rows = [r for r in rows if r[c.column] in wanted]
         order = request.order_by or []
@@ -159,11 +158,15 @@ class _FakeAnnosaurus:
         self.downloads += 1
         assert request.limit is not None and request.offset is not None
         rows = self._matching(request)[request.offset : request.offset + request.limit]
-        # Only the columns this fake has; the app asks for 33.
+        # Only the columns this fake has; the app asks for many more.
         columns = [c for c in request.select if c in self.rows[0]]
         lines = ["\t".join(columns)]
         lines += ["\t".join(r[c] for c in columns) for r in rows]
         return _Response(text="\n".join(lines) + "\n")
+
+    # The controller queries the localization view.
+    localization_query_count = query_count
+    localization_query_download = query_download
 
 
 @pytest.fixture
@@ -196,10 +199,10 @@ def run(monkeypatch):
     return make
 
 
-def _rows(page) -> list[tuple[str, str]]:
+def _rows(page) -> list[str]:
     headers, rows = page[0], page[1]
-    a, i = headers.index("association_uuid"), headers.index("image_reference_uuid")
-    return [(r[a], r[i]) for r in rows]
+    k = headers.index("localization_uuid")
+    return [r[k] for r in rows]
 
 
 def test_split_query_pages_in_one_time_order(run) -> None:
@@ -218,14 +221,10 @@ def test_split_query_pages_in_one_time_order(run) -> None:
     assert [p[4] for p in pages] == [total] * len(pages)
     got = [key for page in pages for key in _rows(page)]
     expected = [
-        (r["association_uuid"], r["image_reference_uuid"])
+        r["localization_uuid"]
         for r in sorted(
             server.rows,
-            key=lambda r: (
-                r["index_recorded_timestamp"],
-                r["association_uuid"],
-                r["image_reference_uuid"],
-            ),
+            key=lambda r: (r["index_recorded_timestamp"], r["localization_uuid"]),
         )
     ]
     assert got == expected  # every row once, in time order across pages
@@ -256,9 +255,7 @@ def test_huge_split_result_pages_by_piece(run, monkeypatch) -> None:
     while ctrl.has_next_page():
         ctrl.next_page()
     got = [key for page in pages for key in _rows(page)]
-    assert sorted(got) == sorted(
-        (r["association_uuid"], r["image_reference_uuid"]) for r in server.rows
-    )
+    assert sorted(got) == sorted(r["localization_uuid"] for r in server.rows)
     assert len(got) == len(set(got))
 
 

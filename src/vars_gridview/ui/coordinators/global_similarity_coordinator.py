@@ -26,7 +26,6 @@ the status line says how many.
 
 from __future__ import annotations
 
-import json
 import threading
 from collections.abc import Callable
 from concurrent.futures import Future, InvalidStateError
@@ -35,17 +34,30 @@ from uuid import UUID
 import numpy as np
 from PyQt6 import QtCore, QtWidgets
 
+from vars_gridview.lib.annotation.coordinates import CoordinateError, NormalizedBox
+from vars_gridview.lib.annotation.localization import FrameSize
 from vars_gridview.lib.m3 import split_query
 from vars_gridview.lib.runtime.log import LOGGER
 from vars_gridview.lib.runtime.runnables import Worker
+from vars_gridview.services.localization_query import LocalizationQueryClient
+from vars_gridview.services.localization_store import frames_by_moment
 
-COLUMNS = ["concept", "link_value"]
+COLUMNS = [
+    "concept",
+    "imaged_moment_uuid",
+    "video_reference_uuid",
+    "x",
+    "y",
+    "width",
+    "height",
+]
 
 PAGE_ONLY_NOTE = (
     "this page only: turn on the VARS vector database in Settings to rank all pages"
 )
 
-Rows = tuple[list[str], list[list[str]]]  # (columns, rows) from fetch_all
+# (columns, rows, frame by moment) from fetch_rows
+Rows = tuple[list[str], list[list[str]], dict]
 
 
 def rank_rows(
@@ -54,16 +66,15 @@ def rank_rows(
     scores: dict[str, float],
     query_label: str,
     same_class_only: bool,
-) -> tuple[list[tuple[str, str]], int, int]:
-    """Row keys ``(association, image reference)`` from most to least similar.
+) -> tuple[list[str], int, int]:
+    """Row keys (localization UUIDs) from most to least similar.
 
-    *scores* maps lower-case association UUIDs to cosine similarity. Rows of
+    *scores* maps lower-case localization UUIDs to cosine similarity. Rows of
     another label (with *same_class_only*) come after the ranked ones, rows
     with no score last; both keep their time order. Returns ``(keys,
     missing, ranked)``: *missing* rows had no score, *ranked* is how many
     were ranked."""
-    a = columns.index(split_query.ASSOCIATION)
-    i = columns.index(split_query.IMAGE_REFERENCE)
+    a = columns.index(split_query.LOCALIZATION)
     c = columns.index("concept")
 
     def key(k: int) -> tuple[int, float]:
@@ -77,30 +88,50 @@ def rank_rows(
     order = sorted(range(len(rows)), key=key)  # stable: ties keep time order
     groups = [key(k)[0] for k in range(len(rows))]
     missing, ranked = groups.count(2), groups.count(0)
-    return [(rows[k][a], rows[k][i]) for k in order], missing, ranked
+    return [rows[k][a] for k in order], missing, ranked
 
 
-def _box_queries(columns: list[str], rows: list[list[str]], skip: set[str]):
+def _box_queries(
+    columns: list[str],
+    rows: list[list[str]],
+    frames: dict[UUID, FrameSize | None],
+    skip: set[str],
+):
+    """One query per localization: its box in pixels of the media it is shown
+    on, as tiles are cropped (the stored vector is used only if it matches)."""
     from vars_gridview.lib.vision.vector_store import BoxQuery
 
-    a, v = columns.index(split_query.ASSOCIATION), columns.index("link_value")
+    index = {name: columns.index(name) for name in COLUMNS}
+    a = columns.index(split_query.LOCALIZATION)
     queries: dict[str, BoxQuery] = {}
     for row in rows:
         uuid = row[a].lower()
         if uuid in skip or uuid in queries:
             continue
         try:
-            box = json.loads(row[v])
-            queries[uuid] = BoxQuery(
-                UUID(uuid),
-                float(box["x"]),
-                float(box["y"]),
-                float(box["width"]),
-                float(box["height"]),
-            )
-        except (ValueError, KeyError, TypeError):
+            frame = frames.get(UUID(row[index["imaged_moment_uuid"]]))
+            if frame is None:
+                continue
+            box = NormalizedBox(
+                *(float(row[index[k]]) for k in ("x", "y", "width", "height"))
+            ).to_pixels(*frame)
+        except (ValueError, CoordinateError):
             continue
+        queries[uuid] = BoxQuery(UUID(uuid), box.x, box.y, box.width, box.height)
     return list(queries.values())
+
+
+def fetch_rows(client, request, catalog, total: int | None):
+    """Every row of the query, and the shown-media size of each moment."""
+    columns, rows = split_query.fetch_all(client, request, COLUMNS, None, total)
+    m, v = columns.index("imaged_moment_uuid"), columns.index("video_reference_uuid")
+    moments: dict[UUID, UUID] = {}
+    for row in rows:
+        try:
+            moments.setdefault(UUID(row[m]), UUID(row[v]))
+        except ValueError:
+            continue
+    return columns, rows, frames_by_moment(moments, catalog)
 
 
 class GlobalSimilarityCoordinator(QtCore.QObject):
@@ -112,6 +143,7 @@ class GlobalSimilarityCoordinator(QtCore.QObject):
         parent: QtCore.QObject,
         query_controller,
         vector_source_getter: Callable[[], tuple[object, str] | None],
+        media_catalog_getter: Callable[[], object | None],
         show_ranked: Callable[[list[tuple[str, str]]], None],
         status_callback: Callable[[str], None],
         failed_callback: Callable[[str], None],
@@ -119,6 +151,7 @@ class GlobalSimilarityCoordinator(QtCore.QObject):
         super().__init__(parent)
         self._query_controller = query_controller
         self._vector_source_getter = vector_source_getter
+        self._media_catalog_getter = media_catalog_getter
         self._show_ranked = show_ranked
         self._status_callback = status_callback
         self._failed_callback = failed_callback
@@ -160,8 +193,10 @@ class GlobalSimilarityCoordinator(QtCore.QObject):
         """The (possibly still running) fetch of this query's rows."""
         controller = self._query_controller
         request, client = controller.last_request, controller.annosaurus_client
-        if request is None or client is None:
+        catalog = self._media_catalog_getter()
+        if request is None or client is None or catalog is None:
             return None
+        client = LocalizationQueryClient(client)
         query_id = controller.query_id
         if self._rows is None or self._rows[0] != query_id:
             total = controller.total_rows or None
@@ -169,9 +204,7 @@ class GlobalSimilarityCoordinator(QtCore.QObject):
 
             def fetch() -> None:
                 try:
-                    result = split_query.fetch_all(
-                        client, request, COLUMNS, None, total
-                    )
+                    result = fetch_rows(client, request, catalog, total)
                 except BaseException as exc:  # noqa: BLE001 -- handed to the waiter
                     try:
                         future.set_exception(exc)
@@ -234,9 +267,9 @@ class GlobalSimilarityCoordinator(QtCore.QObject):
 
     @staticmethod
     def _rank(rows_future, store, space, query, query_label, same_class_only, local):
-        columns, rows = rows_future.result()
+        columns, rows, frames = rows_future.result()
         scored, _stale = store.rank(
-            _box_queries(columns, rows, set(local)), query, space
+            _box_queries(columns, rows, frames, set(local)), query, space
         )
         scores = {str(k).lower(): s for k, s in scored.items()}
         q = query / (np.linalg.norm(query) or 1.0)

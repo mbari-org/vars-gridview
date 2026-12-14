@@ -4,22 +4,25 @@ wait), while anything that changed in VARS is rebuilt from the fresh rows."""
 
 from __future__ import annotations
 
-import json
 import threading
 import uuid
 from types import SimpleNamespace
 
 import pytest
+from fake_media import FakeCatalog, image, row_values, tsv_row, video
 from PyQt6 import QtCore, QtWidgets
 
 import vars_gridview.lib.annotation  # noqa: F401  (import order)
 from vars_gridview.lib.config.settings import AppSettings
+from vars_gridview.services.localization_query import PAGE_COLUMNS
 from vars_gridview.services.roi_loader import RoiLoadResult
-from vars_gridview.ui.mosaic.image_mosaic import Cancelled, ImageMosaic, Row
+from vars_gridview.ui.mosaic.image_mosaic import Cancelled, ImageMosaic
 
 _app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
 
-HEADERS = list(Row.model_fields)
+HEADERS = list(PAGE_COLUMNS)
+# The media the boxes are shown on: one PNG framegrab per image, 1920x1080.
+CATALOG = FakeCatalog([video()])
 
 
 class _Box:
@@ -31,35 +34,30 @@ class _Box:
         self.concept, self.x, self.verifier = "Paragorgia", n, None
 
     def row(self) -> list[str]:
-        box = {"x": self.x, "y": 1, "width": 10, "height": 10}
-        box["image_reference_uuid"] = self.image
+        values = row_values(
+            localization_uuid=self.association,
+            observation_uuid=self.observation,
+            imaged_moment_uuid=self.moment,
+            concept=self.concept,
+            x=self.x / 1920,
+            y=1 / 1080,
+            width=10 / 1920,
+            height=10 / 1080,
+        )
         if self.verifier:
-            box["verifier"] = self.verifier
-        values = {
-            "video_reference_uuid": "00000000-0000-0000-0000-000000000001",
-            "imaged_moment_uuid": self.moment,
-            "observation_uuid": self.observation,
-            "association_uuid": self.association,
-            "image_reference_uuid": self.image,
-            "video_sequence_name": "Coral Observatory 202309",
-            "video_start_timestamp": "2023-09-01T00:00:00Z",
-            "index_recorded_timestamp": "2023-09-25T23:07:46Z",
-            "image_url": f"https://example.org/{self.image}.jpg",
-            "observer": "tester",
-            "observation_group": "ROV",
-            "concept": self.concept,
-            "link_name": "bounding box",
-            "to_concept": "self",
-            "link_value": json.dumps(box),
-        }
-        return [values.get(h, "") for h in HEADERS]
+            values["verifier"] = self.verifier
+        return tsv_row(values)
 
 
 def _boxes(n_images: int, per_image: int = 1) -> list[_Box]:
     boxes = []
     for k in range(n_images):
-        moment, image = str(uuid.uuid4()), str(uuid.uuid4())
-        boxes += [_Box(moment, image, k * 10 + j) for j in range(per_image)]
+        moment = uuid.uuid4()
+        ref = image(moment)
+        CATALOG.add_image(ref)
+        boxes += [
+            _Box(str(moment), str(ref.uuid), k * 10 + j) for j in range(per_image)
+        ]
     return boxes
 
 
@@ -72,6 +70,7 @@ def mosaic(tmp_path, monkeypatch):
     m = ImageMosaic(view, lambda *a: None, settings=settings)
     m._annosaurus_client = object()
     m._roi_service = object()
+    m._media_catalog = CATALOG
     built: list = []  # tiles made, per populate
     proxied: list = []  # rows given to proxy mapping, per populate
     disposed: list = []
@@ -150,7 +149,7 @@ def test_ranked_reload_keeps_unchanged_tiles(mosaic) -> None:
     assert _uuids(mosaic.disposed) == {b.association for b in boxes[:2]}
     assert _uuids(mosaic.loading[-1]) == {b.association for b in boxes[7:10]}
     # Proxy data is worked out only for the images to build.
-    assert {str(r.association_uuid) for r in mosaic.proxied[-1]} == {
+    assert {str(r.localization_uuid) for r in mosaic.proxied[-1]} == {
         b.association for b in boxes[7:10]
     }
     assert mosaic.m.n_localizations == 8 and mosaic.m.n_images == 8
@@ -211,3 +210,26 @@ def test_cancelled_reload_drops_held_tiles(mosaic, monkeypatch) -> None:
     _populate(mosaic.m, boxes[1:] + _boxes(1), reuse_tiles=True)
     assert mosaic.m.get_all_rect_widgets() == []
     assert _uuids(mosaic.disposed) == {b.association for b in boxes}
+
+
+def test_server_changes_redraw_reloaded_and_drop_gone_tiles(
+    mosaic, monkeypatch
+) -> None:
+    boxes = _boxes(3)
+    _populate(mosaic.m, boxes)
+    monkeypatch.setattr(mosaic.m, "render_mosaic", lambda: None)
+    tiles = {str(t.association_uuid): t for t in mosaic.m.get_all_rect_widgets()}
+    redrawn = []
+    for tile in tiles.values():
+        tile.request_roi_refresh = lambda t=tile: redrawn.append(t)
+        tile.update = lambda: None
+    reloaded = tiles[boxes[0].association]
+    gone = tiles[boxes[1].association]
+
+    mosaic.m.apply_server_changes([reloaded.association], [gone.association])
+
+    assert redrawn == [reloaded]
+    assert _uuids(mosaic.m.get_all_rect_widgets()) == {
+        boxes[0].association,
+        boxes[2].association,
+    }

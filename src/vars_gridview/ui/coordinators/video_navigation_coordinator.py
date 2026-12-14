@@ -13,6 +13,7 @@ from uuid import uuid4
 from PyQt6 import QtCore, QtWidgets
 from sharktopoda_client.dto import Localization
 
+from vars_gridview.lib.annotation.coordinates import PixelBox
 from vars_gridview.lib.config.constants import SHARKTOPODA_APP_NAME
 from vars_gridview.lib.runtime.log import LOGGER
 from vars_gridview.lib.runtime.runnables import Worker
@@ -22,6 +23,19 @@ if TYPE_CHECKING:
     from sharktopoda_client.client import SharktopodaClient
 
     from vars_gridview.ui.mosaic.rect_widget import RectWidget
+
+
+def sharktopoda_pixels(rect) -> PixelBox | None:
+    """A tile's box in the pixels of its source video, whatever media the box
+    is shown on (a framegrab may differ in size); ``None`` without video size."""
+    width = rect.video_data.get("video_width")
+    height = rect.video_data.get("video_height")
+    if not width or not height:
+        LOGGER.warning(
+            f"No video size for {rect.association.uuid}; not sent to Sharktopoda"
+        )
+        return None
+    return rect.association.pixels_for(width, height)
 
 
 class VideoNavigationCoordinator:
@@ -160,14 +174,17 @@ class VideoNavigationCoordinator:
             if rect_q.video_url != rect.video_url:
                 continue
 
+            box = sharktopoda_pixels(rect_q)
+            if box is None:
+                continue
             localization = Localization(
                 uuid=uuid4(),
                 concept=rect_q.association.concept,
                 elapsed_time_millis=int(rect_q.elapsed_time_millis or 0),
-                x=round(rect_q.scale_x * rect_q.association.x),
-                y=round(rect_q.scale_y * rect_q.association.y),
-                width=round(rect_q.scale_x * rect_q.association.width),
-                height=round(rect_q.scale_y * rect_q.association.height),
+                x=round(rect_q.scale_x * box.x),
+                y=round(rect_q.scale_y * box.y),
+                width=round(rect_q.scale_x * box.width),
+                height=round(rect_q.scale_y * box.height),
                 duration_millis=self.SHARKTOPODA_LOCALIZATION_DURATION_MILLIS,
                 color=color_for_concept(rect_q.association.concept).name(),
             )

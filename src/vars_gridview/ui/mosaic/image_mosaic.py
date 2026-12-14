@@ -8,23 +8,21 @@ CRUD operations on bounding-box annotations.
 from __future__ import annotations
 
 from collections.abc import Callable
-from datetime import datetime
 from threading import Event
 from typing import TYPE_CHECKING, Any, cast
 from uuid import UUID
 
-from iso8601 import parse_date
-from pydantic import BaseModel
 from PyQt6 import QtCore, QtGui, QtWidgets
 
 from vars_gridview.controllers.selection_model import SelectionModel
-from vars_gridview.lib.annotation.association import BoundingBoxAssociation
+from vars_gridview.lib.annotation.localization import BoundingBoxLocalization
 from vars_gridview.lib.config.constants import get_settings
 from vars_gridview.lib.config.settings import AppSettings
 from vars_gridview.lib.runtime.log import LOGGER
 from vars_gridview.lib.runtime.runnables import Worker
 from vars_gridview.lib.sorting.sort_methods import SortMethod, SortMethodGroup
-from vars_gridview.services.localization_store import LocalizationStore
+from vars_gridview.services.localization_query import LOCALIZATION, LocalizationRow
+from vars_gridview.services.localization_store import LocalizationStore, MosaicRow
 from vars_gridview.services.mosaic_pipeline import MosaicPipeline
 from vars_gridview.services.roi_loader import RoiLoader, RoiLoadResult
 from vars_gridview.ui.coordinators.mosaic_embedding_coordinator import (
@@ -55,105 +53,8 @@ if TYPE_CHECKING:
     from vars_gridview.lib.m3.clients import AnnosaurusClient, VampireSquidClient
     from vars_gridview.lib.vision.display_adjust import DisplayAdjustment
     from vars_gridview.lib.vision.embedding import Embedding
+    from vars_gridview.services.media_catalog import MediaCatalog
     from vars_gridview.services.roi_service import RoiService
-
-
-class Row(BaseModel):
-    # Keys
-    video_reference_uuid: UUID
-    imaged_moment_uuid: UUID
-    observation_uuid: UUID
-    association_uuid: UUID
-    image_reference_uuid: UUID | None
-
-    # Video sequence
-    video_sequence_name: str | None
-    chief_scientist: str | None
-    camera_platform: str | None
-    dive_number: str | None  # from cached video reference info
-
-    # Video/video reference
-    video_start_timestamp: datetime | None
-    video_container: str | None
-    video_uri: str | None
-    video_width: int | None
-    video_height: int | None
-
-    # Imaged moment
-    index_elapsed_time_millis: int | None
-    index_recorded_timestamp: datetime | None
-    index_timecode: str | None
-
-    # Image reference
-    image_url: str | None
-    image_format: str | None
-
-    # Observation
-    observer: str | None
-    concept: str | None
-    observation_group: str | None
-
-    # Association
-    link_name: str | None
-    to_concept: str | None
-    link_value: str | None
-
-    # Ancillary data
-    depth_meters: float | None
-    latitude: float | None
-    longitude: float | None
-    oxygen_ml_per_l: float | None
-    pressure_dbar: float | None
-    salinity: float | None
-    temperature_celsius: float | None
-    light_transmission: float | None
-
-    @classmethod
-    def parse(cls, headers: list[str], row: list[str]) -> Row:
-        """Parse a row of data into a :class:`Row` instance.
-
-        Args:
-            headers: Column names from the query result.
-            row: Raw string values for one result row.
-
-        Returns:
-            Parsed :class:`Row` object.
-
-        Raises:
-            pydantic.ValidationError: If any field fails validation.
-        """
-        if len(headers) != len(row):
-            raise ValueError(
-                f"Header/row length mismatch: {len(headers)} headers, {len(row)} values"
-            )
-
-        # Normalize null/blank tokens while preserving non-string values.
-        def _normalize_cell(value: object) -> object:
-            if not isinstance(value, str):
-                return value
-            trimmed = value.strip()
-            if trimmed == "":
-                return None
-            if trimmed.lower() == "null":
-                return None
-            return trimmed
-
-        row = list(map(_normalize_cell, row))
-
-        # Create a dictionary of the row data
-        row_dict = dict(zip(headers, row))
-
-        # Parse ISO8601 dates
-        for key in ("index_recorded_timestamp", "video_start_timestamp"):
-            timestamp_raw = row_dict.get(key)
-            if timestamp_raw is None:
-                continue
-            try:
-                row_dict[key] = parse_date(str(timestamp_raw))
-            except Exception as exc:
-                raise ValueError(f"Invalid {key}: {timestamp_raw}") from exc
-
-        return cls(**row_dict)
 
 
 class Cancelled(Exception):
@@ -182,6 +83,8 @@ class ImageMosaic(QtCore.QObject):
     # shown, total, {label: tiles hidden by the confidence range}
     filter_status_changed = QtCore.pyqtSignal(int, int, dict)
     tile_delete_requested = QtCore.pyqtSignal(object)  # RectWidget (right-click)
+    # (RectWidget, "truncated" | "difficult", value), from a tile's menu
+    tile_flag_requested = QtCore.pyqtSignal(object, str, bool)
     tile_verify_and_mark_training_requested = QtCore.pyqtSignal(object)  # RectWidget
 
     def __init__(
@@ -214,6 +117,7 @@ class ImageMosaic(QtCore.QObject):
         self._annosaurus_client = annosaurus_client
         self._vampire_squid_client = vampire_squid_client
         self._roi_service = roi_service
+        self._media_catalog: MediaCatalog | None = None
         self._concept_provider = concept_provider
         self._part_provider = part_provider
 
@@ -235,6 +139,8 @@ class ImageMosaic(QtCore.QObject):
         self.hide_unlabeled = False
         self.hide_training = False
         self.hide_nontraining = False
+        self.hide_truncated = False
+        self.hide_difficult = False
         # Filter bar: show only this label (None = all) / confidence range.
         self.label_filter: str | None = None
         self.min_confidence = 0.0
@@ -359,11 +265,13 @@ class ImageMosaic(QtCore.QObject):
         annosaurus_client: AnnosaurusClient,
         vampire_squid_client: VampireSquidClient,
         roi_service: RoiService,
+        media_catalog: MediaCatalog,
     ) -> None:
         """Attach service/client dependencies required for ROI loading."""
         self._annosaurus_client = annosaurus_client
         self._vampire_squid_client = vampire_squid_client
         self._roi_service = roi_service
+        self._media_catalog = media_catalog
 
     @property
     def image_reference_urls(self) -> dict[UUID | None, str | None]:
@@ -372,7 +280,7 @@ class ImageMosaic(QtCore.QObject):
     @property
     def association_groups(
         self,
-    ) -> dict[tuple[UUID, UUID | None], list[BoundingBoxAssociation]]:
+    ) -> dict[tuple[UUID, UUID | None], list[BoundingBoxLocalization]]:
         return self.store.association_groups
 
     @property
@@ -509,7 +417,7 @@ class ImageMosaic(QtCore.QObject):
         """For each tile group of the current store (one image's boxes), the
         exact rows it is built from: same signature = nothing changed."""
         try:
-            a = query_headers.index("association_uuid")
+            a = query_headers.index(LOCALIZATION)
         except ValueError:
             return {}  # can't tell rows apart: nothing is reused
         by_association: dict[str, list[tuple]] = {}
@@ -535,7 +443,7 @@ class ImageMosaic(QtCore.QObject):
         query_rows: list[list[str]],
         *,
         cancel_event: Event,
-    ) -> list[Row]:
+    ) -> list[MosaicRow]:
         """Parse rows and build localization state off the UI thread."""
         cached_image_reference_urls = dict(self.store.image_reference_urls)
         cached_video_sequences_by_name = dict(self.store.video_sequences_by_name)
@@ -548,7 +456,8 @@ class ImageMosaic(QtCore.QObject):
             worker_factory=lambda cancel_event, progress_callback: (
                 self._mosaic_pipeline.build_localization_state(
                     query_rows=query_rows,
-                    row_parser=lambda row: Row.parse(query_headers, row),
+                    row_parser=lambda row: LocalizationRow.parse(query_headers, row),
+                    media_catalog=self._require_media_catalog(),
                     cached_image_reference_urls=cached_image_reference_urls,
                     cached_video_sequences_by_name=cached_video_sequences_by_name,
                     cancel_event=cancel_event,
@@ -559,15 +468,14 @@ class ImageMosaic(QtCore.QObject):
         )
         rows, store = cast(tuple[list[object], LocalizationStore], payload)
         self.store = store
-        return cast(list[Row], rows)
+        return cast(list[MosaicRow], rows)
 
-    def _map_metadata(self, rows: list[Row]) -> None:
-        """Populate internal lookup tables from *rows*."""
-        self.store.map_metadata(list(rows))
-
-    def _extract_associations(self, rows: list[Row]) -> None:
-        """Extract bounding-box associations from *rows* into association groups."""
-        self.store.extract_associations(list(rows))
+    def _require_media_catalog(self) -> MediaCatalog:
+        if self._media_catalog is None:
+            raise RuntimeError(
+                "ImageMosaic is missing the media catalog; call configure_services() after login"
+            )
+        return self._media_catalog
 
     def _fetch_video_sequence_data(self, *, cancel_event: Event) -> None:
         if self._vampire_squid_client is None:
@@ -590,7 +498,7 @@ class ImageMosaic(QtCore.QObject):
             ),
         )
 
-    def _map_proxy_data(self, rows: list[Row], *, cancel_event: Event) -> None:
+    def _map_proxy_data(self, rows: list[MosaicRow], *, cancel_event: Event) -> None:
         """Derive proxy video data for each imaged moment in *rows* off-thread."""
         self._begin_build_stage("proxy_mapping", maximum=max(0, len(rows)))
         payload = self._run_cancellable_stage(
@@ -703,6 +611,7 @@ class ImageMosaic(QtCore.QObject):
                 )
                 rw.set_display_context(self._display_context)
                 rw.deleteRequested.connect(self.tile_delete_requested)
+                rw.flagRequested.connect(self.tile_flag_requested)
                 rw.roiRefreshed.connect(self._on_tile_image_refreshed)
                 rw.verifyAndMarkTrainingRequested.connect(
                     self.tile_verify_and_mark_training_requested
@@ -893,15 +802,17 @@ class ImageMosaic(QtCore.QObject):
         for rect_widget in self._rect_widgets:
             if rect_widget.has_cached_embedding:
                 continue
-            association = rect_widget.association
-            boxes[rect_widget.association_uuid] = tuple(association.box)
+            # The box in pixels of the tile's media, as the database stores
+            # it; the point id is the localization UUID.
+            pixels = rect_widget.association.pixels_for(*rect_widget.tile_frame)
+            boxes[rect_widget.association_uuid] = rect_widget.crop_box
             queries.append(
                 BoxQuery(
                     rect_widget.association_uuid,
-                    association.x,
-                    association.y,
-                    association.width,
-                    association.height,
+                    pixels.x,
+                    pixels.y,
+                    pixels.width,
+                    pixels.height,
                 )
             )
         if not queries:
@@ -1091,6 +1002,8 @@ class ImageMosaic(QtCore.QObject):
                 hide_unlabeled=self.hide_unlabeled,
                 hide_training=self.hide_training,
                 hide_nontraining=self.hide_nontraining,
+                hide_truncated=self.hide_truncated,
+                hide_difficult=self.hide_difficult,
                 label=self.label_filter,
                 min_confidence=self.min_confidence,
                 max_confidence=self.max_confidence,
@@ -1196,6 +1109,22 @@ class ImageMosaic(QtCore.QObject):
                 rect_widget.request_roi_refresh()
                 found = True
         return found
+
+    def apply_server_changes(self, reloaded: list, gone: list) -> None:
+        """Redraw tiles of *reloaded* localizations (they hold the server's
+        copy now) and remove tiles of *gone* ones."""
+        for loc in reloaded:
+            self.refresh_tiles_for_association(loc)
+        for rect_widget in self._rect_widgets:
+            if any(rect_widget.association is loc for loc in reloaded):
+                rect_widget.update()
+        self.remove_rect_widgets(
+            [
+                rw
+                for rw in self._rect_widgets
+                if any(rw.association is loc for loc in gone)
+            ]
+        )
 
     @QtCore.pyqtSlot(int)
     def _on_scrolled(self, _value: int) -> None:

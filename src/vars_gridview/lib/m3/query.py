@@ -2,7 +2,7 @@
 
 This module defines the :class:`QueryConstraint` and :class:`QueryRequest`
 Pydantic dataclasses that are serialised to JSON and sent to the Annosaurus
-``/query/run`` and related endpoints.  It also provides :func:`merge_constraints`
+``/localizations/query/*`` endpoints.  It also provides :func:`merge_constraints`
 for collapsing duplicate column constraints before dispatch, and
 :func:`split_where` / :func:`page_slices` for running a query whose ``in``
 list is too long for one database statement.

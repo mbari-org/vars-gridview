@@ -8,7 +8,8 @@ import numpy as np
 import pyqtgraph as pg
 from PyQt6 import QtCore, QtGui, QtWidgets
 
-from vars_gridview.lib.annotation.association import BoundingBoxAssociation
+from vars_gridview.lib.annotation.coordinates import CoordinateError
+from vars_gridview.lib.annotation.localization import BoundingBoxLocalization
 from vars_gridview.lib.runtime.log import LOGGER
 
 if TYPE_CHECKING:
@@ -32,7 +33,7 @@ class BoundingBox(pg.RectROI):
         pos (tuple): The position of the bounding box.
         size (tuple): The size of the bounding box.
         rect (RectWidget): The ROI widget tied to this bounding box.
-        association (BoundingBoxAssociation): The bounding box association tied to this bounding box.
+        association (BoundingBoxLocalization): The bounding box association tied to this bounding box.
         image_mosaic (ImageMosaic): The image mosaic widget.
         color (tuple): The color of the bounding box. Default is red.
         label (str): The label of the bounding box. Default is "ROI".
@@ -44,7 +45,7 @@ class BoundingBox(pg.RectROI):
         pos: tuple[float, float],
         size: tuple[float, float],
         rect_widget: RectWidget,
-        association: BoundingBoxAssociation,
+        association: BoundingBoxLocalization,
         image_mosaic: ImageMosaic,
         max_bounds: QtCore.QRectF | None = None,
         change_concept_callback=None,
@@ -64,7 +65,7 @@ class BoundingBox(pg.RectROI):
             size: ``(width, height)`` of the box, in image pixel space.
             rect_widget: The :class:`~vars_gridview.ui.mosaic.rect_widget.RectWidget`
                 backing this box in the mosaic.
-            association: Underlying :class:`~vars_gridview.lib.annotation.association.BoundingBoxAssociation`.
+            association: Underlying :class:`~vars_gridview.lib.annotation.localization.BoundingBoxLocalization`.
             image_mosaic: The controlling :class:`~vars_gridview.ui.mosaic.image_mosaic.ImageMosaic`.
             max_bounds: Optional rectangle (image bounds) the box may not be
                 dragged or resized outside of.
@@ -303,7 +304,11 @@ class BoundingBox(pg.RectROI):
         Update the bounding box association's coordinates with the current bounding box coordinates.
         """
         x, y, w, h = self.get_box()
-        self.association.update_data(x=x, y=y, width=w, height=h)
+        try:
+            self.association.set_pixel_box(x, y, w, h)
+        except CoordinateError as exc:  # dragged wholly off the frame
+            LOGGER.warning(f"Box {self.association.uuid} not moved: {exc}")
+            return
         if self.other:
             return  # no tile shows it
         # The box dragged may belong to another tile of this frame than the
@@ -316,7 +321,7 @@ class BoundingBox(pg.RectROI):
         """
         Update the label of the bounding box.
         """
-        self.label = self.association.text_label
+        self.label = self.association.flagged_label
         self.draw_name()
 
     def remove(self) -> None:
@@ -347,7 +352,8 @@ class BoundingBox(pg.RectROI):
         if h < 0:
             y = y + h
 
-        return [round(x), round(y), round(np.abs(w)), round(np.abs(h))]
+        # Exact: the model quantizes, so an edge not dragged keeps its place.
+        return [float(x), float(y), float(np.abs(w)), float(np.abs(h))]
 
     @QtCore.pyqtSlot()
     def draw_name(self) -> None:

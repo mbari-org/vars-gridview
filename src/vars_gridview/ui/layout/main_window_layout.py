@@ -198,6 +198,20 @@ class MainWindowLayout:
         self.trainingCheckboxesLayout.addWidget(self.hideNontraining)
         self.horizontalLayout.addLayout(self.trainingCheckboxesLayout)
 
+        self.flagCheckboxesLayout = QtWidgets.QVBoxLayout()
+        self.flagCheckboxesLayout.setObjectName("flagCheckboxesLayout")
+        self.hideTruncated = QtWidgets.QCheckBox(self.centralwidget)
+        self.hideTruncated.setObjectName("hideTruncated")
+        self.hideTruncated.setFont(controls_font)
+        self.hideTruncated.setText("Hide Truncated")
+        self.flagCheckboxesLayout.addWidget(self.hideTruncated)
+        self.hideDifficult = QtWidgets.QCheckBox(self.centralwidget)
+        self.hideDifficult.setObjectName("hideDifficult")
+        self.hideDifficult.setFont(controls_font)
+        self.hideDifficult.setText("Hide Difficult")
+        self.flagCheckboxesLayout.addWidget(self.hideDifficult)
+        self.horizontalLayout.addLayout(self.flagCheckboxesLayout)
+
         self.sortButton = QtWidgets.QPushButton(self.centralwidget)
         self.sortButton.setObjectName("sortButton")
         self.sortButton.setFont(controls_font)
@@ -213,6 +227,19 @@ class MainWindowLayout:
         self.openVideo.setText("OPEN VIDEO")
         self.openVideo.setShortcut("Ctrl+V")
         self.horizontalLayout.addWidget(self.openVideo)
+
+        self.videoFrameToggle = QtWidgets.QPushButton(self.centralwidget)
+        self.videoFrameToggle.setObjectName("videoFrameToggle")
+        self.videoFrameToggle.setFont(controls_font)
+        self.videoFrameToggle.setCheckable(True)
+        self.videoFrameToggle.setEnabled(False)
+        self.videoFrameToggle.setToolTip(
+            "Show the video frame instead of the framegrab in the image view; "
+            "a framegrab may show a different instant (Ctrl+F)"
+        )
+        self.videoFrameToggle.setText("VIDEO FRAME")
+        self.videoFrameToggle.setShortcut("Ctrl+F")
+        self.horizontalLayout.addWidget(self.videoFrameToggle)
 
         self.verificationButtonsLayout = QtWidgets.QVBoxLayout()
         self.verificationButtonsLayout.setObjectName("verificationButtonsLayout")

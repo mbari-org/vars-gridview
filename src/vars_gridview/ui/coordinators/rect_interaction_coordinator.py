@@ -213,7 +213,7 @@ class RectInteractionCoordinator(QtCore.QObject):
 
     def _populate_detail_metadata(self, rect: RectWidget) -> None:
         """Refresh detail info panels for the selected localization."""
-        self._bounding_box_info_tree.set_data(rect.association.data)
+        self._bounding_box_info_tree.set_data(rect.association.info())
 
         ancillary_data = rect.ancillary_data.copy()
         annotation_datetime = rect.annotation_datetime()
@@ -225,12 +225,9 @@ class RectInteractionCoordinator(QtCore.QObject):
         ancillary_data["observation_group"] = rect.association.observation.group
         ancillary_data["imaged_moment_uuid"] = rect.imaged_moment_uuid
         ancillary_data["observation_uuid"] = rect.observation_uuid
-        ancillary_data["association_uuid"] = rect.association_uuid
-
-        if rect.association.image_reference_uuid:
-            ancillary_data["image_reference_uuid"] = (
-                rect.association.image_reference_uuid
-            )
+        ancillary_data["localization_uuid"] = rect.association_uuid
+        ancillary_data["media"] = "framegrab" if rect.is_image else "video frame"
+        ancillary_data["media_url"] = rect.source_url
 
         self._image_info_tree.set_data(ancillary_data)
 

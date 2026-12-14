@@ -27,7 +27,7 @@ from vars_gridview.lib.m3.clients import AnnosaurusClient, VampireSquidClient
 from vars_gridview.lib.runtime.log import LOGGER
 
 if TYPE_CHECKING:
-    from vars_gridview.lib.annotation.association import BoundingBoxAssociation
+    from vars_gridview.lib.annotation.localization import BoundingBoxLocalization
 
 
 @dataclass
@@ -44,7 +44,7 @@ class RoiLoadResult:
 class RoiWidgetSpec:
     """Plain data required to construct one mosaic `RectWidget`."""
 
-    associations: list[BoundingBoxAssociation]
+    associations: list[BoundingBoxLocalization]
     source_url: str
     is_image: bool
     ancillary_data: dict

@@ -50,7 +50,7 @@ class BoxHandler:
             all_labels: Optional list of known concept labels used for
                 drop-downs inside individual boxes.
             push_changes_callback: Optional callable accepting a
-                ``BoundingBoxAssociation`` used to persist dirty box changes.
+                ``BoundingBoxLocalization`` used to persist dirty box changes.
             change_concept_callback: Optional callable invoked as
                 ``(rect_widget, current_concept) -> concept|None``.
             change_part_callback: Optional callable invoked as
@@ -129,12 +129,12 @@ class BoxHandler:
                 avg = int(sum(color) / len(color))
                 color = (avg, avg, avg)  # Grayscale equivalent of original color
 
-            # Grab the bounds (already in top-left-origin, y-down image pixel space)
-            xmin, ymin, xmax, ymax = association.box
+            # Exact bounds (top-left origin, y-down image pixels)
+            xmin, ymin, xmax, ymax = association.pixel_corners
             if xmax - xmin <= 0 or ymax - ymin <= 0:  # Bad box bounds check
                 LOGGER.warning("Bad box bounds, not adding to the view")
             else:
-                label = association.text_label
+                label = association.flagged_label
 
                 # Create the bounding box
                 bb = BoundingBox(
@@ -183,7 +183,7 @@ class BoxHandler:
         for association in associations:
             if str(association.uuid) in shown:
                 continue
-            xmin, ymin, xmax, ymax = association.box
+            xmin, ymin, xmax, ymax = association.pixel_corners
             if xmax - xmin <= 0 or ymax - ymin <= 0:
                 continue
             bb = BoundingBox(
@@ -194,7 +194,7 @@ class BoxHandler:
                 association,
                 self.image_mosaic,
                 max_bounds=max_bounds,
-                label=association.text_label,
+                label=association.flagged_label,
                 other=True,
                 change_other_concept_callback=self._change_other_concept_callback,
                 activated_callback=self._on_other_box_activated,
@@ -306,6 +306,27 @@ class BoxHandler:
         pt = self.view_box.mapSceneToView(pos)
         pt = self.view_box.mapFromViewToItem(self.roi_detail, pt)
         return pt
+
+    def sync_from_models(self, reloaded: list, gone: list) -> None:
+        """Show the server's copy of *reloaded* boxes and drop *gone* ones,
+        so a later drag can't save the refused geometry again (R5.1)."""
+        changed = {id(loc) for loc in reloaded}
+        removed = {id(loc) for loc in gone}
+        kept: list[BoundingBox] = []
+        for box in self.boxes:
+            loc = box.association
+            if id(loc) in removed:
+                box.remove()
+                continue
+            if id(loc) in changed:
+                x0, y0, x1, y1 = loc.pixel_corners
+                # finish=False: no sigRegionChangeFinished, so no write back.
+                box.setPos([x0, y0], update=False, finish=False)
+                box.setSize([x1 - x0, y1 - y0], update=True, finish=False)
+                box.dirty = False
+                box.update_label()
+            kept.append(box)
+        self.boxes = kept
 
     def clear(self) -> None:
         """

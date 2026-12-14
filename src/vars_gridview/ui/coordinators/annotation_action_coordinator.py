@@ -432,6 +432,28 @@ class AnnotationActionCoordinator:
         )
         return part
 
+    def set_flag_from_tile(
+        self, rect_widget: RectWidget, flag: str, value: bool
+    ) -> None:
+        """A tile's right-click Truncated / Difficult: on the whole selection
+        if that tile is part of it, otherwise just that tile."""
+        controller = self._controller()
+        if controller is None or not self._ensure_annotation_ready() or self._busy():
+            return
+        selected = self._image_mosaic.get_selected()
+        if rect_widget in selected:
+            targets = list(selected)
+        else:
+            self._image_mosaic.select(rect_widget)
+            targets = [rect_widget]
+        associations = [rw.association for rw in targets]
+        setter = {
+            "truncated": controller.set_truncated_selected,
+            "difficult": controller.set_difficult_selected,
+        }[flag]
+        self._pending_action = flag
+        setter(associations, value, self._settings.username.value)
+
     def delete_from_tile(self, rect_widget: RectWidget) -> None:
         """A tile's right-click "Delete...": the whole selection if that tile
         is part of it (as in a file browser), otherwise just that tile."""

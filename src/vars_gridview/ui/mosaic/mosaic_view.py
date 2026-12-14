@@ -33,6 +33,8 @@ class MosaicVisibilityFilters:
     hide_unlabeled: bool = False
     hide_training: bool = False
     hide_nontraining: bool = False
+    hide_truncated: bool = False
+    hide_difficult: bool = False
     label: str | None = None
     min_confidence: float = 0.0
     max_confidence: float = 1.0
@@ -43,28 +45,17 @@ class MosaicVisibilityFilters:
 
 
 def association_confidence(association: object) -> float | None:
-    """The association's ``confidence`` on a 0-1 scale, or None if absent/invalid.
-
-    VARS has both scales: ML uploads such as the Piscivore detector store a
-    percentage (``"confidence": 71.0``), others a fraction (0.71). A value
-    above 1 can only be a percentage, so it is divided by 100. (Exactly 1 is
-    read as 1.0; a 1% box is far below any detector's cut-off.)
-    """
-    data = getattr(association, "data", None)
-    if not isinstance(data, dict):
-        return None
-    value = data.get("confidence")
+    """The localization's ``confidence`` (0 to 1), or None if absent or invalid."""
+    value = getattr(association, "confidence", None)
     if value is None or isinstance(value, bool):
         return None
     try:
         number = float(value)
     except (TypeError, ValueError):
         return None
-    if math.isnan(number) or number < 0:
+    if math.isnan(number) or not 0.0 <= number <= 1.0:
         return None
-    if number > 1.0:
-        number /= 100.0
-    return min(number, 1.0)
+    return number
 
 
 @dataclass
@@ -246,6 +237,10 @@ class MosaicView:
             if filters.hide_nontraining and not getattr(
                 association, "is_training", False
             ):
+                continue
+            if filters.hide_truncated and getattr(association, "truncated", False):
+                continue
+            if filters.hide_difficult and getattr(association, "difficult", False):
                 continue
             label = getattr(association, "text_label", None)
             if filters.label is not None and label != filters.label:

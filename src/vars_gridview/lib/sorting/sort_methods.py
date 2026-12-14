@@ -6,9 +6,8 @@ base :meth:`SortMethod.sort` in-place-sorts a list using that key.
 
 :class:`SortMethodGroup` composes multiple methods into a stable multi-key sort.
 
-The :func:`association_data_sort` decorator factory creates sort classes that
-look up a value from a
-:attr:`~vars_gridview.lib.annotation.association.BoundingBoxAssociation.data` dict.
+Size sorts use the box's pixels on the media it is shown on, so aspect ratio
+is not distorted by normalization.
 """
 
 from __future__ import annotations
@@ -17,7 +16,7 @@ import math
 from abc import ABC, abstractmethod
 from collections.abc import Callable
 from datetime import UTC, datetime
-from typing import Any, TypeVar
+from typing import Any
 
 import cv2
 import numpy as np
@@ -141,10 +140,10 @@ class RecordedTimestampSort(SortMethod):
         return rect.annotation_datetime() or datetime.min.replace(tzinfo=UTC)
 
 
-class AssociationUUIDSort(SortMethod):
+class LocalizationUUIDSort(SortMethod):
     """Sort by the bounding-box association UUID."""
 
-    NAME = "Association UUID"
+    NAME = "Localization UUID"
 
     @staticmethod
     def key(rect: RectWidget) -> str:
@@ -161,14 +160,14 @@ class ObservationUUIDSort(SortMethod):
         return rect.observation_uuid or ""
 
 
-class ImageReferenceUUIDSort(SortMethod):
-    """Sort by the image reference UUID."""
+class MediaSort(SortMethod):
+    """Framegrab tiles before video-frame tiles, then by source."""
 
-    NAME = "Image reference UUID"
+    NAME = "Media (framegrab, video)"
 
     @staticmethod
-    def key(rect: RectWidget) -> str:
-        return rect.association.image_reference_uuid or ""
+    def key(rect: RectWidget) -> tuple[int, str]:
+        return (0 if rect.is_image else 1, rect.source_url or "")
 
 
 class LabelSort(SortMethod):
@@ -354,59 +353,29 @@ class FrequencyDomainSort(SortMethod):
         return float(magnitude.var())
 
 
-_SortMethodT = TypeVar("_SortMethodT", bound=type[SortMethod])
-
-
-def association_data_sort(
-    data_key: str, default: Any
-) -> Callable[[_SortMethodT], _SortMethodT]:
-    """Decorator factory for sort classes that read a value from association data.
-
-    The decorated class's ``NAME`` is preserved; its ``key`` is replaced by a
-    function that does ``rect.association.data.get(data_key, default)``.
-
-    Args:
-        data_key: Key to look up in
-            :attr:`~vars_gridview.lib.annotation.association.BoundingBoxAssociation.data`.
-        default: Fallback value used when *data_key* is absent.
-
-    Returns:
-        A class decorator that replaces the ``key`` static method.
-    """
-
-    def decorator(cls: _SortMethodT) -> _SortMethodT:
-        class _AssocDataSort(SortMethod):
-            NAME = cls.NAME  # type: ignore[assignment]
-
-            @staticmethod
-            def key(rect: RectWidget) -> Any:
-                return rect.association.data.get(data_key, default)
-
-        _AssocDataSort.__name__ = cls.__name__
-        _AssocDataSort.__qualname__ = cls.__qualname__
-        return _AssocDataSort  # type: ignore[return-value]
-
-    return decorator
-
-
-@association_data_sort("verifier", "")
-class VerifierSort(SortMethod):  # type: ignore[misc]
-    """Sort by the verifier field in the association data."""
+class VerifierSort(SortMethod):
+    """Sort by verifier (unverified first)."""
 
     NAME = "Verifier"
 
+    @staticmethod
+    def key(rect: RectWidget) -> str:
+        return rect.association.verifier or ""
 
-@association_data_sort("confidence", 0.0)
-class ConfidenceSort(SortMethod):  # type: ignore[misc]
-    """Sort by the confidence score in the association data."""
+
+class ConfidenceSort(SortMethod):
+    """Sort by confidence, 0 to 1 (boxes without one last)."""
 
     NAME = "Confidence"
+
+    @staticmethod
+    def key(rect: RectWidget) -> float | None:
+        return rect.association.confidence
 
 
 __all__ = [
     "AreaSort",
     "AspectRatioSort",
-    "AssociationUUIDSort",
     "CannySort",
     "ConfidenceSort",
     "DepthSort",
@@ -415,12 +384,13 @@ __all__ = [
     "HueMeanCenterRegion",
     "HueMeanSort",
     "HueVarianceSort",
-    "ImageReferenceUUIDSort",
     "IntensityMeanSort",
     "IntensityVarianceSort",
     "LabelSort",
     "LaplacianOfGaussianSort",
     "LaplacianVarianceSort",
+    "LocalizationUUIDSort",
+    "MediaSort",
     "NoopSort",
     "ObservationUUIDSort",
     "RecordedTimestampSort",
@@ -429,5 +399,4 @@ __all__ = [
     "SortMethodGroup",
     "VerifierSort",
     "WidthSort",
-    "association_data_sort",
 ]

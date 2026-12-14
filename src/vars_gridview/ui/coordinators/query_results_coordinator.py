@@ -11,6 +11,7 @@ from vars_gridview.lib.annotation.box_handler import BoxHandler
 from vars_gridview.lib.config.settings import AppSettings
 from vars_gridview.lib.runtime.log import LOGGER
 from vars_gridview.lib.sorting.sort_methods import RecordedTimestampSort
+from vars_gridview.services.localization_query import LOCALIZATION
 from vars_gridview.ui.mosaic.image_mosaic import ImageMosaic
 from vars_gridview.ui.mosaic.rect_widget import RectWidget
 
@@ -78,10 +79,10 @@ class QueryResultsCoordinator:
 
         sort_dialog = self._sort_dialog_getter()
         sort_dialog.clear()
-        if keep_row_order and "association_uuid" in query_headers:
+        if keep_row_order and LOCALIZATION in query_headers:
             # A ranked page (Find similar across all pages): rows come in
             # rank order; keep it instead of sorting by time.
-            a = query_headers.index("association_uuid")
+            a = query_headers.index(LOCALIZATION)
             rank: dict[str, int] = {}
             for row in query_rows:
                 if len(row) > a:

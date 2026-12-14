@@ -58,17 +58,15 @@ def test_sorts_tolerate_missing_and_mixed_keys():
 
     def rect(confidence, roi=None):
         r = Mock()
-        r.association.data = (
-            {} if confidence == "absent" else {"confidence": confidence}
-        )
+        r.association.confidence = confidence
         r.roi = roi
         r.name = repr(confidence)
         return r
 
-    rects = [rect(None), rect(0.9), rect("absent"), rect("0.5"), rect(0.1)]
+    rects = [rect(None), rect(0.9), rect(0.5), rect(None), rect(0.1)]
     ConfidenceSort.sort(rects)
-    # Numbers first (absent counts as the 0.0 default), then text, then null.
-    assert [r.name for r in rects] == ["'absent'", "0.1", "0.9", "'0.5'", "None"]
+    # Boxes without a confidence (human-drawn) go last.
+    assert [r.name for r in rects] == ["0.1", "0.5", "0.9", "None", "None"]
 
     rects = [rect(0.2), rect(0.1)]
     NoopSort.sort(rects)
@@ -77,3 +75,31 @@ def test_sorts_tolerate_missing_and_mixed_keys():
     rects = [rect(0.2), rect(0.1)]  # roi None: the pixel key fails -> missing
     SortMethodGroup(IntensityMeanSort, ConfidenceSort).sort(rects)
     assert [r.name for r in rects] == ["0.1", "0.2"]
+
+
+def test_typed_sorts_read_the_localization():
+    from fake_media import make_localization
+
+    from vars_gridview.lib.sorting.sort_methods import (
+        AspectRatioSort,
+        MediaSort,
+        VerifierSort,
+    )
+
+    def rect(**kw):
+        r = Mock()
+        r.association = make_localization(0, 0, 200, 100, frame=(1000, 500), **kw)
+        return r
+
+    assert (
+        VerifierSort.key(rect()) == "" and VerifierSort.key(rect(verifier="kb")) == "kb"
+    )
+    # Pixels on the media shown: 200x100, not the normalized 0.2x0.2.
+    assert AspectRatioSort.key(rect()) == 2.0
+    grab, video = (
+        Mock(is_image=True, source_url="b"),
+        Mock(is_image=False, source_url="a"),
+    )
+    tiles = [video, grab]
+    MediaSort.sort(tiles)
+    assert tiles == [grab, video]
