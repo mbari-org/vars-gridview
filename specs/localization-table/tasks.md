@@ -8,7 +8,7 @@ repo check passing (`uv run ruff check . && uv run pytest -q -x`) and one conven
 The app may not run against VARS between tasks 6 and 15; each commit still passes the check.
 
 ## Foundation (Qt-free)
-- [ ] 1. `lib/annotation/coordinates.py`: `NormalizedBox`, `PixelBox`, `from_pixels` (edge snap,
+- [x] 1. `lib/annotation/coordinates.py`: `NormalizedBox`, `PixelBox`, `from_pixels` (edge snap,
   clamp, validate), `to_pixels`, `crop_region` (floor/ceil edges, 1e-6 integer snap, clamp, 1 px
   minimum). Cases from the companion doc (15/22, 13/23, 31/39, flush edges, 10x10 corner box).
   (R2.4, R2.5). Proof: `uv run pytest tests/test_coordinates.py -q`
