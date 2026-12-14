@@ -46,7 +46,7 @@ The app may not run against VARS between tasks 5 and 15; each commit still passe
   `uv run pytest tests/test_query_controller.py tests/test_query_filters.py tests/test_localization_query.py -q`
 
 ## Writing
-- [ ] 8. [P] `AnnotationService`: `SaveOutcome`; observation PUT for concept; localization PUT
+- [x] 8. [P] `AnnotationService`: `SaveOutcome`; observation PUT for concept; localization PUT
   with full record and token; 200 applies the response, 409 applies `current`, 404 marks gone;
   `delete_localization`; `observation_dependents`. Needs 2, 3. (R3.1-R3.4, R3.9, R5.1, R5.3, R6.1).
   Proof: `uv run pytest tests/test_annotation_service.py -q`

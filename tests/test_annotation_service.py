@@ -1,183 +1,218 @@
+"""AnnotationService writes localizations whole, with a token, and reports outcomes."""
+
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from uuid import UUID
 
-from vars_gridview.services.annotation_service import AnnotationService
+import pytest
+import requests
+
+from vars_gridview.lib.annotation.localization import (
+    BoundingBoxLocalization,
+    FrameSize,
+    LocalizationRecord,
+)
+from vars_gridview.lib.annotation.observation import Observation
+from vars_gridview.services.annotation_service import AnnotationService, SaveOutcome
+
+OBS = UUID(int=1)
+LOC = UUID(int=2)
+TOKEN = datetime(2026, 10, 29, 20, 15, 42, 318000, tzinfo=timezone.utc)
+NOW = datetime(2026, 12, 14, 12, 0, tzinfo=timezone.utc)
 
 
-class _FakeResponse:
-    def raise_for_status(self) -> None:
-        return None
+class _Response:
+    def __init__(self, status: int = 200, body=None) -> None:
+        self.status_code = status
+        self._body = body
 
     def json(self):
-        return {}
+        return self._body
+
+    def raise_for_status(self) -> None:
+        if self.status_code >= 400:
+            raise requests.HTTPError(f"{self.status_code}")
 
 
-class _FakeAnnosaurusClient:
-    def __init__(self) -> None:
-        self.updated_observations = []
-        self.updated_associations = []
+class _Client:
+    """Records calls; answers from queued responses (default 200 echo)."""
 
-    def update_observation(self, observation_uuid: str, data: dict):
-        self.updated_observations.append((observation_uuid, data))
-        return _FakeResponse()
+    def __init__(self, **responses) -> None:
+        self.calls: list[tuple] = []
+        self.responses = responses
 
-    def update_association(self, association_uuid: str, data: dict):
-        self.updated_associations.append((association_uuid, data))
-        return _FakeResponse()
+    def _answer(self, name, default):
+        queued = self.responses.get(name)
+        return queued.pop(0) if queued else default
 
-    def delete_association(self, _association_uuid: str):
-        return _FakeResponse()
+    def update_observation(self, uuid, data):
+        self.calls.append(("update_observation", uuid, data))
+        return self._answer("update_observation", _Response(200, {}))
 
-    def delete_observation(self, _observation_uuid: str):
-        return _FakeResponse()
+    def put_localization(self, obs, kind, payload):
+        self.calls.append(("put_localization", obs, kind, payload))
+        stored = {**payload, "uuid": str(LOC), "observation_uuid": obs}
+        stored["last_updated_time"] = "2026-12-14T12:00:01.500Z"
+        stored.pop("last_updated_timestamp", None)
+        return self._answer("put_localization", _Response(200, stored))
 
-    def get_observation(self, _observation_uuid: str):
-        class _ObsResponse(_FakeResponse):
-            def json(self_inner):
-                return {
-                    "associations": [
-                        {
-                            "uuid": "11111111-1111-1111-1111-111111111111",
-                            "link_name": "bounding box",
-                        },
-                        {
-                            "uuid": "22222222-2222-2222-2222-222222222222",
-                            "link_name": "comment",
-                        },
-                    ]
-                }
+    def delete_localization(self, obs, kind):
+        self.calls.append(("delete_localization", obs, kind))
+        return self._answer("delete_localization", _Response(204))
 
-        return _ObsResponse()
+    def get_observation(self, uuid):
+        self.calls.append(("get_observation", uuid))
+        return self._answer("get_observation", _Response(200, {}))
+
+    def delete_observation(self, uuid):
+        self.calls.append(("delete_observation", uuid))
+        return _Response(204)
 
 
-class _FakeObservation:
-    def __init__(self, uuid: str) -> None:
-        self.uuid = UUID(uuid)
-
-
-class _FakeAssociation:
-    def __init__(self) -> None:
-        self.uuid = UUID("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")
-        self.observation = _FakeObservation("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb")
-        self.concept = "animal"
-        self.part = "self"
-        self.data = {"x": 1, "y": 2, "width": 3, "height": 4}
-        self.deleted = False
-        self._dirty_concept = False
-        self._dirty_part = False
-        self._dirty_box = False
-
-
-def test_push_changes_updates_only_dirty_fields() -> None:
-    client = _FakeAnnosaurusClient()
-    service = AnnotationService(client, default_observer="default")
-    assoc = _FakeAssociation()
-    assoc._dirty_concept = True
-    assoc._dirty_part = True
-    assoc._dirty_box = True
-
-    service.push_changes(assoc)
-
-    assert client.updated_observations == [
-        (
-            "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
-            {"concept": "animal", "observer": "default"},
-        )
-    ]
-    assert len(client.updated_associations) == 2
-    assert assoc._dirty_concept is False
-    assert assoc._dirty_part is False
-    assert assoc._dirty_box is False
-
-
-def test_push_changes_skips_deleted_association() -> None:
-    client = _FakeAnnosaurusClient()
-    service = AnnotationService(client, default_observer="default")
-    assoc = _FakeAssociation()
-    assoc.deleted = True
-    assoc._dirty_box = True
-
-    service.push_changes(assoc)
-
-    assert client.updated_observations == []
-    assert client.updated_associations == []
-
-
-def test_get_observation_bounding_box_association_uuids_filters_by_link_name() -> None:
-    client = _FakeAnnosaurusClient()
-    service = AnnotationService(client, default_observer="default")
-
-    uuids = service.get_observation_bounding_box_association_uuids(
-        UUID("cccccccc-cccc-cccc-cccc-cccccccccccc")
+def _loc(**fields) -> BoundingBoxLocalization:
+    record = LocalizationRecord(
+        uuid=LOC,
+        observation_uuid=OBS,
+        x=0.1,
+        y=0.2,
+        width=0.3,
+        height=0.4,
+        generator="yolo",
+        confidence=0.9,
+        last_updated_time=TOKEN,
+        **fields,
+    )
+    observation = Observation(
+        uuid=OBS,
+        concept="Pyrosoma",
+        observer="kb",
+        group="",
+        imaged_moment_uuid=UUID(int=3),
+    )
+    return BoundingBoxLocalization(
+        record, observation, FrameSize(1000, 1000), clock=lambda: NOW
     )
 
-    assert uuids == {UUID("11111111-1111-1111-1111-111111111111")}
+
+def _service(client) -> AnnotationService:
+    return AnnotationService(client, default_observer="annotator")
 
 
-def test_push_changes_uses_observer_override() -> None:
-    client = _FakeAnnosaurusClient()
-    service = AnnotationService(client, default_observer="default")
-    assoc = _FakeAssociation()
-    assoc._dirty_concept = True
-
-    service.push_changes(assoc, observer="override-user")
-
-    assert client.updated_observations == [
-        (
-            "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
-            {"concept": "animal", "observer": "override-user"},
-        )
-    ]
+def test_nothing_dirty_is_unchanged():
+    client = _Client()
+    assert _service(client).push_changes(_loc()) is SaveOutcome.UNCHANGED
+    assert client.calls == []
 
 
-def test_push_changes_box_only_updates_link_value() -> None:
-    client = _FakeAnnosaurusClient()
-    service = AnnotationService(client, default_observer="default")
-    assoc = _FakeAssociation()
-    assoc._dirty_box = True
-
-    service.push_changes(assoc)
-
-    assert client.updated_observations == []
-    assert len(client.updated_associations) == 1
-    association_uuid, payload = client.updated_associations[0]
-    assert association_uuid == "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
-    assert "link_value" in payload
-
-
-def test_push_changes_keeps_flags_dirty_when_a_write_fails() -> None:
-    """A failed PUT must leave the association dirty so the next save retries
-    it; clearing the flags first made the edit silently disappear."""
-    import pytest
-    import requests
-
-    class _FailingBoxClient(_FakeAnnosaurusClient):
-        def update_association(self, association_uuid: str, data: dict):
-            if "link_value" in data:
-                raise requests.HTTPError("500 Server Error")
-            return super().update_association(association_uuid, data)
-
-    service = AnnotationService(_FailingBoxClient(), default_observer="default")
-    assoc = _FakeAssociation()
-    assoc._dirty_concept = True
-    assoc._dirty_box = True
-
-    with pytest.raises(requests.HTTPError):
-        service.push_changes(assoc)
-
-    assert assoc._dirty_concept is False  # that write succeeded
-    assert assoc._dirty_box is True  # this one didn't: retried next save
+def test_put_full_record_with_token():
+    client = _Client()
+    loc = _loc()
+    loc.set_truncated(True)
+    assert _service(client).push_changes(loc) is SaveOutcome.SAVED
+    ((name, obs, kind, payload),) = client.calls
+    assert (name, obs, kind) == ("put_localization", str(OBS), "bounding_box")
+    # The whole record goes, so the server clears nothing we keep.
+    assert payload["generator"] == "yolo" and payload["confidence"] == 0.9
+    assert payload["truncated"] is True and payload["x"] == 0.1
+    assert payload["last_updated_timestamp"] == "2026-10-29T20:15:42.318Z"
+    assert "uuid" not in payload and "observation_uuid" not in payload
 
 
-def test_get_observation_association_uuids_counts_every_link() -> None:
-    service = AnnotationService(_FakeAnnosaurusClient(), default_observer="default")
-
-    uuids = service.get_observation_association_uuids(
-        UUID("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb")
+def test_response_replaces_record_and_clears_dirty():
+    loc = _loc()
+    loc.set_difficult(True)
+    _service(_Client()).push_changes(loc)
+    assert not loc.dirty
+    assert loc.record.last_updated_time == datetime(
+        2026, 12, 14, 12, 0, 1, 500000, tzinfo=timezone.utc
     )
 
-    assert uuids == {
-        UUID("11111111-1111-1111-1111-111111111111"),
-        UUID("22222222-2222-2222-2222-222222222222"),
+
+def test_concept_goes_to_the_observation_only():
+    client = _Client()
+    loc = _loc()
+    loc.set_concept("Salpida", None)
+    assert _service(client).push_changes(loc, observer="brian") is SaveOutcome.SAVED
+    assert client.calls == [
+        ("update_observation", str(OBS), {"concept": "Salpida", "observer": "brian"})
+    ]
+    assert not loc.dirty
+
+
+def test_verified_relabel_writes_observation_then_localization():
+    client = _Client()
+    loc = _loc()
+    loc.set_verified_concept("Salpida", "self", "brian")
+    _service(client).push_changes(loc)
+    assert [c[0] for c in client.calls] == ["update_observation", "put_localization"]
+    payload = client.calls[1][3]
+    assert payload["verifier"] == "brian"
+    assert payload["verification_timestamp"] == "2026-12-14T12:00:00.000Z"
+    assert "part" not in payload  # "self" is stored as null
+
+
+def test_409_reloads_current():
+    current = {
+        "uuid": str(LOC),
+        "observation_uuid": str(OBS),
+        "localization_type": "bounding_box",
+        "x": 0.5,
+        "y": 0.5,
+        "width": 0.1,
+        "height": 0.1,
+        "verifier": "someone",
+        "last_updated_time": "2026-12-14T11:59:00Z",
     }
+    client = _Client(put_localization=[_Response(409, {"current": current})])
+    loc = _loc()
+    loc.set_pixel_box(0, 0, 10, 10)
+    assert _service(client).push_changes(loc) is SaveOutcome.RELOADED
+    assert not loc.dirty and not loc.deleted
+    assert loc.verifier == "someone" and loc.box == (500, 500, 600, 600)
+
+
+@pytest.mark.parametrize("call", ["update_observation", "put_localization"])
+def test_404_marks_gone(call):
+    client = _Client(**{call: [_Response(404)]})
+    loc = _loc()
+    loc.set_concept("Salpida", None)
+    loc.set_difficult(True)
+    assert _service(client).push_changes(loc) is SaveOutcome.GONE
+    assert loc.deleted
+    assert _service(client).push_changes(loc) is SaveOutcome.UNCHANGED
+
+
+def test_failed_write_raises_and_stays_dirty():
+    client = _Client(put_localization=[_Response(500)])
+    loc = _loc()
+    loc.set_concept("Salpida", None)
+    loc.set_difficult(True)
+    with pytest.raises(requests.HTTPError):
+        _service(client).push_changes(loc)
+    assert loc.dirty_localization and not loc.dirty_concept  # concept was saved
+
+
+def test_delete_localization():
+    client = _Client(delete_localization=[_Response(204), _Response(404)])
+    service = _service(client)
+    loc = _loc()
+    assert service.delete_localization(loc) is SaveOutcome.SAVED and loc.deleted
+    assert client.calls == [("delete_localization", str(OBS), "bounding_box")]
+    assert service.delete_localization(_loc()) is SaveOutcome.GONE
+
+
+def test_failed_delete_leaves_the_box():
+    loc = _loc()
+    with pytest.raises(requests.HTTPError):
+        _service(_Client(delete_localization=[_Response(500)])).delete_localization(loc)
+    assert not loc.deleted
+
+
+def test_observation_dependents():
+    body = {
+        "associations": [{"uuid": str(UUID(int=7))}],
+        "localizations": [{"uuid": str(LOC)}],
+    }
+    client = _Client(get_observation=[_Response(200, body)])
+    assert _service(client).observation_dependents(OBS) == ({UUID(int=7)}, {LOC})

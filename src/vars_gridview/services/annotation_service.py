@@ -8,14 +8,29 @@ functions directly.
 
 from __future__ import annotations
 
-import json
 import logging
+from enum import Enum
 from uuid import UUID
 
-from vars_gridview.lib.annotation.association import BoundingBoxAssociation
+import requests
+
+from vars_gridview.lib.annotation.localization import (
+    BOUNDING_BOX,
+    BoundingBoxLocalization,
+    LocalizationRecord,
+)
 from vars_gridview.lib.m3.clients import AnnosaurusClient
 
 _log = logging.getLogger(__name__)
+
+
+class SaveOutcome(Enum):
+    """What a save did to a localization."""
+
+    SAVED = "saved"  # written; the model holds the stored record
+    UNCHANGED = "unchanged"  # nothing was dirty (or it was already deleted)
+    RELOADED = "reloaded"  # someone else changed it first; the model holds theirs
+    GONE = "gone"  # it or its observation no longer exists; marked deleted
 
 
 class AnnotationService:
@@ -42,68 +57,77 @@ class AnnotationService:
     def observer(self, value: str) -> None:
         self._observer = value
 
-    # ── Association mutations ──────────────────────────────────────────────────
+    # ── Localization mutations ─────────────────────────────────────────────────
 
     def push_changes(
         self,
-        assoc: BoundingBoxAssociation,
+        loc: BoundingBoxLocalization,
         observer: str | None = None,
-    ) -> None:
-        """Flush all dirty state on *assoc* to Annosaurus.
+    ) -> SaveOutcome:
+        """Write the dirty state of *loc* to Annosaurus.
 
-        Checks the three dirty flags on *assoc* and issues only the HTTP calls
-        that are actually needed.  Clears flags on success.
-
-        Args:
-            assoc: The association to persist.
-            observer: Override for the observer username; falls back to
-                :attr:`observer`.
+        The concept goes to the observation; everything else is one PUT of
+        the whole localization with its stale-write token. On a conflict the
+        model takes the server's copy (the user's edit is dropped, R5.1).
 
         Raises:
-            requests.HTTPError: On any Annosaurus error.
+            requests.HTTPError: On any other error; the model stays dirty so
+                the next save retries it.
         """
-        if assoc.deleted:
-            return
+        if loc.deleted or not loc.dirty:
+            return SaveOutcome.UNCHANGED
 
-        obs = observer or self._observer
-        # Each flag is cleared only once its own PUT has succeeded, so a
-        # failed save leaves the association dirty and the next save (click
-        # away, shutdown) retries it instead of silently reporting success.
-        # The box data (which also carries verifier/concept JSON) is written
-        # whenever anything changed, and cleared last.
-        do_modify_box = assoc._dirty_concept or assoc._dirty_part or assoc._dirty_box
+        if loc.dirty_concept:
+            response = self._client.update_observation(
+                str(loc.observation.uuid),
+                {"concept": loc.concept, "observer": observer or self._observer},
+            )
+            if response.status_code == 404:
+                return self._gone(loc)
+            response.raise_for_status()
+            loc.clear_dirty_concept()
 
-        if assoc._dirty_concept:
-            self._update_observation_concept(assoc.observation.uuid, assoc.concept, obs)
-            assoc._dirty_concept = False
+        if not loc.dirty_localization:
+            return SaveOutcome.SAVED
 
-        if assoc._dirty_part:
-            self._update_association_part(assoc.uuid, assoc.part)
-            assoc._dirty_part = False
-
-        if do_modify_box:
-            self._update_bounding_box_data(assoc.uuid, assoc.data)
-            assoc._dirty_box = False
-
-    def delete_association(self, assoc: BoundingBoxAssociation) -> None:
-        """Delete *assoc* from Annosaurus and mark it locally as deleted.
-
-        Args:
-            assoc: Association to remove.
-
-        Raises:
-            requests.HTTPError: On network failure.
-        """
-        response = self._client.delete_association(str(assoc.uuid))
+        response = self._client.put_localization(
+            str(loc.observation.uuid), BOUNDING_BOX, loc.record.to_payload()
+        )
+        if response.status_code == 404:
+            return self._gone(loc)
+        if response.status_code == 409:
+            current = (response.json() or {}).get("current")
+            if not current:
+                return self._gone(loc)
+            loc.apply_server_record(LocalizationRecord.model_validate(current))
+            _log.info(f"Localization {loc.uuid} changed elsewhere; reloaded")
+            return SaveOutcome.RELOADED
         response.raise_for_status()
-        assoc.deleted = True
-        _log.debug(f"Deleted association {assoc.uuid}")
+        loc.apply_server_record(LocalizationRecord.model_validate(response.json()))
+        return SaveOutcome.SAVED
+
+    def delete_localization(self, loc: BoundingBoxLocalization) -> SaveOutcome:
+        """Delete *loc* (its observation stays) and mark it deleted.
+
+        Raises:
+            requests.HTTPError: On any error but 404 (already gone).
+        """
+        response = self._client.delete_localization(
+            str(loc.observation.uuid), BOUNDING_BOX
+        )
+        loc.deleted = True
+        if response.status_code == 404:
+            return SaveOutcome.GONE
+        try:
+            response.raise_for_status()
+        except requests.HTTPError:
+            loc.deleted = False
+            raise
+        _log.debug(f"Deleted localization {loc.uuid}")
+        return SaveOutcome.SAVED
 
     def delete_observation(self, observation_uuid: UUID) -> None:
-        """Delete an entire observation (and all its associations) by UUID.
-
-        Args:
-            observation_uuid: UUID of the observation to remove.
+        """Delete an entire observation (its associations and localizations).
 
         Raises:
             requests.HTTPError: On network failure.
@@ -112,68 +136,30 @@ class AnnotationService:
         response.raise_for_status()
         _log.debug(f"Deleted observation {observation_uuid}")
 
-    def get_observation_bounding_box_association_uuids(
+    def observation_dependents(
         self, observation_uuid: UUID
-    ) -> set[UUID]:
-        """Return UUIDs of bounding-box associations for an observation.
-
-        Args:
-            observation_uuid: UUID of the observation to inspect.
-
-        Returns:
-            Set of association UUIDs whose ``link_name`` is ``"bounding box"``.
+    ) -> tuple[set[UUID], set[UUID]]:
+        """UUIDs of an observation's associations and of its localizations.
 
         Raises:
             requests.HTTPError: On network failure.
-            ValueError: If an association UUID in the response is malformed.
         """
         response = self._client.get_observation(str(observation_uuid))
         response.raise_for_status()
         observation = response.json()
-
-        uuids: set[UUID] = set()
-        for association in observation.get("associations", []):
-            if association.get("link_name") != "bounding box":
-                continue
-            uuids.add(UUID(str(association.get("uuid"))))
-        return uuids
-
-    def get_observation_association_uuids(self, observation_uuid: UUID) -> set[UUID]:
-        """Return UUIDs of *all* associations of an observation (any link).
-
-        Raises:
-            requests.HTTPError: On network failure.
-        """
-        response = self._client.get_observation(str(observation_uuid))
-        response.raise_for_status()
-        return {
-            UUID(str(association.get("uuid")))
-            for association in response.json().get("associations", [])
+        associations = {
+            UUID(str(a["uuid"])) for a in observation.get("associations", [])
         }
+        localizations = {
+            UUID(str(lo["uuid"])) for lo in observation.get("localizations", [])
+        }
+        return associations, localizations
 
-    # ── Private helpers ────────────────────────────────────────────────────────
-
-    def _update_observation_concept(
-        self, observation_uuid: UUID, concept: str, observer: str
-    ) -> None:
-        data = {"concept": concept, "observer": observer}
-        response = self._client.update_observation(str(observation_uuid), data)
-        response.raise_for_status()
-        _log.debug(f"Updated concept for observation {observation_uuid} → {concept!r}")
-
-    def _update_association_part(self, association_uuid: UUID, part: str) -> None:
-        response = self._client.update_association(
-            str(association_uuid), {"to_concept": part}
-        )
-        response.raise_for_status()
-        _log.debug(f"Updated part for association {association_uuid} → {part!r}")
-
-    def _update_bounding_box_data(self, association_uuid: UUID, box_data: dict) -> None:
-        response = self._client.update_association(
-            str(association_uuid), {"link_value": json.dumps(box_data)}
-        )
-        response.raise_for_status()
-        _log.debug(f"Updated bounding box data for association {association_uuid}")
+    @staticmethod
+    def _gone(loc: BoundingBoxLocalization) -> SaveOutcome:
+        loc.deleted = True
+        _log.info(f"Localization {loc.uuid} no longer exists")
+        return SaveOutcome.GONE
 
 
-__all__ = ["AnnotationService"]
+__all__ = ["AnnotationService", "SaveOutcome"]
