@@ -55,7 +55,7 @@ The app may not run against VARS between tasks 5 and 15; each commit still passe
   and shutdown saves return outcomes; `MainWindow` refreshes tiles and shows one notice. Needs 8.
   (R4.2, R5.1-R5.3, R6.2). Proof:
   `uv run pytest tests/test_annotation_controller.py tests/test_dirty_association_save.py tests/test_mosaic_tile_reuse.py -q`
-- [ ] 10. [P] Other boxes: `load_frame_boxes` reads `observations[].localizations[]`; overlay
+- [x] 10. [P] Other boxes: `load_frame_boxes` reads `observations[].localizations[]`; overlay
   edits save through task 8; dead `LocalizationLoader` removed. Needs 3. (R1.6, R7.1, R7.2).
   Proof: `uv run pytest tests/test_other_frame_boxes.py -q`
 

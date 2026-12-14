@@ -871,10 +871,9 @@ class MainWindow(QtWidgets.QMainWindow):
         client = self._annosaurus_client
         if client is None:
             return []
+        association = rect_widget.association
         return load_frame_boxes(
-            client,
-            rect_widget.association.observation.imaged_moment_uuid,
-            rect_widget.association.image_reference_uuid,
+            client, association.observation.imaged_moment_uuid, association.frame
         )
 
     def _delete_from_box(self, rect_widget: RectWidget) -> None:

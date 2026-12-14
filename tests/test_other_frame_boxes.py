@@ -1,7 +1,6 @@
 """The image view also shows the frame's boxes that the query didn't return
 ("other boxes"): grey and dashed, resizable, relabelable, saved like the rest."""
 
-import json
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -10,6 +9,7 @@ from PyQt6 import QtCore, QtWidgets
 
 from vars_gridview.lib.annotation.association import BoundingBoxAssociation
 from vars_gridview.lib.annotation.box_handler import BoxHandler
+from vars_gridview.lib.annotation.localization import FrameSize
 from vars_gridview.lib.annotation.observation import Observation
 from vars_gridview.lib.config.settings import AppSettings
 from vars_gridview.services.localization_loader import load_frame_boxes
@@ -45,20 +45,20 @@ class _Client:
         return SimpleNamespace(raise_for_status=lambda: None, json=lambda: self.moment)
 
 
-def _box_json(uuid, image=None, **kw):
-    value = {"x": 1, "y": 2, "width": 3, "height": 4, **kw}
-    if image is not None:
-        value["image_reference_uuid"] = str(image)
+def _box_json(uuid, kind="bounding_box", **kw):
     return {
         "uuid": str(uuid),
-        "link_name": "bounding box",
-        "to_concept": "self",
-        "link_value": json.dumps(value),
+        "localization_type": kind,
+        "x": 0.1,
+        "y": 0.2,
+        "width": 0.3,
+        "height": 0.4,
+        **kw,
     }
 
 
-def test_load_frame_boxes_keeps_only_boxes_on_this_image() -> None:
-    on_image, no_image, other_image = uuid4(), uuid4(), uuid4()
+def test_load_frame_boxes_reads_bounding_box_localizations() -> None:
+    first, second = uuid4(), uuid4()
     moment = {
         "observations": [
             {
@@ -66,35 +66,34 @@ def test_load_frame_boxes_keeps_only_boxes_on_this_image() -> None:
                 "concept": "Munida",
                 "observer": "lonny",
                 "group": "g",
-                "associations": [
-                    _box_json(on_image, IMG, verifier="lonny"),
-                    {"uuid": str(uuid4()), "link_name": "comment", "link_value": "x"},
+                "associations": [{"uuid": str(uuid4()), "link_name": "comment"}],
+                "localizations": [
+                    _box_json(first, verifier="lonny", truncated=True),
+                    _box_json(uuid4(), kind="point"),
                 ],
             },
             {
                 "uuid": str(uuid4()),
                 "concept": "Farrea",
-                "associations": [
-                    _box_json(no_image),  # doesn't say: kept
-                    _box_json(other_image, uuid4()),  # another image: left out
-                    {
-                        "uuid": str(uuid4()),
-                        "link_name": "bounding box",
-                        "link_value": "{bad",
-                    },
+                "localizations": [
+                    _box_json(second),
+                    _box_json(uuid4(), x=2.0),  # invalid: skipped
                 ],
             },
+            {"concept": "no uuid"},
         ]
     }
     client = _Client(moment)
-    boxes = load_frame_boxes(client, IM, str(IMG))
+    boxes = load_frame_boxes(client, IM, FrameSize(1000, 500))
 
     assert client.asked == [str(IM)]
-    assert [b.uuid for b in boxes] == [on_image, no_image]
+    assert [b.uuid for b in boxes] == [first, second]
     assert [b.concept for b in boxes] == ["Munida", "Farrea"]
-    assert (
-        boxes[0].verifier == "lonny" and boxes[0].observation.imaged_moment_uuid == IM
-    )
+    munida = boxes[0]
+    assert munida.verifier == "lonny" and munida.truncated
+    assert munida.observation.imaged_moment_uuid == IM
+    assert munida.record.observation_uuid == munida.observation.uuid
+    assert (munida.x, munida.y, munida.width, munida.height) == (100, 100, 300, 200)
 
 
 # -- showing them -----------------------------------------------------------------
